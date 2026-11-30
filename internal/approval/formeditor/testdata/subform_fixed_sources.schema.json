@@ -26,10 +26,12 @@
           "label": "字典检查表",
           "rows": {
             "mode": "fixed",
-            "itemKey": "item",
-            "headerLabel": "检查项",
-            "required": true,
-            "source": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+            "item": { "key": "item", "title": "检查项" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+            },
+            "required": true
           },
           "template": [
             { "id": "C1", "type": "textfield", "key": "detail", "label": "问题描述" }
@@ -43,20 +45,22 @@
           "label": "接口检查表",
           "rows": {
             "mode": "fixed",
-            "itemKey": "item",
-            "headerLabel": "自查内容",
-            "source": {
-              "kind": "remote",
-              "request": {
-                "resource": "hosp/checklist",
-                "action": "find_items",
-                "version": "v1",
-                "params": {
-                  "dept": { "kind": "expression", "source": "formData.dept" },
-                  "active": { "kind": "literal", "value": true }
-                }
-              },
-              "mapping": { "labelKey": "title", "valueKey": "id" }
+            "item": { "key": "item", "title": "自查内容" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "remote",
+                "request": {
+                  "resource": "hosp/checklist",
+                  "action": "find_items",
+                  "version": "v1",
+                  "params": {
+                    "dept": { "kind": "expression", "source": "formData.dept" },
+                    "active": { "kind": "literal", "value": true }
+                  }
+                },
+                "mapping": { "labelKey": "title", "valueKey": "id" }
+              }
             }
           },
           "template": [
@@ -71,8 +75,11 @@
           "label": "引用接口检查表",
           "rows": {
             "mode": "fixed",
-            "itemKey": "checkItem",
-            "source": { "kind": "ref", "dataSourceId": "DS_DEPT_ITEMS" }
+            "item": { "key": "checkItem" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": { "kind": "ref", "dataSourceId": "DS_DEPT_ITEMS" }
+            }
           },
           "template": [
             { "id": "C3", "type": "textfield", "key": "result", "label": "整改效果" }

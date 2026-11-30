@@ -11,7 +11,7 @@ import (
 
 // compareFieldContracts compares two projected FormFieldDefinitions (PC vs
 // mobile) for data-contract equality, ignoring purely presentational attributes
-// (Label, Placeholder, SortOrder, Validation.Message, FixedRows.HeaderLabel,
+// (Label, Placeholder, SortOrder, Validation.Message, FixedRows.ItemTitle,
 // and column order). Mirrors compareFieldContracts in
 // @vef-framework-react/approval-form-bridge (contract-compare.ts).
 func compareFieldContracts(path string, pc, mobile *approval.FormFieldDefinition) error {
@@ -124,10 +124,42 @@ func fixedRowsContractEqual(a, b *approval.TableFixedRows) bool {
 		return a == b
 	}
 
-	// HeaderLabel is purely presentational and deliberately excluded.
+	// ItemTitle is purely presentational and deliberately excluded.
 	return a.ItemKey == b.ItemKey &&
-		optionListEqual(a.Items, b.Items) &&
-		optionSourceEqual(a.Source, b.Source)
+		fixedRowItemsPtrEqual(a.Single, b.Single) &&
+		fixedRowGroupingEqual(a.Grouped, b.Grouped)
+}
+
+func fixedRowItemsPtrEqual(a, b *approval.FixedRowItems) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+
+	return fixedRowItemsEqual(*a, *b)
+}
+
+func fixedRowItemsEqual(a, b approval.FixedRowItems) bool {
+	return optionListEqual(a.Items, b.Items) && optionSourceEqual(a.Source, b.Source)
+}
+
+func fixedRowGroupingEqual(a, b *approval.FixedRowGrouping) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+
+	if a.Key != b.Key || len(a.Groups) != len(b.Groups) {
+		return false
+	}
+
+	for i := range a.Groups {
+		if a.Groups[i].Value != b.Groups[i].Value ||
+			a.Groups[i].Label != b.Groups[i].Label ||
+			!fixedRowItemsEqual(a.Groups[i].FixedRowItems, b.Groups[i].FixedRowItems) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func optionsContractEqual(a, b *approval.FormFieldDefinition) bool {

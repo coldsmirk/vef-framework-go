@@ -1,0 +1,136 @@
+{
+  "version": 2,
+  "dataSources": [
+    {
+      "id": "DS_STATIC_CLAUSES",
+      "kind": "static",
+      "name": "引用条款",
+      "options": [
+        { "label": "同编码跨组项", "value": "c1" },
+        { "label": "数值编码项", "value": 2 }
+      ]
+    },
+    {
+      "id": "DS_REMOTE_ITEMS",
+      "kind": "remote",
+      "name": "科室动态条款",
+      "request": {
+        "resource": "inspection",
+        "action": "list_items",
+        "params": {
+          "deptId": { "kind": "reference", "path": "dept" }
+        }
+      },
+      "mapping": { "labelKey": "content", "valueKey": "code" }
+    }
+  ],
+  "presentations": {
+    "pc": {
+      "children": [
+        {
+          "id": "Sub1",
+          "type": "subform",
+          "variant": "table",
+          "key": "groupedCheck",
+          "label": "分组自查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item", "title": "检查项", "width": 320 },
+            "rowSource": {
+              "kind": "grouped",
+              "group": {
+                "key": "group",
+                "display": { "kind": "column", "title": "分类", "width": 140 }
+              },
+              "groups": [
+                {
+                  "value": "qual",
+                  "label": "资质核查",
+                  "dataSource": {
+                    "kind": "static",
+                    "options": [
+                      { "label": "执业许可证在有效期内", "value": "c1" },
+                      { "label": "诊疗科目一致", "value": "c2" }
+                    ]
+                  }
+                },
+                {
+                  "value": "ref_grp",
+                  "label": "引用条款",
+                  "dataSource": { "kind": "ref", "dataSourceId": "DS_STATIC_CLAUSES" }
+                },
+                {
+                  "value": "dict_grp",
+                  "label": "字典条款",
+                  "dataSource": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+                },
+                {
+                  "value": "remote_grp",
+                  "label": "接口条款",
+                  "dataSource": {
+                    "kind": "remote",
+                    "request": {
+                      "resource": "hosp/checklist",
+                      "action": "find_items",
+                      "version": "v1",
+                      "params": {
+                        "active": { "kind": "literal", "value": true }
+                      }
+                    },
+                    "mapping": { "labelKey": "title", "valueKey": "id" }
+                  }
+                }
+              ]
+            },
+            "required": true
+          },
+          "template": [
+            {
+              "id": "C1",
+              "type": "select",
+              "key": "hasIssue",
+              "label": "存在问题",
+              "validate": { "required": true },
+              "dataSource": {
+                "kind": "static",
+                "options": [
+                  { "label": "无", "value": "no" },
+                  { "label": "有", "value": "yes" }
+                ]
+              }
+            },
+            { "id": "C2", "type": "textfield", "key": "owner", "label": "责任人" }
+          ]
+        },
+        {
+          "id": "Sub2",
+          "type": "subform",
+          "variant": "table",
+          "key": "rowDisplayCheck",
+          "label": "标题行分组表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "clause" },
+            "rowSource": {
+              "kind": "grouped",
+              "group": {
+                "key": "category",
+                "display": { "kind": "row" }
+              },
+              "groups": [
+                {
+                  "value": "dept_items",
+                  "label": "科室条款",
+                  "dataSource": { "kind": "ref", "dataSourceId": "DS_REMOTE_ITEMS" }
+                }
+              ]
+            }
+          },
+          "template": [
+            { "id": "C3", "type": "textfield", "key": "remark", "label": "备注" }
+          ]
+        }
+      ]
+    }
+  }
+}

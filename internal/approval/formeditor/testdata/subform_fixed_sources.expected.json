@@ -10,8 +10,10 @@
     ],
     "fixedRows": {
       "itemKey": "item",
-      "headerLabel": "检查项",
-      "source": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+      "itemTitle": "检查项",
+      "single": {
+        "source": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+      }
     }
   },
   {
@@ -24,19 +26,21 @@
     ],
     "fixedRows": {
       "itemKey": "item",
-      "headerLabel": "自查内容",
-      "source": {
-        "kind": "remote",
-        "request": {
-          "resource": "hosp/checklist",
-          "action": "find_items",
-          "version": "v1",
-          "params": {
-            "dept": { "kind": "expression", "source": "formData.dept" },
-            "active": { "kind": "literal", "value": true }
-          }
-        },
-        "mapping": { "labelKey": "title", "valueKey": "id" }
+      "itemTitle": "自查内容",
+      "single": {
+        "source": {
+          "kind": "remote",
+          "request": {
+            "resource": "hosp/checklist",
+            "action": "find_items",
+            "version": "v1",
+            "params": {
+              "dept": { "kind": "expression", "source": "formData.dept" },
+              "active": { "kind": "literal", "value": true }
+            }
+          },
+          "mapping": { "labelKey": "title", "valueKey": "id" }
+        }
       }
     }
   },
@@ -50,16 +54,18 @@
     ],
     "fixedRows": {
       "itemKey": "checkItem",
-      "source": {
-        "kind": "remote",
-        "request": {
-          "resource": "inspection",
-          "action": "list_items",
-          "params": {
-            "deptId": { "kind": "expression", "source": "formData.dept" }
-          }
-        },
-        "mapping": { "labelKey": "content", "valueKey": "code" }
+      "single": {
+        "source": {
+          "kind": "remote",
+          "request": {
+            "resource": "inspection",
+            "action": "list_items",
+            "params": {
+              "deptId": { "kind": "expression", "source": "formData.dept" }
+            }
+          },
+          "mapping": { "labelKey": "content", "valueKey": "code" }
+        }
       }
     }
   }

@@ -52,10 +52,12 @@
     ],
     "fixedRows": {
       "itemKey": "item",
-      "headerLabel": "PC 检查项",
-      "items": [
-        { "label": "项1", "value": "1" }
-      ]
+      "itemTitle": "PC 检查项",
+      "single": {
+        "items": [
+          { "label": "项1", "value": "1" }
+        ]
+      }
     }
   },
   {

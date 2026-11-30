@@ -1,0 +1,49 @@
+[
+  {
+    "key": "checks",
+    "kind": "table",
+    "label": "PC 分组自查表",
+    "isRequired": true,
+    "sortOrder": 0,
+    "columns": [
+      {
+        "key": "result",
+        "kind": "select",
+        "label": "PC 结果",
+        "options": [
+          { "label": "合格", "value": "ok" }
+        ],
+        "sortOrder": 0,
+        "columnType": "text"
+      },
+      {
+        "key": "remark",
+        "kind": "input",
+        "label": "PC 备注",
+        "sortOrder": 1,
+        "columnType": "text"
+      }
+    ],
+    "fixedRows": {
+      "itemKey": "item",
+      "itemTitle": "PC 检查项",
+      "grouped": {
+        "key": "group",
+        "groups": [
+          {
+            "value": "qual",
+            "label": "资质核查",
+            "items": [
+              { "label": "执业许可证", "value": "lic" }
+            ]
+          },
+          {
+            "value": "dict",
+            "label": "字典核查",
+            "source": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+          }
+        ]
+      }
+    }
+  }
+]

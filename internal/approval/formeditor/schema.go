@@ -68,17 +68,44 @@ type richBlock struct {
 }
 
 // richSubformRows mirrors the form-editor SubformRows discriminated union
-// (`{ mode: "dynamic", min, max }` | `{ mode: "fixed", source, itemKey, headerLabel, required }`).
-// Visual-only properties (addLabel, headerWidth) do not participate in the approval
-// contract and are ignored at unmarshal time.
+// (`{ mode: "dynamic", min, max }` | `{ mode: "fixed", item, rowSource, required }`).
+// Visual-only properties (addLabel, item.width, group.display) do not participate
+// in the approval contract and are ignored at unmarshal time.
 type richSubformRows struct {
-	Mode        string            `json:"mode"`
-	Min         *int              `json:"min"`
-	Max         *int              `json:"max"`
-	Source      *richOptionSource `json:"source"`
-	ItemKey     string            `json:"itemKey"`
-	HeaderLabel string            `json:"headerLabel"`
-	Required    *bool             `json:"required"`
+	Mode      string              `json:"mode"`
+	Min       *int                `json:"min"`
+	Max       *int                `json:"max"`
+	Item      *richFixedRowColumn `json:"item"`
+	RowSource *richFixedRowSource `json:"rowSource"`
+	Required  *bool               `json:"required"`
+}
+
+// richFixedRowColumn mirrors FixedRowColumn (`{ key, title?, width? }`).
+type richFixedRowColumn struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+}
+
+// richFixedRowSource mirrors FixedRowSource:
+// `{ kind: "single", dataSource }` | `{ kind: "grouped", group, groups }`.
+type richFixedRowSource struct {
+	Kind       string                `json:"kind"`
+	DataSource *richOptionSource     `json:"dataSource"`
+	Group      *richFixedRowGroupCol `json:"group"`
+	Groups     []richFixedRowGroup   `json:"groups"`
+}
+
+// richFixedRowGroupCol mirrors FixedRowGroupColumn (`{ key, display }`).
+// Display is visual-only and ignored by the Go parser.
+type richFixedRowGroupCol struct {
+	Key string `json:"key"`
+}
+
+// richFixedRowGroup mirrors FixedRowGroup (`{ value, label, dataSource }`).
+type richFixedRowGroup struct {
+	Value      string            `json:"value"`
+	Label      string            `json:"label"`
+	DataSource *richOptionSource `json:"dataSource"`
 }
 
 // richValidate mirrors the form-editor Validatable mixin. Numeric bounds are

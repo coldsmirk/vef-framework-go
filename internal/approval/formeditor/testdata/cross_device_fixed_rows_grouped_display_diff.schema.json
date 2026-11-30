@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "dataSources": [
+    {
+      "id": "DS_QUAL",
+      "kind": "static",
+      "name": "资质条款",
+      "options": [
+        { "label": "执业许可证", "value": "lic" }
+      ]
+    }
+  ],
+  "presentations": {
+    "pc": {
+      "children": [
+        {
+          "id": "P1",
+          "type": "subform",
+          "variant": "table",
+          "key": "checks",
+          "label": "PC 分组自查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item", "title": "PC 检查项", "width": 280 },
+            "rowSource": {
+              "kind": "grouped",
+              "group": {
+                "key": "group",
+                "display": { "kind": "column", "title": "PC 分组", "width": 160 }
+              },
+              "groups": [
+                {
+                  "value": "qual",
+                  "label": "资质核查",
+                  "dataSource": {
+                    "kind": "static",
+                    "options": [{ "label": "执业许可证", "value": "lic" }]
+                  }
+                },
+                {
+                  "value": "dict",
+                  "label": "字典核查",
+                  "dataSource": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+                }
+              ]
+            },
+            "required": true
+          },
+          "template": [
+            {
+              "id": "P1-C1",
+              "type": "select",
+              "key": "result",
+              "label": "PC 结果",
+              "dataSource": {
+                "kind": "static",
+                "options": [{ "label": "合格", "value": "ok" }]
+              }
+            },
+            { "id": "P1-C2", "type": "textfield", "key": "remark", "label": "PC 备注" }
+          ]
+        }
+      ]
+    },
+    "mobile": {
+      "children": [
+        {
+          "id": "M1",
+          "type": "subform",
+          "variant": "stack",
+          "key": "checks",
+          "label": "手机分组自查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item", "title": "手机检查项" },
+            "rowSource": {
+              "kind": "grouped",
+              "group": {
+                "key": "group",
+                "display": { "kind": "row" }
+              },
+              "groups": [
+                {
+                  "value": "qual",
+                  "label": "资质核查",
+                  "dataSource": { "kind": "ref", "dataSourceId": "DS_QUAL" }
+                },
+                {
+                  "value": "dict",
+                  "label": "字典核查",
+                  "dataSource": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+                }
+              ]
+            },
+            "required": true
+          },
+          "template": [
+            { "id": "M1-C2", "type": "textfield", "key": "remark", "label": "手机备注" },
+            {
+              "id": "M1-C1",
+              "type": "radio",
+              "key": "result",
+              "label": "手机结果",
+              "dataSource": {
+                "kind": "static",
+                "options": [{ "label": "合格", "value": "ok" }]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

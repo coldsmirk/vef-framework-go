@@ -1,0 +1,114 @@
+[
+  {
+    "key": "groupedCheck",
+    "kind": "table",
+    "label": "分组自查表",
+    "isRequired": true,
+    "sortOrder": 0,
+    "columns": [
+      {
+        "key": "hasIssue",
+        "kind": "select",
+        "label": "存在问题",
+        "isRequired": true,
+        "options": [
+          { "label": "无", "value": "no" },
+          { "label": "有", "value": "yes" }
+        ],
+        "sortOrder": 0,
+        "columnType": "text"
+      },
+      {
+        "key": "owner",
+        "kind": "input",
+        "label": "责任人",
+        "sortOrder": 1,
+        "columnType": "text"
+      }
+    ],
+    "fixedRows": {
+      "itemKey": "item",
+      "itemTitle": "检查项",
+      "grouped": {
+        "key": "group",
+        "groups": [
+          {
+            "value": "qual",
+            "label": "资质核查",
+            "items": [
+              { "label": "执业许可证在有效期内", "value": "c1" },
+              { "label": "诊疗科目一致", "value": "c2" }
+            ]
+          },
+          {
+            "value": "ref_grp",
+            "label": "引用条款",
+            "items": [
+              { "label": "同编码跨组项", "value": "c1" },
+              { "label": "数值编码项", "value": 2 }
+            ]
+          },
+          {
+            "value": "dict_grp",
+            "label": "字典条款",
+            "source": { "kind": "codeSet", "codeSet": "hosp.self_check" }
+          },
+          {
+            "value": "remote_grp",
+            "label": "接口条款",
+            "source": {
+              "kind": "remote",
+              "request": {
+                "resource": "hosp/checklist",
+                "action": "find_items",
+                "version": "v1",
+                "params": {
+                  "active": { "kind": "literal", "value": true }
+                }
+              },
+              "mapping": { "labelKey": "title", "valueKey": "id" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "key": "rowDisplayCheck",
+    "kind": "table",
+    "label": "标题行分组表",
+    "sortOrder": 1,
+    "columns": [
+      {
+        "key": "remark",
+        "kind": "input",
+        "label": "备注",
+        "sortOrder": 0,
+        "columnType": "text"
+      }
+    ],
+    "fixedRows": {
+      "itemKey": "clause",
+      "grouped": {
+        "key": "category",
+        "groups": [
+          {
+            "value": "dept_items",
+            "label": "科室条款",
+            "source": {
+              "kind": "remote",
+              "request": {
+                "resource": "inspection",
+                "action": "list_items",
+                "params": {
+                  "deptId": { "kind": "reference", "path": "dept" }
+                }
+              },
+              "mapping": { "labelKey": "content", "valueKey": "code" }
+            }
+          }
+        ]
+      }
+    }
+  }
+]

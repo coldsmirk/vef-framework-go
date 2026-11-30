@@ -11,13 +11,16 @@
           "label": "自查表",
           "rows": {
             "mode": "fixed",
-            "itemKey": "item",
-            "source": {
-              "kind": "static",
-              "options": [
-                { "label": "项1", "value": "1" },
-                { "label": "项2", "value": "2" }
-              ]
+            "item": { "key": "item" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "static",
+                "options": [
+                  { "label": "项1", "value": "1" },
+                  { "label": "项2", "value": "2" }
+                ]
+              }
             }
           },
           "template": [
@@ -36,12 +39,15 @@
           "label": "自查表",
           "rows": {
             "mode": "fixed",
-            "itemKey": "item",
-            "source": {
-              "kind": "static",
-              "options": [
-                { "label": "项1", "value": "1" }
-              ]
+            "item": { "key": "item" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "static",
+                "options": [
+                  { "label": "项1", "value": "1" }
+                ]
+              }
             }
           },
           "template": [

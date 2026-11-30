@@ -550,54 +550,129 @@ func TestValidateTableFormSchemaDeduplicatesTruncatedSuffixes(t *testing.T) {
 }
 
 func TestBuildTableSpecsFixedRowsChildColumns(t *testing.T) {
-	fields := []approval.FormFieldDefinition{
-		{Key: "dept", Kind: approval.FieldSelect},
-		{
-			Key: "checks", Kind: approval.FieldTable,
-			FixedRows: &approval.TableFixedRows{
-				ItemKey:     "checkItem",
-				HeaderLabel: "自查内容",
-				Items:       []approval.FieldOption{{Value: "c1", Label: "项1"}},
+	t.Run("SingleFixedRows", func(t *testing.T) {
+		fields := []approval.FormFieldDefinition{
+			{Key: "dept", Kind: approval.FieldSelect},
+			{
+				Key: "checks", Kind: approval.FieldTable,
+				FixedRows: &approval.TableFixedRows{
+					ItemKey:   "checkItem",
+					ItemTitle: "自查内容",
+					Single: &approval.FixedRowItems{
+						Items: []approval.FieldOption{{Value: "c1", Label: "项1"}},
+					},
+				},
+				Columns: []approval.FormFieldDefinition{
+					{Key: "hasIssue", Kind: approval.FieldSelect, IsRequired: true},
+					{Key: "owner", Kind: approval.FieldInput},
+				},
 			},
-			Columns: []approval.FormFieldDefinition{
-				{Key: "hasIssue", Kind: approval.FieldSelect, IsRequired: true},
-				{Key: "owner", Kind: approval.FieldInput},
+		}
+
+		tables, err := buildTableSpecs(config.Postgres, "self_check", "d95k65k5cmcbd4737ag0", fields)
+		require.NoError(t, err, "fixed-row table specs should resolve")
+		require.Len(t, tables, 2, "one main table plus one child table")
+
+		child := tables[1]
+
+		colNames := make([]string, len(child.Columns))
+		for i, c := range child.Columns {
+			colNames[i] = c.Name
+		}
+
+		assert.Equal(t,
+			[]string{"id", "instance_id", "row_index", "checkitem_value", "checkitem_label", "hasissue", "owner", "created_at"},
+			colNames,
+			"fixed-row child tables materialize <itemKey>_value and <itemKey>_label after row_index",
+		)
+
+		byName := columnsByName(child.Columns)
+		assert.Equal(t, "TEXT", byName["checkitem_value"].Type, "item value column must be TEXT")
+		assert.False(t, byName["checkitem_value"].IsNullable, "header item value column must be NOT NULL")
+		require.NotNil(t, byName["checkitem_value"].SourceFieldKey, "item value column must record source field key")
+		assert.Equal(t, "checkItem.value", *byName["checkitem_value"].SourceFieldKey, "item value source key must be dotted")
+
+		assert.Equal(t, "TEXT", byName["checkitem_label"].Type, "item label column must be TEXT")
+		assert.False(t, byName["checkitem_label"].IsNullable, "header item label column must be NOT NULL")
+		require.NotNil(t, byName["checkitem_label"].SourceFieldKey, "item label column must record source field key")
+		assert.Equal(t, "checkItem.label", *byName["checkitem_label"].SourceFieldKey, "item label source key must be dotted")
+
+		createSQL, err := renderCreateTable(config.Postgres, child)
+		require.NoError(t, err, "child CREATE TABLE should render")
+		assert.Contains(t, createSQL, "checkitem_value TEXT NOT NULL", "DDL must declare item value column")
+		assert.Contains(t, createSQL, "checkitem_label TEXT NOT NULL", "DDL must declare item label column")
+	})
+
+	t.Run("GroupedFixedRows", func(t *testing.T) {
+		fields := []approval.FormFieldDefinition{
+			{
+				Key: "checks", Kind: approval.FieldTable,
+				FixedRows: &approval.TableFixedRows{
+					ItemKey:   "checkItem",
+					ItemTitle: "自查内容",
+					Grouped: &approval.FixedRowGrouping{
+						Key: "checkGroup",
+						Groups: []approval.FixedRowGroup{
+							{
+								Value: "qual",
+								Label: "资质核查",
+								Items: []approval.FieldOption{{Value: "c1", Label: "项1"}},
+							},
+						},
+					},
+				},
+				Columns: []approval.FormFieldDefinition{
+					{Key: "hasIssue", Kind: approval.FieldSelect, IsRequired: true},
+					{Key: "owner", Kind: approval.FieldInput},
+				},
 			},
-		},
-	}
+		}
 
-	tables, err := buildTableSpecs(config.Postgres, "self_check", "d95k65k5cmcbd4737ag0", fields)
-	require.NoError(t, err, "fixed-row table specs should resolve")
-	require.Len(t, tables, 2, "one main table plus one child table")
+		tables, err := buildTableSpecs(config.Postgres, "self_check", "d95k65k5cmcbd4737ag0", fields)
+		require.NoError(t, err, "grouped fixed-row table specs should resolve")
+		require.Len(t, tables, 2, "one main table plus one child table")
 
-	child := tables[1]
+		child := tables[1]
 
-	colNames := make([]string, len(child.Columns))
-	for i, c := range child.Columns {
-		colNames[i] = c.Name
-	}
+		colNames := make([]string, len(child.Columns))
+		for i, c := range child.Columns {
+			colNames[i] = c.Name
+		}
 
-	assert.Equal(t,
-		[]string{"id", "instance_id", "row_index", "checkitem_value", "checkitem_label", "hasissue", "owner", "created_at"},
-		colNames,
-		"fixed-row child tables materialize <itemKey>_value and <itemKey>_label after row_index",
-	)
+		assert.Equal(t,
+			[]string{
+				"id", "instance_id", "row_index",
+				"checkgroup_value", "checkgroup_label",
+				"checkitem_value", "checkitem_label",
+				"hasissue", "owner", "created_at",
+			},
+			colNames,
+			"grouped fixed-row child tables materialize group value/label after row_index and before item value/label",
+		)
 
-	byName := columnsByName(child.Columns)
-	assert.Equal(t, "TEXT", byName["checkitem_value"].Type)
-	assert.False(t, byName["checkitem_value"].IsNullable, "header item value column must be NOT NULL")
-	require.NotNil(t, byName["checkitem_value"].SourceFieldKey)
-	assert.Equal(t, "checkItem.value", *byName["checkitem_value"].SourceFieldKey)
+		byName := columnsByName(child.Columns)
+		assert.Equal(t, "TEXT", byName["checkgroup_value"].Type, "group value column must be TEXT")
+		assert.False(t, byName["checkgroup_value"].IsNullable, "group value column must be NOT NULL")
+		require.NotNil(t, byName["checkgroup_value"].SourceFieldKey, "group value column must record source field key")
+		assert.Equal(t, "checkGroup.value", *byName["checkgroup_value"].SourceFieldKey, "group value source key must be dotted")
+		assert.Equal(t, 3, byName["checkgroup_value"].SortOrder, "group value sort order follows row_index")
 
-	assert.Equal(t, "TEXT", byName["checkitem_label"].Type)
-	assert.False(t, byName["checkitem_label"].IsNullable, "header item label column must be NOT NULL")
-	require.NotNil(t, byName["checkitem_label"].SourceFieldKey)
-	assert.Equal(t, "checkItem.label", *byName["checkitem_label"].SourceFieldKey)
+		assert.Equal(t, "TEXT", byName["checkgroup_label"].Type, "group label column must be TEXT")
+		assert.False(t, byName["checkgroup_label"].IsNullable, "group label column must be NOT NULL")
+		require.NotNil(t, byName["checkgroup_label"].SourceFieldKey, "group label column must record source field key")
+		assert.Equal(t, "checkGroup.label", *byName["checkgroup_label"].SourceFieldKey, "group label source key must be dotted")
+		assert.Equal(t, 4, byName["checkgroup_label"].SortOrder, "group label sort order follows group value")
 
-	createSQL, err := renderCreateTable(config.Postgres, child)
-	require.NoError(t, err, "child CREATE TABLE should render")
-	assert.Contains(t, createSQL, "checkitem_value TEXT NOT NULL")
-	assert.Contains(t, createSQL, "checkitem_label TEXT NOT NULL")
+		assert.Equal(t, 5, byName["checkitem_value"].SortOrder, "item value sort order follows group label")
+		assert.Equal(t, 6, byName["checkitem_label"].SortOrder, "item label sort order follows item value")
+
+		createSQL, err := renderCreateTable(config.Postgres, child)
+		require.NoError(t, err, "grouped child CREATE TABLE should render")
+		assert.Contains(t, createSQL, "checkgroup_value TEXT NOT NULL", "DDL must declare group value column")
+		assert.Contains(t, createSQL, "checkgroup_label TEXT NOT NULL", "DDL must declare group label column")
+		assert.Contains(t, createSQL, "checkitem_value TEXT NOT NULL", "DDL must declare item value column")
+		assert.Contains(t, createSQL, "checkitem_label TEXT NOT NULL", "DDL must declare item label column")
+	})
 }
 
 func TestValidateTableFormSchemaFixedRowsCollisions(t *testing.T) {
@@ -606,7 +681,7 @@ func TestValidateTableFormSchemaFixedRowsCollisions(t *testing.T) {
 			Key: "checks", Kind: approval.FieldTable,
 			FixedRows: &approval.TableFixedRows{
 				ItemKey: "item",
-				Items:   []approval.FieldOption{{Value: "1", Label: "A"}},
+				Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Value: "1", Label: "A"}}},
 			},
 			Columns: []approval.FormFieldDefinition{
 				{Key: "item_value", Kind: approval.FieldInput},
@@ -621,11 +696,61 @@ func TestValidateTableFormSchemaFixedRowsCollisions(t *testing.T) {
 			Key: "checks", Kind: approval.FieldTable,
 			FixedRows: &approval.TableFixedRows{
 				ItemKey: "123item",
-				Items:   []approval.FieldOption{{Value: "1", Label: "A"}},
+				Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Value: "1", Label: "A"}}},
 			},
 			Columns: []approval.FormFieldDefinition{{Key: "note", Kind: approval.FieldInput}},
 		}}
 		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrInvalidGeneratedIdentifier,
 			"a fixed-row itemKey that sanitizes to an invalid SQL identifier must be rejected")
+	})
+
+	t.Run("RejectsTemplateColumnCollidingWithMaterializedGroupColumn", func(t *testing.T) {
+		fields := []approval.FormFieldDefinition{{
+			Key: "checks", Kind: approval.FieldTable,
+			FixedRows: &approval.TableFixedRows{
+				ItemKey: "item",
+				Grouped: &approval.FixedRowGrouping{
+					Key:    "group",
+					Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "1", Label: "A"}}}},
+				},
+			},
+			Columns: []approval.FormFieldDefinition{
+				{Key: "group_label", Kind: approval.FieldInput},
+			},
+		}}
+		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrDuplicateColumnName,
+			"a template column colliding with <groupKey>_label must be rejected at deploy")
+	})
+
+	t.Run("RejectsGroupKeySanitizingToItemKey", func(t *testing.T) {
+		fields := []approval.FormFieldDefinition{{
+			Key: "checks", Kind: approval.FieldTable,
+			FixedRows: &approval.TableFixedRows{
+				ItemKey: "check_key",
+				Grouped: &approval.FixedRowGrouping{
+					Key:    "Check-Key",
+					Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "1", Label: "A"}}}},
+				},
+			},
+			Columns: []approval.FormFieldDefinition{{Key: "note", Kind: approval.FieldInput}},
+		}}
+		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrDuplicateColumnName,
+			"a group key sanitizing to the same physical column prefix as itemKey must be rejected")
+	})
+
+	t.Run("RejectsUnmappableFixedRowGroupKey", func(t *testing.T) {
+		fields := []approval.FormFieldDefinition{{
+			Key: "checks", Kind: approval.FieldTable,
+			FixedRows: &approval.TableFixedRows{
+				ItemKey: "item",
+				Grouped: &approval.FixedRowGrouping{
+					Key:    "9group",
+					Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "1", Label: "A"}}}},
+				},
+			},
+			Columns: []approval.FormFieldDefinition{{Key: "note", Kind: approval.FieldInput}},
+		}}
+		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrInvalidGeneratedIdentifier,
+			"a fixed-row groupKey that sanitizes to an invalid SQL identifier must be rejected")
 	})
 }

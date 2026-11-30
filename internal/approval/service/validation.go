@@ -367,41 +367,57 @@ func validateFormField(field approval.FormFieldDefinition, value any) error {
 // validateTableField checks a detail-table value: a list of row objects,
 // each row validated column by column with the same rules scalar fields
 // use. For a dynamic table (FixedRows == nil), Validation.MinLength / MaxLength
-// bound the row count. For a fixed-row table (FixedRows != nil), each row's
-// header cell under FixedRows.ItemKey is validated according to the source
-// kind: static items require exact count, order, value and label; codeSet and
-// remote sources require valid item shape and unique values (codeSet membership
-// is checked afterward in validateCodeSetValues). "Required = at least one row"
-// is enforced by the caller's shared empty-value check.
+// bound the row count. For a fixed-row table (FixedRows != nil):
+//   - Single mode validates each row's item cell under FixedRows.ItemKey
+//     (exact count/order/value/label for static items; valid shape and unique
+//     values for codeSet/remote).
+//   - Grouped mode validates each row's group cell under FixedRows.Grouped.Key
+//     against the declared groups (contiguous segments in declared order, each
+//     group at most once; static groups must appear with exact item match;
+//     codeSet/remote groups may be absent; item values unique within each group).
+//
+// CodeSet dictionary membership is checked afterward in validateCodeSetValues.
+// "Required = at least one row" is enforced by the caller's shared empty-value
+// check.
 func validateTableField(field approval.FormFieldDefinition, value any) error {
 	rows, ok := value.([]any)
 	if !ok {
 		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMustBeRowList, map[string]any{"field": fieldLabel(field)}))
 	}
 
-	if field.FixedRows == nil {
-		if field.Validation != nil {
-			if field.Validation.MinLength != nil && len(rows) < *field.Validation.MinLength {
-				return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMinRows, map[string]any{
-					"field": fieldLabel(field), "min": *field.Validation.MinLength,
-				}))
-			}
+	allowedKeys := allowedTableRowKeys(field)
 
-			if field.Validation.MaxLength != nil && len(rows) > *field.Validation.MaxLength {
-				return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMaxRows, map[string]any{
-					"field": fieldLabel(field), "max": *field.Validation.MaxLength,
-				}))
-			}
+	// Deploy validation guarantees a fixed-row table sets exactly one of
+	// Single and Grouped.
+	switch {
+	case field.FixedRows == nil:
+		return validateDynamicTableRows(field, rows, allowedKeys)
+	case field.FixedRows.Grouped != nil:
+		return validateGroupedFixedTableRows(field, rows, allowedKeys)
+	default:
+		return validateSingleFixedTableRows(field, rows, allowedKeys)
+	}
+}
+
+func validateDynamicTableRows(field approval.FormFieldDefinition, rows []any, allowedKeys collections.Set[string]) error {
+	if field.Validation != nil {
+		if field.Validation.MinLength != nil && len(rows) < *field.Validation.MinLength {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMinRows, map[string]any{
+				"field": fieldLabel(field), "min": *field.Validation.MinLength,
+			}))
 		}
-	} else if len(field.FixedRows.Items) > 0 && len(rows) != len(field.FixedRows.Items) {
-		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldFixedRowsMismatch, map[string]any{"field": fieldLabel(field)}))
+
+		if field.Validation.MaxLength != nil && len(rows) > *field.Validation.MaxLength {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMaxRows, map[string]any{
+				"field": fieldLabel(field), "max": *field.Validation.MaxLength,
+			}))
+		}
 	}
 
-	var seenItemValues collections.Set[string]
-	if field.FixedRows != nil && len(field.FixedRows.Items) == 0 {
-		seenItemValues = collections.NewHashSetWithCapacity[string](len(rows))
-	}
+	return validateTableRows(field, rows, allowedKeys)
+}
 
+func validateTableRows(field approval.FormFieldDefinition, rows []any, allowedKeys collections.Set[string]) error {
 	for i, raw := range rows {
 		row, ok := raw.(map[string]any)
 		if !ok {
@@ -410,13 +426,7 @@ func validateTableField(field approval.FormFieldDefinition, value any) error {
 			}))
 		}
 
-		if field.FixedRows != nil {
-			if err := validateFixedTableRowItem(field, row, i, seenItemValues); err != nil {
-				return err
-			}
-		}
-
-		if err := validateTableRow(field, row, i+1); err != nil {
+		if err := validateTableRow(field, row, i+1, allowedKeys); err != nil {
 			return err
 		}
 	}
@@ -424,26 +434,174 @@ func validateTableField(field approval.FormFieldDefinition, value any) error {
 	return nil
 }
 
-func validateFixedTableRowItem(field approval.FormFieldDefinition, row map[string]any, rowIndex int, seenValues collections.Set[string]) error {
+func validateSingleFixedTableRows(field approval.FormFieldDefinition, rows []any, allowedKeys collections.Set[string]) error {
+	single := *field.FixedRows.Single
+	if len(single.Items) > 0 && len(rows) != len(single.Items) {
+		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldFixedRowsMismatch, map[string]any{"field": fieldLabel(field)}))
+	}
+
+	var seenItemValues collections.Set[string]
+	if len(single.Items) == 0 {
+		seenItemValues = collections.NewHashSetWithCapacity[string](len(rows))
+	}
+
+	for i, raw := range rows {
+		rowNumber := i + 1
+
+		row, ok := raw.(map[string]any)
+		if !ok {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMustBeRowObject, map[string]any{
+				"field": fieldLabel(field), "row": rowNumber,
+			}))
+		}
+
+		if err := validateFixedRowItemCell(field, single, row, rowNumber, i, seenItemValues); err != nil {
+			return err
+		}
+
+		if err := validateTableRow(field, row, rowNumber, allowedKeys); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateGroupedFixedTableRows(field approval.FormFieldDefinition, rows []any, allowedKeys collections.Set[string]) error {
+	grouping := field.FixedRows.Grouped
+
+	groupIndexByValue := make(map[string]int, len(grouping.Groups))
+	for i, group := range grouping.Groups {
+		groupIndexByValue[group.Value] = i
+	}
+
+	lastGroupIdx := -1
+	groupRowCount := 0
+
+	var seenItemValues collections.Set[string]
+
+	for i, raw := range rows {
+		rowNumber := i + 1
+
+		row, ok := raw.(map[string]any)
+		if !ok {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMustBeRowObject, map[string]any{
+				"field": fieldLabel(field), "row": rowNumber,
+			}))
+		}
+
+		groupValue, groupLabel, ok := extractFixedRowGroup(row, grouping.Key)
+		if !ok {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
+				"field": fieldLabel(field), "row": rowNumber,
+				"message": i18n.T(shared.ErrMessageFormFieldInvalidRowGroup),
+			}))
+		}
+
+		groupIdx, exists := groupIndexByValue[groupValue]
+		if !exists || groupLabel != grouping.Groups[groupIdx].Label {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
+				"field": fieldLabel(field), "row": rowNumber,
+				"message": i18n.T(shared.ErrMessageFormFieldFixedRowGroupMismatch),
+			}))
+		}
+
+		if groupIdx < lastGroupIdx {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
+				"field": fieldLabel(field), "row": rowNumber,
+				"message": i18n.T(shared.ErrMessageFormFieldFixedRowGroupOrder),
+			}))
+		}
+
+		if groupIdx > lastGroupIdx {
+			if err := finishFixedRowGroup(field, grouping.Groups, lastGroupIdx, groupRowCount); err != nil {
+				return err
+			}
+
+			if err := ensureNoSkippedStaticGroups(field, grouping.Groups, lastGroupIdx+1, groupIdx); err != nil {
+				return err
+			}
+
+			lastGroupIdx = groupIdx
+			groupRowCount = 0
+
+			if len(grouping.Groups[groupIdx].Items) == 0 {
+				seenItemValues = collections.NewHashSet[string]()
+			} else {
+				seenItemValues = nil
+			}
+		}
+
+		if err := validateFixedRowItemCell(field, grouping.Groups[groupIdx].FixedRowItems, row, rowNumber, groupRowCount, seenItemValues); err != nil {
+			return err
+		}
+
+		groupRowCount++
+
+		if err := validateTableRow(field, row, rowNumber, allowedKeys); err != nil {
+			return err
+		}
+	}
+
+	if err := finishFixedRowGroup(field, grouping.Groups, lastGroupIdx, groupRowCount); err != nil {
+		return err
+	}
+
+	return ensureNoSkippedStaticGroups(field, grouping.Groups, lastGroupIdx+1, len(grouping.Groups))
+}
+
+func finishFixedRowGroup(field approval.FormFieldDefinition, groups []approval.FixedRowGroup, groupIdx, rowCount int) error {
+	if groupIdx < 0 {
+		return nil
+	}
+
+	if len(groups[groupIdx].Items) > 0 && rowCount != len(groups[groupIdx].Items) {
+		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldFixedRowsMismatch, map[string]any{"field": fieldLabel(field)}))
+	}
+
+	return nil
+}
+
+func ensureNoSkippedStaticGroups(field approval.FormFieldDefinition, groups []approval.FixedRowGroup, from, to int) error {
+	for i := from; i < to; i++ {
+		if len(groups[i].Items) > 0 {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldFixedRowsMismatch, map[string]any{"field": fieldLabel(field)}))
+		}
+	}
+
+	return nil
+}
+
+func validateFixedRowItemCell(
+	field approval.FormFieldDefinition,
+	items approval.FixedRowItems,
+	row map[string]any,
+	rowNumber, itemIndex int,
+	seenValues collections.Set[string],
+) error {
 	fixed := field.FixedRows
-	headerName := fixedRowsHeaderLabel(fixed)
+	itemName := fixedRowsItemTitle(fixed)
 
 	itemValue, itemLabel, ok := extractFixedRowItem(row, fixed.ItemKey)
 	if !ok {
 		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-			"field": fieldLabel(field), "row": rowIndex + 1,
-			"message": i18n.T(shared.ErrMessageFormFieldInvalidRowItem, map[string]any{"field": headerName}),
+			"field": fieldLabel(field), "row": rowNumber,
+			"message": i18n.T(shared.ErrMessageFormFieldInvalidRowItem, map[string]any{"field": itemName}),
 		}))
 	}
 
-	if len(fixed.Items) > 0 {
-		expected := fixed.Items[rowIndex]
+	if len(items.Items) > 0 {
+		if itemIndex >= len(items.Items) {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldFixedRowsMismatch, map[string]any{"field": fieldLabel(field)}))
+		}
+
+		expected := items.Items[itemIndex]
 		expectedValue, expectedOk := shared.FormatFixedRowItemValue(expected.Value)
 
 		if !expectedOk || itemValue != expectedValue || itemLabel != expected.Label {
 			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-				"field": fieldLabel(field), "row": rowIndex + 1,
-				"message": i18n.T(shared.ErrMessageFormFieldFixedRowItemMismatch, map[string]any{"field": headerName}),
+				"field": fieldLabel(field), "row": rowNumber,
+				"message": i18n.T(shared.ErrMessageFormFieldFixedRowItemMismatch, map[string]any{"field": itemName}),
 			}))
 		}
 
@@ -452,59 +610,83 @@ func validateFixedTableRowItem(field approval.FormFieldDefinition, row map[strin
 
 	if !seenValues.Add(itemValue) {
 		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-			"field": fieldLabel(field), "row": rowIndex + 1,
-			"message": i18n.T(shared.ErrMessageFormFieldDuplicateRowItem, map[string]any{"field": headerName}),
+			"field": fieldLabel(field), "row": rowNumber,
+			"message": i18n.T(shared.ErrMessageFormFieldDuplicateRowItem, map[string]any{"field": itemName}),
 		}))
 	}
 
 	return nil
 }
 
-func fixedRowsHeaderLabel(fixed *approval.TableFixedRows) string {
-	if strings.TrimSpace(fixed.HeaderLabel) != "" {
-		return fixed.HeaderLabel
+func fixedRowsItemTitle(fixed *approval.TableFixedRows) string {
+	if strings.TrimSpace(fixed.ItemTitle) != "" {
+		return fixed.ItemTitle
 	}
 
 	return fixed.ItemKey
 }
 
-func extractFixedRowItem(row map[string]any, itemKey string) (value, label string, ok bool) {
-	rawItem, exists := row[itemKey]
+func extractFixedRowRawCell(row map[string]any, key string) (rawVal any, label string, ok bool) {
+	rawCell, exists := row[key]
 	if !exists {
-		return "", "", false
+		return nil, "", false
 	}
 
-	itemMap, isMap := rawItem.(map[string]any)
+	cellMap, isMap := rawCell.(map[string]any)
 	if !isMap {
-		return "", "", false
+		return nil, "", false
 	}
 
-	rawVal, hasVal := itemMap["value"]
-	rawLabel, hasLabel := itemMap["label"]
+	rawVal, hasVal := cellMap["value"]
+	rawLabel, hasLabel := cellMap["label"]
 
 	if !hasVal || !hasLabel {
+		return nil, "", false
+	}
+
+	labelStr, labelOk := rawLabel.(string)
+	if !labelOk {
+		return nil, "", false
+	}
+
+	return rawVal, labelStr, true
+}
+
+func extractFixedRowItem(row map[string]any, itemKey string) (value, label string, ok bool) {
+	rawVal, label, ok := extractFixedRowRawCell(row, itemKey)
+	if !ok {
 		return "", "", false
 	}
 
 	formattedVal, valOk := shared.FormatFixedRowItemValue(rawVal)
-	labelStr, labelOk := rawLabel.(string)
-
-	if !valOk || !labelOk {
+	if !valOk {
 		return "", "", false
 	}
 
-	return formattedVal, labelStr, true
+	return formattedVal, label, true
 }
 
-// validateTableRow applies each column definition to one row, mirroring the
-// top-level required/empty handling before delegating to the scalar checks.
-// Rows are closed like the top-level form: a key with no matching column (or
-// FixedRows.ItemKey for fixed-row tables) is rejected instead of silently
-// accumulating in the stored form data.
-func validateTableRow(field approval.FormFieldDefinition, row map[string]any, rowNumber int) error {
+func extractFixedRowGroup(row map[string]any, groupKey string) (value, label string, ok bool) {
+	rawVal, label, ok := extractFixedRowRawCell(row, groupKey)
+	if !ok {
+		return "", "", false
+	}
+
+	valueStr, valOk := rawVal.(string)
+	if !valOk || strings.TrimSpace(valueStr) == "" {
+		return "", "", false
+	}
+
+	return valueStr, label, true
+}
+
+func allowedTableRowKeys(field approval.FormFieldDefinition) collections.Set[string] {
 	extra := 0
 	if field.FixedRows != nil {
 		extra = 1
+		if field.FixedRows.Grouped != nil {
+			extra = 2
+		}
 	}
 
 	allowedKeys := collections.NewHashSetWithCapacity[string](len(field.Columns) + extra)
@@ -514,8 +696,21 @@ func validateTableRow(field approval.FormFieldDefinition, row map[string]any, ro
 
 	if field.FixedRows != nil {
 		allowedKeys.Add(field.FixedRows.ItemKey)
+
+		if field.FixedRows.Grouped != nil {
+			allowedKeys.Add(field.FixedRows.Grouped.Key)
+		}
 	}
 
+	return allowedKeys
+}
+
+// validateTableRow applies each column definition to one row, mirroring the
+// top-level required/empty handling before delegating to the scalar checks.
+// Rows are closed like the top-level form: a key with no matching column (or
+// FixedRows.ItemKey / FixedRows.Grouped.Key for fixed-row tables) is rejected
+// instead of silently accumulating in the stored form data.
+func validateTableRow(field approval.FormFieldDefinition, row map[string]any, rowNumber int, allowedKeys collections.Set[string]) error {
 	for key := range row {
 		if !allowedKeys.Contains(key) {
 			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{

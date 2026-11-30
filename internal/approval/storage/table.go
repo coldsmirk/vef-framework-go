@@ -358,8 +358,8 @@ func rowValues(columns []approval.FormTableColumn, instanceID string, rowIndex i
 }
 
 // lookupRowValue reads a column's value from a form row. Direct keys are tried
-// first; dotted keys (e.g. "<itemKey>.value" / "<itemKey>.label" emitted for
-// fixed-row table headers) traverse one nested object level.
+// first; dotted keys (e.g. "<groupKey>.value" / "<itemKey>.value" emitted for
+// fixed-row table cells) traverse one nested object level.
 func lookupRowValue(data map[string]any, sourceKey string) (any, bool) {
 	if raw, ok := data[sourceKey]; ok {
 		return raw, true

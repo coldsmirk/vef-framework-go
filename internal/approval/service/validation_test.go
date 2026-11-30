@@ -366,11 +366,13 @@ func TestValidateFormDataFixedRowsTable(t *testing.T) {
 		Key: "checks", Kind: approval.FieldTable, Label: "自查表", IsRequired: true,
 		Columns: columns,
 		FixedRows: &approval.TableFixedRows{
-			ItemKey:     "item",
-			HeaderLabel: "自查内容",
-			Items: []approval.FieldOption{
-				{Value: "c1", Label: "虚构手术收费（8分）"},
-				{Value: 2, Label: "使用非卫生技术人员（10分）"},
+			ItemKey:   "item",
+			ItemTitle: "自查内容",
+			Single: &approval.FixedRowItems{
+				Items: []approval.FieldOption{
+					{Value: "c1", Label: "虚构手术收费（8分）"},
+					{Value: 2, Label: "使用非卫生技术人员（10分）"},
+				},
 			},
 		},
 	}}
@@ -379,11 +381,13 @@ func TestValidateFormDataFixedRowsTable(t *testing.T) {
 		Key: "checks", Kind: approval.FieldTable, Label: "动态自查表", IsRequired: true,
 		Columns: columns,
 		FixedRows: &approval.TableFixedRows{
-			ItemKey:     "item",
-			HeaderLabel: "自查内容",
-			Source: &approval.FieldOptionSource{
-				Kind:    approval.OptionSourceRemote,
-				Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+			ItemKey:   "item",
+			ItemTitle: "自查内容",
+			Single: &approval.FixedRowItems{
+				Source: &approval.FieldOptionSource{
+					Kind:    approval.OptionSourceRemote,
+					Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+				},
 			},
 		},
 	}}
@@ -519,7 +523,262 @@ func TestValidateFormDataFixedRowsTable(t *testing.T) {
 				"checks": []any{map[string]any{"item": cell, "hasIssue": "no"}},
 			})
 			requireFormValidationError(t, err)
+			assert.Contains(t, err.Error(), "自查内容", "error message should name ItemTitle")
 		}
+	})
+}
+
+func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
+	svc := NewValidationService(mustInitiatorCompositeInternal(nil))
+
+	columns := []approval.FormFieldDefinition{
+		{Key: "hasIssue", Kind: approval.FieldSelect, Label: "存在问题", IsRequired: true, Options: []approval.FieldOption{
+			{Value: "no", Label: "无"},
+			{Value: "yes", Label: "有"},
+		}},
+		{Key: "owner", Kind: approval.FieldInput, Label: "责任人"},
+	}
+
+	mixedFields := []approval.FormFieldDefinition{{
+		Key: "checks", Kind: approval.FieldTable, Label: "分组自查表", IsRequired: true,
+		Columns: columns,
+		FixedRows: &approval.TableFixedRows{
+			ItemKey:   "item",
+			ItemTitle: "检查项",
+			Grouped: &approval.FixedRowGrouping{
+				Key: "group",
+				Groups: []approval.FixedRowGroup{
+					{
+						Value: "qual",
+						Label: "资质核查",
+						Items: []approval.FieldOption{
+							{Value: "c1", Label: "执业许可证"},
+							{Value: 2, Label: "诊疗科目"},
+						},
+					},
+					{
+						Value: "remote_g",
+						Label: "动态抽查",
+						Source: &approval.FieldOptionSource{
+							Kind:    approval.OptionSourceRemote,
+							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+						},
+					},
+					{
+						Value: "fee",
+						Label: "收费核查",
+						Items: []approval.FieldOption{
+							{Value: "c1", Label: "收费同编码项"},
+						},
+					},
+				},
+			},
+		},
+	}}
+
+	dynamicOnlyFields := []approval.FormFieldDefinition{{
+		Key: "checks", Kind: approval.FieldTable, Label: "全动态分组表", IsRequired: true,
+		Columns: columns,
+		FixedRows: &approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key: "group",
+				Groups: []approval.FixedRowGroup{
+					{
+						Value: "g1",
+						Label: "一组",
+						Source: &approval.FieldOptionSource{
+							Kind:    approval.OptionSourceRemote,
+							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list_a"},
+						},
+					},
+					{
+						Value: "g2",
+						Label: "二组",
+						Source: &approval.FieldOptionSource{
+							Kind:    approval.OptionSourceRemote,
+							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list_b"},
+						},
+					},
+				},
+			},
+		},
+	}}
+
+	grow := func(gVal, gLabel string, iVal any, iLabel, issue, owner string) map[string]any {
+		return map[string]any{
+			"group":    map[string]any{"value": gVal, "label": gLabel},
+			"item":     map[string]any{"value": iVal, "label": iLabel},
+			"hasIssue": issue,
+			"owner":    owner,
+		}
+	}
+
+	t.Run("AcceptsValidGroupedRowsIncludingSameItemValueAcrossGroups", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("qual", "资质核查", "c1", "执业许可证", "no", "张三"),
+				grow("qual", "资质核查", float64(2), "诊疗科目", "yes", "李四"),
+				grow("remote_g", "动态抽查", "c1", "接口项一", "no", "王五"),
+				grow("remote_g", "动态抽查", "r2", "接口项二", "no", ""),
+				grow("fee", "收费核查", "c1", "收费同编码项", "yes", "赵六"),
+			},
+		})
+		assert.NoError(t, err, "valid grouped rows with repeated item values across distinct groups must validate")
+	})
+
+	t.Run("AllowsAbsentRemoteGroup", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
+				grow("qual", "资质核查", json.Number("2"), "诊疗科目", "no", ""),
+				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
+			},
+		})
+		assert.NoError(t, err, "a remote group may contribute zero rows")
+	})
+
+	t.Run("RejectsWrongGroupLabel", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("qual", "篡改后的组名", "c1", "执业许可证", "no", ""),
+				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
+				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+	})
+
+	t.Run("RejectsUnknownGroupValue", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+			"checks": []any{
+				grow("ghost", "未知组", "a", "项A", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+	})
+
+	t.Run("RejectsMalformedGroupCell", func(t *testing.T) {
+		badGroupCells := []any{
+			"qual",
+			map[string]any{"value": "  ", "label": "资质核查"},
+			map[string]any{"value": 1, "label": "资质核查"},
+			map[string]any{"value": "qual", "label": 123},
+			map[string]any{"value": "qual"},
+		}
+		for _, cell := range badGroupCells {
+			err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+				"checks": []any{
+					map[string]any{
+						"group":    cell,
+						"item":     map[string]any{"value": "a", "label": "项A"},
+						"hasIssue": "no",
+					},
+				},
+			})
+			requireFormValidationError(t, err)
+		}
+	})
+
+	t.Run("RejectsGroupsOutOfOrder", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+			"checks": []any{
+				grow("g2", "二组", "a", "项A", "no", ""),
+				grow("g1", "一组", "b", "项B", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+	})
+
+	t.Run("RejectsGroupSplitIntoTwoSegments", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+			"checks": []any{
+				grow("g1", "一组", "a", "项A", "no", ""),
+				grow("g2", "二组", "b", "项B", "no", ""),
+				grow("g1", "一组", "c", "项C", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+	})
+
+	t.Run("RejectsAbsentStaticGroup", func(t *testing.T) {
+		// Missing trailing static group ("fee").
+		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
+				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+
+		// Missing leading static group ("qual").
+		err = svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+	})
+
+	t.Run("RejectsStaticGroupItemCountOrContentMismatch", func(t *testing.T) {
+		// Too few items in "qual".
+		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
+				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+
+		// Extra item in "fee".
+		err = svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
+				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
+				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
+				grow("fee", "收费核查", "c2", "多余项", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+
+		// Wrong item label in "qual".
+		err = svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+			"checks": []any{
+				grow("qual", "资质核查", "c1", "错误标签", "no", ""),
+				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
+				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+		assert.Contains(t, err.Error(), "检查项", "item mismatch message should name ItemTitle")
+	})
+
+	t.Run("RejectsDuplicateItemWithinAGroup", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+			"checks": []any{
+				grow("g1", "一组", "a", "项A", "no", ""),
+				grow("g1", "一组", "a", "项A重复", "yes", ""),
+			},
+		})
+		requireFormValidationError(t, err)
+		assert.Contains(t, err.Error(), "item", "item duplicate message should fall back to ItemKey when ItemTitle is empty")
+	})
+
+	t.Run("RejectsUnknownRowKeyInGroupedTable", func(t *testing.T) {
+		r := grow("g1", "一组", "a", "项A", "no", "")
+		r["extra"] = "sneaky"
+
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+			"checks": []any{r},
+		})
+		requireFormValidationError(t, err)
+	})
+
+	t.Run("RequiredRejectsEmptyGroupedTable", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+			"checks": []any{},
+		})
+		requireFormValidationError(t, err)
 	})
 }
 

@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "presentations": {
+    "pc": {
+      "children": [
+        {
+          "id": "Sub-pc",
+          "type": "subform",
+          "variant": "table",
+          "key": "checks",
+          "label": "自查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": { "kind": "static", "options": [{ "label": "项1", "value": "1" }] }
+            }
+          },
+          "template": [{ "id": "pc-a", "type": "textfield", "key": "note", "label": "说明" }]
+        }
+      ]
+    },
+    "mobile": {
+      "children": [
+        {
+          "id": "Sub-m",
+          "type": "subform",
+          "variant": "stack",
+          "key": "checks",
+          "label": "自查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item" },
+            "rowSource": {
+              "kind": "grouped",
+              "group": { "key": "group", "display": { "kind": "row" } },
+              "groups": [
+                {
+                  "value": "g1",
+                  "label": "分组一",
+                  "dataSource": { "kind": "static", "options": [{ "label": "项1", "value": "1" }] }
+                }
+              ]
+            }
+          },
+          "template": [{ "id": "m-a", "type": "textfield", "key": "note", "label": "说明" }]
+        }
+      ]
+    }
+  }
+}

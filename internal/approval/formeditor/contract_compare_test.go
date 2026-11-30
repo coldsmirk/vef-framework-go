@@ -169,15 +169,17 @@ func TestCompareFieldContracts(t *testing.T) {
 		require.ErrorIs(t, compareFieldContracts("score", pc, bounded), approval.ErrInvalidFormDesign, "min bound divergence must fail")
 	})
 
-	t.Run("FixedTableIgnoresHeaderLabelAndColumnOrder", func(t *testing.T) {
+	t.Run("FixedTableIgnoresItemTitleAndColumnOrder", func(t *testing.T) {
 		pc := &approval.FormFieldDefinition{
 			Key:        "checks",
 			Kind:       approval.FieldTable,
 			IsRequired: true,
 			FixedRows: &approval.TableFixedRows{
-				ItemKey:     "item",
-				HeaderLabel: "PC Header",
-				Items:       []approval.FieldOption{{Label: "Row 1", Value: "1"}},
+				ItemKey:   "item",
+				ItemTitle: "PC Header",
+				Single: &approval.FixedRowItems{
+					Items: []approval.FieldOption{{Label: "Row 1", Value: "1"}},
+				},
 			},
 			Columns: []approval.FormFieldDefinition{
 				{Key: "a", Kind: approval.FieldInput, ColumnType: approval.ColumnText},
@@ -189,9 +191,11 @@ func TestCompareFieldContracts(t *testing.T) {
 			Kind:       approval.FieldTable,
 			IsRequired: true,
 			FixedRows: &approval.TableFixedRows{
-				ItemKey:     "item",
-				HeaderLabel: "Mobile Header",
-				Items:       []approval.FieldOption{{Label: "Row 1", Value: "1"}},
+				ItemKey:   "item",
+				ItemTitle: "Mobile Header",
+				Single: &approval.FixedRowItems{
+					Items: []approval.FieldOption{{Label: "Row 1", Value: "1"}},
+				},
 			},
 			Columns: []approval.FormFieldDefinition{
 				{Key: "b", Kind: approval.FieldNumber, ColumnType: approval.ColumnDecimal, Scale: new(2)},
@@ -199,7 +203,91 @@ func TestCompareFieldContracts(t *testing.T) {
 			},
 		}
 
-		require.NoError(t, compareFieldContracts("checks", pc, mobile), "different headerLabel and column order should match")
+		require.NoError(t, compareFieldContracts("checks", pc, mobile), "different itemTitle and column order should match")
+	})
+
+	t.Run("GroupedFixedTableComparison", func(t *testing.T) {
+		baseGrouped := func(itemTitle string, grouping *approval.FixedRowGrouping) *approval.FormFieldDefinition {
+			return &approval.FormFieldDefinition{
+				Key:        "checks",
+				Kind:       approval.FieldTable,
+				IsRequired: true,
+				FixedRows: &approval.TableFixedRows{
+					ItemKey:   "item",
+					ItemTitle: itemTitle,
+					Grouped:   grouping,
+				},
+				Columns: []approval.FormFieldDefinition{
+					{Key: "note", Kind: approval.FieldInput, ColumnType: approval.ColumnText},
+				},
+			}
+		}
+
+		groups := []approval.FixedRowGroup{
+			{Value: "g1", Label: "Group 1", Items: []approval.FieldOption{{Label: "Item A", Value: "a"}}},
+			{Value: "g2", Label: "Group 2", Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hr.skill"}},
+		}
+
+		pc := baseGrouped("PC Title", &approval.FixedRowGrouping{Key: "group", Groups: groups})
+		mobileSame := baseGrouped("Mobile Title", &approval.FixedRowGrouping{Key: "group", Groups: groups})
+		require.NoError(t, compareFieldContracts("checks", pc, mobileSame),
+			"grouped fixed tables differing only in itemTitle should match")
+
+		singleTable := &approval.FormFieldDefinition{
+			Key:        "checks",
+			Kind:       approval.FieldTable,
+			IsRequired: true,
+			FixedRows: &approval.TableFixedRows{
+				ItemKey: "item",
+				Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Label: "Item A", Value: "a"}}},
+			},
+			Columns: []approval.FormFieldDefinition{
+				{Key: "note", Kind: approval.FieldInput, ColumnType: approval.ColumnText},
+			},
+		}
+		require.ErrorIs(t, compareFieldContracts("checks", pc, singleTable), approval.ErrInvalidFormDesign,
+			"grouped vs single fixed rows must conflict")
+
+		diffGroupKey := baseGrouped("Mobile Title", &approval.FixedRowGrouping{Key: "cat", Groups: groups})
+		require.ErrorIs(t, compareFieldContracts("checks", pc, diffGroupKey), approval.ErrInvalidFormDesign,
+			"different group key must conflict")
+
+		swappedOrder := baseGrouped("Mobile Title", &approval.FixedRowGrouping{
+			Key:    "group",
+			Groups: []approval.FixedRowGroup{groups[1], groups[0]},
+		})
+		require.ErrorIs(t, compareFieldContracts("checks", pc, swappedOrder), approval.ErrInvalidFormDesign,
+			"different group order must conflict")
+
+		diffGroupValue := baseGrouped("Mobile Title", &approval.FixedRowGrouping{
+			Key: "group",
+			Groups: []approval.FixedRowGroup{
+				{Value: "g1_alt", Label: "Group 1", Items: []approval.FieldOption{{Label: "Item A", Value: "a"}}},
+				groups[1],
+			},
+		})
+		require.ErrorIs(t, compareFieldContracts("checks", pc, diffGroupValue), approval.ErrInvalidFormDesign,
+			"different group value must conflict")
+
+		diffGroupLabel := baseGrouped("Mobile Title", &approval.FixedRowGrouping{
+			Key: "group",
+			Groups: []approval.FixedRowGroup{
+				{Value: "g1", Label: "Group One", Items: []approval.FieldOption{{Label: "Item A", Value: "a"}}},
+				groups[1],
+			},
+		})
+		require.ErrorIs(t, compareFieldContracts("checks", pc, diffGroupLabel), approval.ErrInvalidFormDesign,
+			"different group label must conflict")
+
+		diffGroupSource := baseGrouped("Mobile Title", &approval.FixedRowGrouping{
+			Key: "group",
+			Groups: []approval.FixedRowGroup{
+				groups[0],
+				{Value: "g2", Label: "Group 2", Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "sys.gender"}},
+			},
+		})
+		require.ErrorIs(t, compareFieldContracts("checks", pc, diffGroupSource), approval.ErrInvalidFormDesign,
+			"different group source must conflict")
 	})
 
 	t.Run("StorageMismatchReportsColumnAndScale", func(t *testing.T) {

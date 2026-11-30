@@ -170,9 +170,11 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 			{Key: "note", Kind: approval.FieldInput, Label: "说明"},
 		},
 		FixedRows: &approval.TableFixedRows{
-			ItemKey:     "item",
-			HeaderLabel: "自查内容",
-			Source:      &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hr.skill"},
+			ItemKey:   "item",
+			ItemTitle: "自查内容",
+			Single: &approval.FixedRowItems{
+				Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hr.skill"},
+			},
 		},
 	}}
 
@@ -205,7 +207,9 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 			Columns: []approval.FormFieldDefinition{{Key: "note", Kind: approval.FieldInput}},
 			FixedRows: &approval.TableFixedRows{
 				ItemKey: "item",
-				Source:  &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "missing.dict"},
+				Single: &approval.FixedRowItems{
+					Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "missing.dict"},
+				},
 			},
 		}}
 		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), unknownFields, map[string]any{
@@ -244,5 +248,83 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 
 		var re result.Error
 		assert.NotErrorAs(t, err, &re, "a load failure is not the submitter's validation error")
+	})
+
+	t.Run("GroupedCodeSetChecksPerGroupDictionaryAndLoadsOnce", func(t *testing.T) {
+		groupedFields := []approval.FormFieldDefinition{{
+			Key: "checks", Kind: approval.FieldTable, Label: "分组字典表", IsRequired: true,
+			Columns: []approval.FormFieldDefinition{
+				{Key: "note", Kind: approval.FieldInput, Label: "说明"},
+			},
+			FixedRows: &approval.TableFixedRows{
+				ItemKey:   "item",
+				ItemTitle: "检查项",
+				Grouped: &approval.FixedRowGrouping{
+					Key: "group",
+					Groups: []approval.FixedRowGroup{
+						{
+							Value:  "skills_a",
+							Label:  "技能组一",
+							Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hr.skill"},
+						},
+						{
+							Value:  "skills_b",
+							Label:  "技能组二",
+							Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hr.skill"},
+						},
+						{
+							Value:  "regions",
+							Label:  "区域组",
+							Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "common.region"},
+						},
+						{
+							Value: "remote_g",
+							Label: "接口组",
+							Source: &approval.FieldOptionSource{
+								Kind:    approval.OptionSourceRemote,
+								Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+							},
+						},
+					},
+				},
+			},
+		}}
+
+		loader := newRecordingLoader()
+		err := newService(loader).ValidateFormData(t.Context(), groupedFields, map[string]any{
+			"checks": []any{
+				map[string]any{
+					"group": map[string]any{"value": "skills_a", "label": "技能组一"},
+					"item":  map[string]any{"value": "go", "label": "Go"},
+					"note":  "ok",
+				},
+				map[string]any{
+					"group": map[string]any{"value": "skills_b", "label": "技能组二"},
+					"item":  map[string]any{"value": "go", "label": "Go"},
+					"note":  "same item in second group",
+				},
+				map[string]any{
+					"group": map[string]any{"value": "remote_g", "label": "接口组"},
+					"item":  map[string]any{"value": "arbitrary", "label": "任意接口项"},
+					"note":  "remote skips code set",
+				},
+			},
+		})
+		require.NoError(t, err, "valid grouped codeSet and remote rows must pass")
+		assert.Equal(t, 1, loader.loads["hr.skill"], "dictionary shared by two groups must be loaded once per call")
+		assert.Equal(t, 0, loader.loads["common.region"], "absent codeSet group must not fail or unnecessarily load")
+
+		// Invalid code in a codeSet group must fail with ItemTitle in the message.
+		err = newService(newRecordingLoader()).ValidateFormData(t.Context(), groupedFields, map[string]any{
+			"checks": []any{
+				map[string]any{
+					"group": map[string]any{"value": "skills_a", "label": "技能组一"},
+					"item":  map[string]any{"value": "rust", "label": "Rust"},
+					"note":  "bad",
+				},
+			},
+		})
+		requireFormValidationError(t, err)
+		assert.Contains(t, err.Error(), "检查项", "codeSet membership error should name ItemTitle")
 	})
 }

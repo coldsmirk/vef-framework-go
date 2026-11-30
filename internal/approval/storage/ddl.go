@@ -194,18 +194,52 @@ func validateGeneratedColumnName(sourceKey, column string, seen map[string]struc
 }
 
 // fixedRowColumnNames derives the two physical columns materialized for a
-// fixed-row table's {value, label} item header cell so SQL reports can group
-// and display by item directly without parsing JSON.
-func fixedRowColumnNames(itemKey string) (valueCol, labelCol string) {
-	base := sanitizeForIdentifier(itemKey)
+// fixed-row table's {value, label} group or item cell so SQL reports can group
+// and display directly without parsing JSON.
+func fixedRowColumnNames(cellKey string) (valueCol, labelCol string) {
+	base := sanitizeForIdentifier(cellKey)
 
 	return base + "_value", base + "_label"
+}
+
+func validateFixedRowColumns(tableKey, cellKey string, pool map[string]struct{}) error {
+	valueCol, labelCol := fixedRowColumnNames(cellKey)
+	if err := validateGeneratedColumnName(cellKey+".value", valueCol, pool); err != nil {
+		return fmt.Errorf("in table %q: %w", tableKey, err)
+	}
+
+	if err := validateGeneratedColumnName(cellKey+".label", labelCol, pool); err != nil {
+		return fmt.Errorf("in table %q: %w", tableKey, err)
+	}
+
+	return nil
+}
+
+func appendFixedRowColumns(dst []columnSpec, textType, cellKey string, sortOrder int) ([]columnSpec, int) {
+	valueCol, labelCol := fixedRowColumnNames(cellKey)
+
+	return append(dst,
+		columnSpec{
+			Name:           valueCol,
+			Type:           textType,
+			IsNullable:     false,
+			SourceFieldKey: new(cellKey + ".value"),
+			SortOrder:      sortOrder,
+		},
+		columnSpec{
+			Name:           labelCol,
+			Type:           textType,
+			IsNullable:     false,
+			SourceFieldKey: new(cellKey + ".label"),
+			SortOrder:      sortOrder + 1,
+		},
+	), sortOrder + 2
 }
 
 // validateChildTableSchema checks a detail-table field's physical mapping:
 // the sanitized table key (the child table's name suffix) must be a safe,
 // unique identifier, and every column (including the materialized fixed-row
-// value/label header columns when FixedRows is set) must map safely within
+// group/item value/label columns when FixedRows is set) must map safely within
 // the child table's own pool.
 func validateChildTableSchema(field approval.FormFieldDefinition, childNames map[string]struct{}) error {
 	// De-dupe on the SAME truncated suffix generation will emit — two long
@@ -228,13 +262,14 @@ func validateChildTableSchema(field approval.FormFieldDefinition, childNames map
 	pool := reservedColumnPool()
 
 	if field.FixedRows != nil {
-		valueCol, labelCol := fixedRowColumnNames(field.FixedRows.ItemKey)
-		if err := validateGeneratedColumnName(field.FixedRows.ItemKey+".value", valueCol, pool); err != nil {
-			return fmt.Errorf("in table %q: %w", field.Key, err)
+		if field.FixedRows.Grouped != nil {
+			if err := validateFixedRowColumns(field.Key, field.FixedRows.Grouped.Key, pool); err != nil {
+				return err
+			}
 		}
 
-		if err := validateGeneratedColumnName(field.FixedRows.ItemKey+".label", labelCol, pool); err != nil {
-			return fmt.Errorf("in table %q: %w", field.Key, err)
+		if err := validateFixedRowColumns(field.Key, field.FixedRows.ItemKey, pool); err != nil {
+			return err
 		}
 	}
 
@@ -331,24 +366,11 @@ func buildChildTableSpec(kind config.DBKind, t sqlTypes, versionID string, field
 	sortOrder := 3
 
 	if field.FixedRows != nil {
-		valueCol, labelCol := fixedRowColumnNames(field.FixedRows.ItemKey)
-		child.Columns = append(child.Columns,
-			columnSpec{
-				Name:           valueCol,
-				Type:           t.text,
-				IsNullable:     false,
-				SourceFieldKey: new(field.FixedRows.ItemKey + ".value"),
-				SortOrder:      sortOrder,
-			},
-			columnSpec{
-				Name:           labelCol,
-				Type:           t.text,
-				IsNullable:     false,
-				SourceFieldKey: new(field.FixedRows.ItemKey + ".label"),
-				SortOrder:      sortOrder + 1,
-			},
-		)
-		sortOrder += 2
+		if field.FixedRows.Grouped != nil {
+			child.Columns, sortOrder = appendFixedRowColumns(child.Columns, t.text, field.FixedRows.Grouped.Key, sortOrder)
+		}
+
+		child.Columns, sortOrder = appendFixedRowColumns(child.Columns, t.text, field.FixedRows.ItemKey, sortOrder)
 	}
 
 	for _, column := range field.Columns {

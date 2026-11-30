@@ -54,8 +54,9 @@ type FormFieldDefinition struct {
 	// detail tables are single-level by design. For a dynamic table field
 	// (FixedRows == nil), Validation.MinLength / MaxLength bound the ROW COUNT,
 	// and IsRequired means "at least one row". For a fixed-row table
-	// (FixedRows != nil), the read-only header cell under FixedRows.ItemKey is
-	// kept out of Columns.
+	// (FixedRows != nil), the read-only item cell under FixedRows.ItemKey (and
+	// the group cell under FixedRows.Grouped.Key when grouped) is kept out of
+	// Columns.
 	Columns []FormFieldDefinition `json:"columns,omitempty"`
 	// FixedRows describes fixed-row (matrix/checklist) semantics for a table
 	// field (Kind == FieldTable). Nil means dynamic rows (the applicant adds
@@ -65,7 +66,28 @@ type FormFieldDefinition struct {
 }
 
 // TableFixedRows describes the fixed-row contract of a FieldTable field.
-// Exactly one of Items or Source is populated:
+// Exactly one of Single and Grouped is populated:
+//   - Single holds one flat FixedRowItems set; each row carries
+//     {value, label} under ItemKey.
+//   - Grouped holds single-level FixedRowGrouping; each row carries
+//     {value, label} under Grouped.Key and ItemKey, with group rows contiguous
+//     in declared order.
+type TableFixedRows struct {
+	// ItemKey is the row key holding the snapshotted {value, label} item cell.
+	// It is never listed in FormFieldDefinition.Columns and is read-only for the
+	// applicant.
+	ItemKey string `json:"itemKey"`
+	// ItemTitle is the designer's item.title; used for display and validation
+	// messages only, and excluded from cross-device contract comparison.
+	ItemTitle string `json:"itemTitle,omitempty"`
+	// Single describes an ungrouped fixed-row item set.
+	Single *FixedRowItems `json:"single,omitempty"`
+	// Grouped describes single-level grouped fixed rows.
+	Grouped *FixedRowGrouping `json:"grouped,omitempty"`
+}
+
+// FixedRowItems describes the row items of a fixed-row table or one group of a
+// grouped fixed-row table. Exactly one of Items or Source is populated:
 //   - Static (inline or dereferenced ref-to-static) enumerates Items in order;
 //     submission validation requires submitted rows to match Items exactly
 //     (count, order, value and label).
@@ -74,17 +96,31 @@ type FormFieldDefinition struct {
 //     (when registered) and enforces unique values.
 //   - Remote sets Source{Kind: OptionSourceRemote, Request, Mapping};
 //     submission validation checks row item shape and unique values only.
-type TableFixedRows struct {
-	// ItemKey is the row key holding the snapshotted {value, label} item cell.
-	// It is never listed in FormFieldDefinition.Columns and is read-only for the
-	// applicant.
-	ItemKey string `json:"itemKey"`
-	// HeaderLabel is the display title of the row-header column.
-	HeaderLabel string `json:"headerLabel,omitempty"`
+type FixedRowItems struct {
 	// Items holds the frozen static row items in display order.
 	Items []FieldOption `json:"items,omitempty"`
 	// Source describes a non-static item source (codeSet or remote), post-dereference.
 	Source *FieldOptionSource `json:"source,omitempty"`
+}
+
+// FixedRowGrouping describes single-level grouping for a fixed-row table.
+type FixedRowGrouping struct {
+	// Key is the row key holding the snapshotted {value, label} group cell.
+	// It must differ from ItemKey and every template column key.
+	Key string `json:"key"`
+	// Groups lists the declared groups in display and submission order.
+	Groups []FixedRowGroup `json:"groups"`
+}
+
+// FixedRowGroup describes one declared group in a grouped fixed-row table.
+type FixedRowGroup struct {
+	// FixedRowItems is embedded so items/source sit beside value/label in JSON.
+	FixedRowItems
+
+	// Value is the stable group code used for storage and reporting.
+	Value string `json:"value"`
+	// Label is the display name of the group.
+	Label string `json:"label"`
 }
 
 // FieldOption represents a selectable option for select/radio/checkbox fields.

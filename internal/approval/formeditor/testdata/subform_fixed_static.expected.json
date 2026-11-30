@@ -28,11 +28,13 @@
     ],
     "fixedRows": {
       "itemKey": "item",
-      "headerLabel": "自查内容",
-      "items": [
-        { "label": "虚构不存在手术加收患者费用的（8分）", "value": "fee_fake" },
-        { "label": "使用非卫生技术人员从事诊疗工作的（10分）", "value": "non_licensed" }
-      ]
+      "itemTitle": "自查内容",
+      "single": {
+        "items": [
+          { "label": "虚构不存在手术加收患者费用的（8分）", "value": "fee_fake" },
+          { "label": "使用非卫生技术人员从事诊疗工作的（10分）", "value": "non_licensed" }
+        ]
+      }
     }
   },
   {
@@ -51,10 +53,12 @@
     ],
     "fixedRows": {
       "itemKey": "clause",
-      "items": [
-        { "label": "执业许可证在有效期内（5分）", "value": "lic_valid" },
-        { "label": "诊疗科目与核准登记一致（5分）", "value": "scope_match" }
-      ]
+      "single": {
+        "items": [
+          { "label": "执业许可证在有效期内（5分）", "value": "lic_valid" },
+          { "label": "诊疗科目与核准登记一致（5分）", "value": "scope_match" }
+        ]
+      }
     }
   }
 ]

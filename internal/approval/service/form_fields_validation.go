@@ -132,30 +132,89 @@ func validateTableFixedRows(field approval.FormFieldDefinition, columnKeys colle
 		return fmt.Errorf("%w: itemKey %q in table %q", errFixedRowsItemKeyConflict, fixed.ItemKey, field.Key)
 	}
 
-	hasItems := len(fixed.Items) > 0
-	hasSource := fixed.Source != nil
+	hasSingle := fixed.Single != nil
+	hasGrouped := fixed.Grouped != nil
+
+	if hasSingle && hasGrouped {
+		return fmt.Errorf("%w: table %q", errFixedRowsModeAmbiguous, field.Key)
+	}
+
+	if !hasSingle && !hasGrouped {
+		return fmt.Errorf("%w: table %q", errFixedRowsModeRequired, field.Key)
+	}
+
+	if hasSingle {
+		return validateFixedRowItems(*fixed.Single, field.Key)
+	}
+
+	return validateFixedRowGrouping(field.Key, fixed.ItemKey, fixed.Grouped, columnKeys)
+}
+
+func validateFixedRowGrouping(
+	tableKey, itemKey string,
+	grouping *approval.FixedRowGrouping,
+	columnKeys collections.Set[string],
+) error {
+	if strings.TrimSpace(grouping.Key) == "" {
+		return fmt.Errorf("%w: table %q", errFixedRowsGroupKeyEmpty, tableKey)
+	}
+
+	if grouping.Key == itemKey || columnKeys.Contains(grouping.Key) {
+		return fmt.Errorf("%w: groupKey %q in table %q", errFixedRowsGroupKeyConflict, grouping.Key, tableKey)
+	}
+
+	if len(grouping.Groups) == 0 {
+		return fmt.Errorf("%w: table %q", errFixedRowsGroupsRequired, tableKey)
+	}
+
+	seenValues := collections.NewHashSetWithCapacity[string](len(grouping.Groups))
+	for _, group := range grouping.Groups {
+		trimmedValue := strings.TrimSpace(group.Value)
+		if trimmedValue == "" {
+			return fmt.Errorf("%w: table %q", errFixedRowsGroupValueEmpty, tableKey)
+		}
+
+		if !seenValues.Add(trimmedValue) {
+			return fmt.Errorf("%w: %q in table %q", errFixedRowsDuplicateGroup, trimmedValue, tableKey)
+		}
+
+		if strings.TrimSpace(group.Label) == "" {
+			return fmt.Errorf("%w: group %q in table %q", errFixedRowsGroupLabelEmpty, trimmedValue, tableKey)
+		}
+
+		if err := validateFixedRowItems(group.FixedRowItems, tableKey+"["+trimmedValue+"]"); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validateFixedRowItems(items approval.FixedRowItems, path string) error {
+	hasItems := len(items.Items) > 0
+	hasSource := items.Source != nil
 
 	if hasItems && hasSource {
-		return fmt.Errorf("%w: table %q", errFixedRowsSourceAmbiguous, field.Key)
+		return fmt.Errorf("%w: %q", errFixedRowsSourceAmbiguous, path)
 	}
 
 	if !hasItems && !hasSource {
-		return fmt.Errorf("%w: table %q", errFixedRowsSourceRequired, field.Key)
+		return fmt.Errorf("%w: %q", errFixedRowsSourceRequired, path)
 	}
 
 	if hasSource {
-		return validateOptionSourceSpec(fixed.Source, field.Key)
+		return validateOptionSourceSpec(items.Source, path)
 	}
 
-	seenValues := collections.NewHashSetWithCapacity[string](len(fixed.Items))
-	for _, item := range fixed.Items {
+	seenValues := collections.NewHashSetWithCapacity[string](len(items.Items))
+	for _, item := range items.Items {
 		val, ok := shared.FormatFixedRowItemValue(item.Value)
 		if !ok {
-			return fmt.Errorf("%w: table %q", errFixedRowsInvalidItem, field.Key)
+			return fmt.Errorf("%w: %q", errFixedRowsInvalidItem, path)
 		}
 
 		if !seenValues.Add(val) {
-			return fmt.Errorf("%w: %q in table %q", errFixedRowsDuplicateItem, val, field.Key)
+			return fmt.Errorf("%w: %q in %q", errFixedRowsDuplicateItem, val, path)
 		}
 	}
 

@@ -93,28 +93,40 @@ var (
 // submits — misreported as a data error. Surface wrapped in
 // approval.ErrInvalidFormDesign.
 var (
-	errFormFieldKeyEmpty        = errors.New("form field key must not be empty")
-	errDuplicateFormFieldKey    = errors.New("duplicate form field key")
-	errInvalidFormFieldKind     = errors.New("invalid form field kind")
-	errInvalidFormPattern       = errors.New("form field validation pattern does not compile")
-	errInvalidFormLengthRange   = errors.New("form field minLength must not exceed maxLength")
-	errInvalidFormValueRange    = errors.New("form field min must not exceed max")
-	errTableColumnsRequired     = errors.New("table field requires at least one column")
-	errNestedTableColumn        = errors.New("table columns must not nest another table")
-	errColumnsOnScalarField     = errors.New("only table fields may declare columns")
-	errFixedRowsOnScalarField   = errors.New("only table fields may declare fixed rows")
-	errFixedRowsItemKeyEmpty    = errors.New("fixed rows item key must not be empty")
-	errFixedRowsItemKeyConflict = errors.New("fixed rows item key must not collide with a table column key")
-	errFixedRowsSourceRequired  = errors.New("fixed rows must declare either static items or an option source")
-	errFixedRowsSourceAmbiguous = errors.New("fixed rows must not declare both static items and an option source")
-	errFixedRowsInvalidItem     = errors.New("fixed rows static item must have a non-empty value")
-	errFixedRowsDuplicateItem   = errors.New("fixed rows static item values must be unique")
-
+	errFormFieldKeyEmpty             = errors.New("form field key must not be empty")
+	errDuplicateFormFieldKey         = errors.New("duplicate form field key")
+	errInvalidFormFieldKind          = errors.New("invalid form field kind")
+	errInvalidFormPattern            = errors.New("form field validation pattern does not compile")
+	errInvalidFormLengthRange        = errors.New("form field minLength must not exceed maxLength")
+	errInvalidFormValueRange         = errors.New("form field min must not exceed max")
+	errTableColumnsRequired          = errors.New("table field requires at least one column")
+	errNestedTableColumn             = errors.New("table columns must not nest another table")
+	errColumnsOnScalarField          = errors.New("only table fields may declare columns")
 	errInvalidOptionSourceKind       = errors.New("invalid form field option source kind")
 	errRemoteOptionRequestIncomplete = errors.New("remote option source requires a resource and an action")
 	errCodeSetOptionSourceIncomplete = errors.New("code set option source requires a code set")
 	errInvalidDateGranularity        = errors.New("invalid date granularity")
 	errGranularityNotAllowed         = errors.New("granularity is only allowed on date and daterange fields")
+)
+
+// Fixed-row table validation sentinels. Surface wrapped in
+// approval.ErrInvalidFormDesign.
+var (
+	errFixedRowsOnScalarField    = errors.New("only table fields may declare fixed rows")
+	errFixedRowsItemKeyEmpty     = errors.New("fixed rows item key must not be empty")
+	errFixedRowsItemKeyConflict  = errors.New("fixed rows item key must not collide with a table column key")
+	errFixedRowsModeRequired     = errors.New("fixed rows must declare either single or grouped mode")
+	errFixedRowsModeAmbiguous    = errors.New("fixed rows must not declare both single and grouped modes")
+	errFixedRowsGroupKeyEmpty    = errors.New("fixed rows group key must not be empty")
+	errFixedRowsGroupKeyConflict = errors.New("fixed rows group key must not collide with the item key or a table column key")
+	errFixedRowsGroupsRequired   = errors.New("grouped fixed rows must declare at least one group")
+	errFixedRowsGroupValueEmpty  = errors.New("fixed rows group value must not be empty")
+	errFixedRowsDuplicateGroup   = errors.New("fixed rows group values must be unique")
+	errFixedRowsGroupLabelEmpty  = errors.New("fixed rows group label must not be empty")
+	errFixedRowsSourceRequired   = errors.New("fixed rows must declare either static items or an option source")
+	errFixedRowsSourceAmbiguous  = errors.New("fixed rows must not declare both static items and an option source")
+	errFixedRowsInvalidItem      = errors.New("fixed rows static item must have a non-empty value")
+	errFixedRowsDuplicateItem    = errors.New("fixed rows static item values must be unique")
 )
 
 // Field-permission validation sentinels, raised by ValidateFieldPermissions

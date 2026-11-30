@@ -184,9 +184,10 @@ func projectLeaf(node *richBlock, path string, dataSources map[string]richDataSo
 //
 // In dynamic mode (default when rows is omitted), isRequired mirrors min >= 1
 // and table-level validation bounds the row count from min / max. In fixed mode
-// (matrix/checklist table), FixedRows carries the itemKey, optional headerLabel,
-// and either frozen static Items or a post-dereference Source (codeSet/remote),
-// while isRequired mirrors rows.required.
+// (matrix/checklist table), FixedRows carries itemKey, optional itemTitle, and
+// either Single (frozen static Items or post-dereference Source) or Grouped
+// (group key + ordered groups with per-group Items or Source), while isRequired
+// mirrors rows.required.
 func projectSubform(node *richBlock, dataSources map[string]richDataSource) (*approval.FormFieldDefinition, error) {
 	var columns []approval.FormFieldDefinition
 
@@ -279,27 +280,49 @@ func applyFixedSubformRows(
 	columnKeys collections.Set[string],
 	dataSources map[string]richDataSource,
 ) error {
-	if strings.TrimSpace(rows.ItemKey) == "" {
+	var itemKey, itemTitle string
+	if rows.Item != nil {
+		itemKey = rows.Item.Key
+		itemTitle = rows.Item.Title
+	}
+
+	if strings.TrimSpace(itemKey) == "" {
 		return errTableFixedRowsItemKeyEmpty(field.Key)
 	}
 
-	if columnKeys.Contains(rows.ItemKey) {
-		return errTableFixedRowsItemKeyConflict(field.Key, rows.ItemKey)
-	}
-
-	items, source := resolveOptionSourceValue(rows.Source, dataSources, false, false)
-	if source == nil && !isValidStaticFixedRowItems(items) {
-		return errTableFixedRowsSourceInvalid(field.Key)
+	if columnKeys.Contains(itemKey) {
+		return errTableFixedRowsItemKeyConflict(field.Key, itemKey)
 	}
 
 	fixed := &approval.TableFixedRows{
-		ItemKey:     rows.ItemKey,
-		HeaderLabel: rows.HeaderLabel,
+		ItemKey:   itemKey,
+		ItemTitle: itemTitle,
 	}
-	if source != nil {
-		fixed.Source = source
-	} else {
-		fixed.Items = items
+
+	var sourceKind string
+	if rows.RowSource != nil {
+		sourceKind = rows.RowSource.Kind
+	}
+
+	switch sourceKind {
+	case "single":
+		rowItems, ok := resolveFixedRowItems(rows.RowSource.DataSource, dataSources)
+		if !ok {
+			return errTableFixedRowsSourceInvalid(field.Key)
+		}
+
+		fixed.Single = &rowItems
+
+	case "grouped":
+		grouping, err := projectFixedRowGrouping(field.Key, itemKey, rows.RowSource, columnKeys, dataSources)
+		if err != nil {
+			return err
+		}
+
+		fixed.Grouped = grouping
+
+	default:
+		return errTableFixedRowsSourceKindInvalid(field.Key, sourceKind)
 	}
 
 	field.FixedRows = fixed
@@ -309,6 +332,95 @@ func applyFixedSubformRows(
 	}
 
 	return nil
+}
+
+func projectFixedRowGrouping(
+	tableKey, itemKey string,
+	rowSource *richFixedRowSource,
+	columnKeys collections.Set[string],
+	dataSources map[string]richDataSource,
+) (*approval.FixedRowGrouping, error) {
+	var groupKey string
+	if rowSource.Group != nil {
+		groupKey = rowSource.Group.Key
+	}
+
+	if strings.TrimSpace(groupKey) == "" {
+		return nil, errTableFixedRowsGroupKeyEmpty(tableKey)
+	}
+
+	if groupKey == itemKey || columnKeys.Contains(groupKey) {
+		return nil, errTableFixedRowsGroupKeyConflict(tableKey, groupKey)
+	}
+
+	if len(rowSource.Groups) == 0 {
+		return nil, errTableFixedRowsGroupsEmpty(tableKey)
+	}
+
+	seenValues := collections.NewHashSetWithCapacity[string](len(rowSource.Groups))
+	groups := make([]approval.FixedRowGroup, 0, len(rowSource.Groups))
+
+	for i, group := range rowSource.Groups {
+		trimmedValue := strings.TrimSpace(group.Value)
+		if trimmedValue == "" {
+			return nil, errTableFixedRowsGroupValueEmpty(tableKey, i+1)
+		}
+
+		if !seenValues.Add(trimmedValue) {
+			return nil, errTableFixedRowsGroupValueDuplicate(tableKey, trimmedValue)
+		}
+
+		if strings.TrimSpace(group.Label) == "" {
+			return nil, errTableFixedRowsGroupLabelEmpty(tableKey, i+1)
+		}
+
+		rowItems, ok := resolveFixedRowItems(group.DataSource, dataSources)
+		if !ok {
+			return nil, errTableFixedRowsGroupSourceInvalid(tableKey, trimmedValue)
+		}
+
+		groups = append(groups, approval.FixedRowGroup{
+			Value:  group.Value,
+			Label:  group.Label,
+			Items:  rowItems.Items,
+			Source: rowItems.Source,
+		})
+	}
+
+	return &approval.FixedRowGrouping{
+		Key:    groupKey,
+		Groups: groups,
+	}, nil
+}
+
+func resolveFixedRowItems(source *richOptionSource, dataSources map[string]richDataSource) (approval.FixedRowItems, bool) {
+	items, resolvedSource := resolveOptionSourceValue(source, dataSources, false, false)
+	if resolvedSource != nil {
+		if !isValidFixedRowOptionSource(resolvedSource) {
+			return approval.FixedRowItems{}, false
+		}
+
+		return approval.FixedRowItems{Source: resolvedSource}, true
+	}
+
+	if !isValidStaticFixedRowItems(items) {
+		return approval.FixedRowItems{}, false
+	}
+
+	return approval.FixedRowItems{Items: items}, true
+}
+
+func isValidFixedRowOptionSource(source *approval.FieldOptionSource) bool {
+	switch source.Kind {
+	case approval.OptionSourceCodeSet:
+		return strings.TrimSpace(source.CodeSet) != ""
+	case approval.OptionSourceRemote:
+		return source.Request != nil &&
+			strings.TrimSpace(source.Request.Resource) != "" &&
+			strings.TrimSpace(source.Request.Action) != ""
+	default:
+		return false
+	}
 }
 
 func isValidStaticFixedRowItems(items []approval.FieldOption) bool {

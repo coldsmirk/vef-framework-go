@@ -61,41 +61,69 @@ type codeSetChecker struct {
 	loaded map[string]map[string]string
 }
 
-// checkRows applies check to a fixed-row table's code-set header items (when
-// sourced from a data dictionary) and to every code-set column of a detail
-// table's rows, naming the row of a value the dictionary does not hold.
+// checkRows applies check to a fixed-row table's code-set items (single mode or
+// per-group in grouped mode) and to every code-set column of a detail table's
+// rows, naming the row of a value the dictionary does not hold.
 func (c *codeSetChecker) checkRows(ctx context.Context, field approval.FormFieldDefinition, value any) error {
 	rows, _ := value.([]any)
 
-	var fixedRowCodes map[string]string
+	var (
+		hasSingleCodeSet bool
+		singleRowCodes   map[string]string
+		groupCodeSets    map[string]string
+	)
 
-	hasFixedCodeSet := field.FixedRows != nil && field.FixedRows.Source != nil && field.FixedRows.Source.Kind == approval.OptionSourceCodeSet
-	if hasFixedCodeSet {
-		var err error
+	if fixed := field.FixedRows; fixed != nil {
+		if fixed.Single != nil && fixed.Single.Source != nil && fixed.Single.Source.Kind == approval.OptionSourceCodeSet {
+			hasSingleCodeSet = true
 
-		fixedRowCodes, err = c.codes(ctx, field.FixedRows.Source.CodeSet)
-		if err != nil {
-			return err
+			var err error
+
+			singleRowCodes, err = c.codes(ctx, fixed.Single.Source.CodeSet)
+			if err != nil {
+				return err
+			}
+		} else if fixed.Grouped != nil {
+			for _, group := range fixed.Grouped.Groups {
+				if group.Source != nil && group.Source.Kind == approval.OptionSourceCodeSet {
+					if groupCodeSets == nil {
+						groupCodeSets = make(map[string]string)
+					}
+
+					groupCodeSets[group.Value] = group.Source.CodeSet
+				}
+			}
 		}
 	}
 
 	for i, raw := range rows {
+		rowNumber := i + 1
 		row, _ := raw.(map[string]any)
 
-		if hasFixedCodeSet {
-			itemValue, _, ok := extractFixedRowItem(row, field.FixedRows.ItemKey)
+		if hasSingleCodeSet {
+			if err := checkFixedRowCodeSetItem(field, row, rowNumber, singleRowCodes); err != nil {
+				return err
+			}
+		} else if len(groupCodeSets) > 0 {
+			groupKey := field.FixedRows.Grouped.Key
+
+			groupValue, _, ok := extractFixedRowGroup(row, groupKey)
 			if !ok {
 				return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-					"field": fieldLabel(field), "row": i + 1,
-					"message": i18n.T(shared.ErrMessageFormFieldInvalidRowItem, map[string]any{"field": fixedRowsHeaderLabel(field.FixedRows)}),
+					"field": fieldLabel(field), "row": rowNumber,
+					"message": i18n.T(shared.ErrMessageFormFieldInvalidRowGroup),
 				}))
 			}
 
-			if _, exists := fixedRowCodes[itemValue]; !exists {
-				return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-					"field": fieldLabel(field), "row": i + 1,
-					"message": i18n.T(shared.ErrMessageFormFieldInvalidValue, map[string]any{"field": fixedRowsHeaderLabel(field.FixedRows)}),
-				}))
+			if codeSet, hasCodeSet := groupCodeSets[groupValue]; hasCodeSet {
+				codes, err := c.codes(ctx, codeSet)
+				if err != nil {
+					return err
+				}
+
+				if err := checkFixedRowCodeSetItem(field, row, rowNumber, codes); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -112,11 +140,32 @@ func (c *codeSetChecker) checkRows(ctx context.Context, field approval.FormField
 
 			if !valid {
 				return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-					"field": fieldLabel(field), "row": i + 1,
+					"field": fieldLabel(field), "row": rowNumber,
 					"message": i18n.T(shared.ErrMessageFormFieldInvalidValue, map[string]any{"field": fieldLabel(column)}),
 				}))
 			}
 		}
+	}
+
+	return nil
+}
+
+func checkFixedRowCodeSetItem(field approval.FormFieldDefinition, row map[string]any, rowNumber int, codes map[string]string) error {
+	itemName := fixedRowsItemTitle(field.FixedRows)
+
+	itemValue, _, ok := extractFixedRowItem(row, field.FixedRows.ItemKey)
+	if !ok {
+		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
+			"field": fieldLabel(field), "row": rowNumber,
+			"message": i18n.T(shared.ErrMessageFormFieldInvalidRowItem, map[string]any{"field": itemName}),
+		}))
+	}
+
+	if _, exists := codes[itemValue]; !exists {
+		return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
+			"field": fieldLabel(field), "row": rowNumber,
+			"message": i18n.T(shared.ErrMessageFormFieldInvalidValue, map[string]any{"field": itemName}),
+		}))
 	}
 
 	return nil

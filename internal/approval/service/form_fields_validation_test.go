@@ -299,28 +299,69 @@ func TestValidateFormFieldsTableFixedRows(t *testing.T) {
 		}}
 	}
 
-	t.Run("AcceptsStaticCodeSetAndRemoteFixedRows", func(t *testing.T) {
+	t.Run("AcceptsStaticCodeSetAndRemoteSingleFixedRows", func(t *testing.T) {
 		assert.NoError(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
-			ItemKey:     "item",
-			HeaderLabel: "自查内容",
-			Items: []approval.FieldOption{
-				{Value: "c1", Label: "项1"},
-				{Value: 2, Label: "项2"},
+			ItemKey:   "item",
+			ItemTitle: "自查内容",
+			Single: &approval.FixedRowItems{
+				Items: []approval.FieldOption{
+					{Value: "c1", Label: "项1"},
+					{Value: 2, Label: "项2"},
+				},
 			},
 		})), "static fixed rows with unique non-empty values must deploy")
 
 		assert.NoError(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-			Source:  &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hosp.check"},
+			Single: &approval.FixedRowItems{
+				Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hosp.check"},
+			},
 		})), "codeSet fixed rows must deploy")
 
 		assert.NoError(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-			Source: &approval.FieldOptionSource{
-				Kind:    approval.OptionSourceRemote,
-				Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+			Single: &approval.FixedRowItems{
+				Source: &approval.FieldOptionSource{
+					Kind:    approval.OptionSourceRemote,
+					Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+				},
 			},
 		})), "remote fixed rows with complete request must deploy")
+	})
+
+	t.Run("AcceptsGroupedFixedRowsWithMixedSourcesAndCrossGroupDuplicateItems", func(t *testing.T) {
+		assert.NoError(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey:   "item",
+			ItemTitle: "自查内容",
+			Grouped: &approval.FixedRowGrouping{
+				Key: "group",
+				Groups: []approval.FixedRowGroup{
+					{
+						Value: "g1",
+						Label: "分组一",
+						Items: []approval.FieldOption{{Value: "shared", Label: "项一"}},
+					},
+					{
+						Value: "g2",
+						Label: "分组二",
+						Items: []approval.FieldOption{{Value: "shared", Label: "项一（同值跨组）"}},
+					},
+					{
+						Value:  "g3",
+						Label:  "字典组",
+						Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hosp.check"},
+					},
+					{
+						Value: "g4",
+						Label: "接口组",
+						Source: &approval.FieldOptionSource{
+							Kind:    approval.OptionSourceRemote,
+							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+						},
+					},
+				},
+			},
+		})), "grouped fixed rows with mixed valid sources and shared item values across groups must deploy")
 	})
 
 	t.Run("RejectsFixedRowsOnScalarField", func(t *testing.T) {
@@ -328,7 +369,7 @@ func TestValidateFormFieldsTableFixedRows(t *testing.T) {
 			Key: "title", Kind: approval.FieldInput,
 			FixedRows: &approval.TableFixedRows{
 				ItemKey: "item",
-				Items:   []approval.FieldOption{{Value: "a", Label: "A"}},
+				Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Value: "a", Label: "A"}}},
 			},
 		}}
 		assert.ErrorIs(t, svc.ValidateFormFields(fields), errFixedRowsOnScalarField,
@@ -338,7 +379,7 @@ func TestValidateFormFieldsTableFixedRows(t *testing.T) {
 	t.Run("RejectsEmptyItemKey", func(t *testing.T) {
 		err := svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "   ",
-			Items:   []approval.FieldOption{{Value: "a", Label: "A"}},
+			Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Value: "a", Label: "A"}}},
 		}))
 		assert.ErrorIs(t, err, errFixedRowsItemKeyEmpty, "whitespace itemKey must be rejected")
 	})
@@ -346,47 +387,177 @@ func TestValidateFormFieldsTableFixedRows(t *testing.T) {
 	t.Run("RejectsItemKeyCollidingWithColumn", func(t *testing.T) {
 		err := svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "owner",
-			Items:   []approval.FieldOption{{Value: "a", Label: "A"}},
+			Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Value: "a", Label: "A"}}},
 		}))
 		assert.ErrorIs(t, err, errFixedRowsItemKeyConflict, "itemKey must not collide with any template column key")
+	})
+
+	t.Run("RejectsMissingOrAmbiguousMode", func(t *testing.T) {
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+		})), errFixedRowsModeRequired, "fixed rows without single or grouped must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Value: "a", Label: "A"}}},
+			Grouped: &approval.FixedRowGrouping{
+				Key:    "group",
+				Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "a", Label: "A"}}}},
+			},
+		})), errFixedRowsModeAmbiguous, "fixed rows cannot declare both single and grouped")
 	})
 
 	t.Run("RejectsMissingOrAmbiguousSource", func(t *testing.T) {
 		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-		})), errFixedRowsSourceRequired, "fixed rows without items or source must be rejected")
+			Single:  &approval.FixedRowItems{},
+		})), errFixedRowsSourceRequired, "single fixed rows without items or source must be rejected")
 
 		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-			Items:   []approval.FieldOption{{Value: "a", Label: "A"}},
-			Source:  &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hosp.check"},
-		})), errFixedRowsSourceAmbiguous, "fixed rows cannot declare both static items and a dynamic source")
+			Single: &approval.FixedRowItems{
+				Items:  []approval.FieldOption{{Value: "a", Label: "A"}},
+				Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hosp.check"},
+			},
+		})), errFixedRowsSourceAmbiguous, "single fixed rows cannot declare both static items and a dynamic source")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key:    "group",
+				Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1"}},
+			},
+		})), errFixedRowsSourceRequired, "grouped item set without items or source must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key: "group",
+				Groups: []approval.FixedRowGroup{{
+					Value:  "g1",
+					Label:  "G1",
+					Items:  []approval.FieldOption{{Value: "a", Label: "A"}},
+					Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: "hosp.check"},
+				}},
+			},
+		})), errFixedRowsSourceAmbiguous, "grouped item set cannot declare both static items and a dynamic source")
+	})
+
+	t.Run("RejectsInvalidGroupConfiguration", func(t *testing.T) {
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key:    "  ",
+				Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "a", Label: "A"}}}},
+			},
+		})), errFixedRowsGroupKeyEmpty, "whitespace group key must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key:    "item",
+				Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "a", Label: "A"}}}},
+			},
+		})), errFixedRowsGroupKeyConflict, "group key colliding with itemKey must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key:    "owner",
+				Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "a", Label: "A"}}}},
+			},
+		})), errFixedRowsGroupKeyConflict, "group key colliding with template column must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{Key: "group"},
+		})), errFixedRowsGroupsRequired, "grouped fixed rows with no groups must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key:    "group",
+				Groups: []approval.FixedRowGroup{{Value: "  ", Label: "G1", Items: []approval.FieldOption{{Value: "a", Label: "A"}}}},
+			},
+		})), errFixedRowsGroupValueEmpty, "blank group value must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key: "group",
+				Groups: []approval.FixedRowGroup{
+					{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "a", Label: "A"}}},
+					{Value: " g1 ", Label: "G1 dup", Items: []approval.FieldOption{{Value: "b", Label: "B"}}},
+				},
+			},
+		})), errFixedRowsDuplicateGroup, "duplicate trimmed group values must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key:    "group",
+				Groups: []approval.FixedRowGroup{{Value: "g1", Label: "   ", Items: []approval.FieldOption{{Value: "a", Label: "A"}}}},
+			},
+		})), errFixedRowsGroupLabelEmpty, "blank group label must be rejected")
 	})
 
 	t.Run("RejectsBlankOrDuplicateStaticItemValues", func(t *testing.T) {
 		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-			Items:   []approval.FieldOption{{Value: "  ", Label: "空值"}},
+			Single:  &approval.FixedRowItems{Items: []approval.FieldOption{{Value: "  ", Label: "空值"}}},
 		})), errFixedRowsInvalidItem, "blank static item value must be rejected")
 
 		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-			Items: []approval.FieldOption{
-				{Value: "dup", Label: "项1"},
-				{Value: "dup", Label: "项2"},
+			Single: &approval.FixedRowItems{
+				Items: []approval.FieldOption{
+					{Value: "dup", Label: "项1"},
+					{Value: "dup", Label: "项2"},
+				},
 			},
 		})), errFixedRowsDuplicateItem, "duplicate static item values must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key: "group",
+				Groups: []approval.FixedRowGroup{{
+					Value: "g1",
+					Label: "G1",
+					Items: []approval.FieldOption{
+						{Value: "dup", Label: "项1"},
+						{Value: "dup", Label: "项2"},
+					},
+				}},
+			},
+		})), errFixedRowsDuplicateItem, "duplicate static item values within one group must be rejected")
 	})
 
 	t.Run("RejectsIncompleteDynamicSource", func(t *testing.T) {
 		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-			Source:  &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: " "},
+			Single: &approval.FixedRowItems{
+				Source: &approval.FieldOptionSource{Kind: approval.OptionSourceCodeSet, CodeSet: " "},
+			},
 		})), errCodeSetOptionSourceIncomplete, "blank codeSet must be rejected")
 
 		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
 			ItemKey: "item",
-			Source:  &approval.FieldOptionSource{Kind: approval.OptionSourceRemote},
+			Single: &approval.FixedRowItems{
+				Source: &approval.FieldOptionSource{Kind: approval.OptionSourceRemote},
+			},
 		})), errRemoteOptionRequestIncomplete, "remote source without request must be rejected")
+
+		assert.ErrorIs(t, svc.ValidateFormFields(tableWithFixed(&approval.TableFixedRows{
+			ItemKey: "item",
+			Grouped: &approval.FixedRowGrouping{
+				Key: "group",
+				Groups: []approval.FixedRowGroup{{
+					Value:  "g1",
+					Label:  "G1",
+					Source: &approval.FieldOptionSource{Kind: approval.OptionSourceRemote, Request: &approval.RemoteOptionRequest{Resource: "hosp/check"}},
+				}},
+			},
+		})), errRemoteOptionRequestIncomplete, "grouped remote source without action must be rejected")
 	})
 }

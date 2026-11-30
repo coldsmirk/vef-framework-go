@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "presentations": {
+    "pc": {
+      "children": [
+        {
+          "id": "Sub",
+          "type": "subform",
+          "variant": "table",
+          "key": "checks",
+          "label": "自查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "remote",
+                "request": { "resource": "hosp/checklist" }
+              }
+            }
+          },
+          "template": [{ "id": "C1", "type": "textfield", "key": "note", "label": "说明" }]
+        }
+      ]
+    }
+  }
+}

@@ -22,17 +22,18 @@
           "label": "医疗机构资质自查",
           "rows": {
             "mode": "fixed",
-            "itemKey": "item",
-            "headerLabel": "自查内容",
-            "headerWidth": 320,
-            "required": true,
-            "source": {
-              "kind": "static",
-              "options": [
-                { "label": "虚构不存在手术加收患者费用的（8分）", "value": "fee_fake" },
-                { "label": "使用非卫生技术人员从事诊疗工作的（10分）", "value": "non_licensed" }
-              ]
-            }
+            "item": { "key": "item", "title": "自查内容", "width": 320 },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "static",
+                "options": [
+                  { "label": "虚构不存在手术加收患者费用的（8分）", "value": "fee_fake" },
+                  { "label": "使用非卫生技术人员从事诊疗工作的（10分）", "value": "non_licensed" }
+                ]
+              }
+            },
+            "required": true
           },
           "template": [
             {
@@ -60,8 +61,11 @@
           "label": "引用条款自查",
           "rows": {
             "mode": "fixed",
-            "itemKey": "clause",
-            "source": { "kind": "ref", "dataSourceId": "DS_CHECKLIST" }
+            "item": { "key": "clause" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": { "kind": "ref", "dataSourceId": "DS_CHECKLIST" }
+            }
           },
           "template": [
             { "id": "C3", "type": "textfield", "key": "remark", "label": "整改措施" }

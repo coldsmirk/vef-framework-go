@@ -48,14 +48,15 @@
           "label": "PC 自查表",
           "rows": {
             "mode": "fixed",
-            "itemKey": "item",
-            "headerLabel": "PC 检查项",
-            "headerWidth": 240,
-            "required": true,
-            "source": {
-              "kind": "static",
-              "options": [{ "label": "项1", "value": "1" }]
-            }
+            "item": { "key": "item", "title": "PC 检查项", "width": 240 },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "static",
+                "options": [{ "label": "项1", "value": "1" }]
+              }
+            },
+            "required": true
           },
           "template": [
             {
@@ -110,13 +111,15 @@
           "label": "手机自查表",
           "rows": {
             "mode": "fixed",
-            "itemKey": "item",
-            "headerLabel": "手机检查项",
-            "required": true,
-            "source": {
-              "kind": "static",
-              "options": [{ "label": "项1", "value": "1" }]
-            }
+            "item": { "key": "item", "title": "手机检查项" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "static",
+                "options": [{ "label": "项1", "value": "1" }]
+              }
+            },
+            "required": true
           },
           "template": [
             {

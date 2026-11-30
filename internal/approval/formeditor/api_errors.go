@@ -55,14 +55,14 @@ func errTableRowsModeInvalid(path, mode string) error {
 	}))
 }
 
-// errTableFixedRowsItemKeyEmpty rejects a fixed-row detail table whose itemKey
+// errTableFixedRowsItemKeyEmpty rejects a fixed-row detail table whose item.key
 // is missing or whitespace-only.
 func errTableFixedRowsItemKeyEmpty(path string) error {
 	return projectionError(i18n.T("approval_form_table_fixed_rows_item_key_empty", map[string]any{"field": path}))
 }
 
 // errTableFixedRowsItemKeyConflict rejects a fixed-row detail table whose
-// itemKey collides with one of its template column keys.
+// item.key collides with one of its template column keys.
 func errTableFixedRowsItemKeyConflict(path, itemKey string) error {
 	return projectionError(i18n.T("approval_form_table_fixed_rows_item_key_conflict", map[string]any{
 		"field":   path,
@@ -70,11 +70,78 @@ func errTableFixedRowsItemKeyConflict(path, itemKey string) error {
 	}))
 }
 
-// errTableFixedRowsSourceInvalid rejects a fixed-row detail table whose item
-// source is absent, dangling, or a static list with no items, blank values, or
-// duplicate values.
+// errTableFixedRowsSourceKindInvalid rejects a fixed-row detail table whose
+// rowSource.kind is neither "single" nor "grouped".
+func errTableFixedRowsSourceKindInvalid(path, kind string) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_source_kind_invalid", map[string]any{
+		"field": path,
+		"kind":  kind,
+	}))
+}
+
+// errTableFixedRowsSourceInvalid rejects a single-mode fixed-row detail table
+// whose item source is absent, dangling, incomplete, or a static list with no
+// items, blank values, or duplicate values.
 func errTableFixedRowsSourceInvalid(path string) error {
 	return projectionError(i18n.T("approval_form_table_fixed_rows_source_invalid", map[string]any{"field": path}))
+}
+
+// errTableFixedRowsGroupKeyEmpty rejects a grouped fixed-row detail table whose
+// group.key is missing or whitespace-only.
+func errTableFixedRowsGroupKeyEmpty(path string) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_group_key_empty", map[string]any{"field": path}))
+}
+
+// errTableFixedRowsGroupKeyConflict rejects a grouped fixed-row detail table
+// whose group.key collides with item.key or a template column key.
+func errTableFixedRowsGroupKeyConflict(path, groupKey string) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_group_key_conflict", map[string]any{
+		"field":    path,
+		"groupKey": groupKey,
+	}))
+}
+
+// errTableFixedRowsGroupsEmpty rejects a grouped fixed-row detail table with no
+// declared groups.
+func errTableFixedRowsGroupsEmpty(path string) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_groups_empty", map[string]any{"field": path}))
+}
+
+// errTableFixedRowsGroupValueEmpty rejects a grouped fixed-row detail table
+// containing a group with a missing or whitespace-only value.
+func errTableFixedRowsGroupValueEmpty(path string, index int) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_group_value_empty", map[string]any{
+		"field": path,
+		"index": index,
+	}))
+}
+
+// errTableFixedRowsGroupValueDuplicate rejects a grouped fixed-row detail table
+// containing duplicate trimmed group values.
+func errTableFixedRowsGroupValueDuplicate(path, value string) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_group_value_duplicate", map[string]any{
+		"field": path,
+		"value": value,
+	}))
+}
+
+// errTableFixedRowsGroupLabelEmpty rejects a grouped fixed-row detail table
+// containing a group with a missing or whitespace-only label.
+func errTableFixedRowsGroupLabelEmpty(path string, index int) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_group_label_empty", map[string]any{
+		"field": path,
+		"index": index,
+	}))
+}
+
+// errTableFixedRowsGroupSourceInvalid rejects a group whose item source is
+// absent, dangling, incomplete, or a static list with no items, blank values,
+// or duplicate values within that group.
+func errTableFixedRowsGroupSourceInvalid(path, group string) error {
+	return projectionError(i18n.T("approval_form_table_fixed_rows_group_source_invalid", map[string]any{
+		"field": path,
+		"group": group,
+	}))
 }
 
 // errCrossDeviceKindMismatch rejects a key that projects to different kinds,

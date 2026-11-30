@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "presentations": {
+    "pc": {
+      "children": [
+        {
+          "id": "Sub",
+          "type": "subform",
+          "variant": "table",
+          "key": "checks",
+          "label": "自查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item" },
+            "rowSource": {
+              "kind": "grouped",
+              "group": { "key": "note", "display": { "kind": "row" } },
+              "groups": [
+                {
+                  "value": "g1",
+                  "label": "分组一",
+                  "dataSource": { "kind": "static", "options": [{ "label": "项1", "value": "1" }] }
+                }
+              ]
+            }
+          },
+          "template": [{ "id": "C1", "type": "textfield", "key": "note", "label": "说明" }]
+        }
+      ]
+    }
+  }
+}
