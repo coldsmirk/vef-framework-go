@@ -54,17 +54,26 @@ type updateMerger[TModel, TParams any] struct {
 	paramMappings []paramFieldMapping
 }
 
-func newUpdateMerger[TModel, TParams any]() *updateMerger[TModel, TParams] {
+func newUpdateMerger[TModel, TParams any]() (*updateMerger[TModel, TParams], error) {
 	modelType := reflect.TypeFor[TModel]()
 	paramsType := reflect.TypeFor[TParams]()
 
+	// Decoding an empty request reports every field the decoder reads as
+	// unset, which bounds the keys a mapping may name.
+	var probe TParams
+
+	metadata, err := api.Params{}.DecodeWithMetadata(&probe)
+	if err != nil {
+		return nil, err
+	}
+
 	modelFields, modelByName := collectModelFields(modelType)
-	paramMappings := collectParamMappings(paramsType, modelType, modelByName)
+	paramMappings := collectParamMappings(paramsType, modelType, modelByName, collections.NewHashSetFrom(metadata.Unset...))
 
 	return &updateMerger[TModel, TParams]{
 		modelFields:   modelFields,
 		paramMappings: paramMappings,
-	}
+	}, nil
 }
 
 // prepareModel asks the parameter decoder itself which TParams fields were
@@ -73,6 +82,8 @@ func newUpdateMerger[TModel, TParams any]() *updateMerger[TModel, TParams] {
 // fields that were absent or explicitly null. Zeroing absent and null fields
 // guarantees that value-to-pointer copier converters never synthesize a non-nil
 // pointer (e.g., &"" instead of nil) when a client sends null or omits a field.
+// Every mapping key is a field the decoder reads (see newUpdateMerger), so a key
+// absent from both Keys and Unset can only be one the request set to null.
 func (m *updateMerger[TModel, TParams]) prepareModel(rawParams api.Params, model *TModel) ([]bool, error) {
 	var probe TParams
 
@@ -380,8 +391,14 @@ func collectModelFields(root reflect.Type) ([]modelField, map[string]int) {
 // collectParamMappings resolves which TParams fields copy into which TModel
 // fields (matching jinzhu/copier's deepFields, copier tag renames, and dest "-"
 // ignores) and binds each mapped TParams field to the key(s) mapstructure emits
-// in mapx.Metadata.
-func collectParamMappings(paramsType, modelType reflect.Type, modelByName map[string]int) []paramFieldMapping {
+// in mapx.Metadata. Keys outside decoderKeys name fields the decoder never
+// reads (an anonymous pointer embedding it does not squash, for one) and are
+// dropped, so such a field is never mistaken for one the request set to null.
+func collectParamMappings(
+	paramsType, modelType reflect.Type,
+	modelByName map[string]int,
+	decoderKeys collections.Set[string],
+) []paramFieldMapping {
 	paramsType = reflectx.Indirect(paramsType)
 	modelType = reflectx.Indirect(modelType)
 
@@ -432,23 +449,23 @@ func collectParamMappings(paramsType, modelType reflect.Type, modelByName map[st
 
 		seen.Add(id)
 
-		if isMapstructureSquashed(actualSrc) {
-			keys := collectSquashedMapstructureKeys(actualSrc.Type)
-			if len(keys) == 0 {
-				continue
-			}
+		inlined := isMapstructureSquashed(actualSrc)
 
-			mappings = append(mappings, paramFieldMapping{
-				keys:            keys,
-				inlined:         true,
-				modelFieldIndex: modelIdx,
-			})
+		var keys []string
+		if inlined {
+			keys = collectSquashedMapstructureKeys(actualSrc.Type)
+		} else {
+			keys = []string{mapstructureFieldName(actualSrc)}
+		}
 
+		keys = slices.DeleteFunc(keys, func(key string) bool { return !decoderKeys.Contains(key) })
+		if len(keys) == 0 {
 			continue
 		}
 
 		mappings = append(mappings, paramFieldMapping{
-			keys:            []string{mapstructureFieldName(actualSrc)},
+			keys:            keys,
+			inlined:         inlined,
 			modelFieldIndex: modelIdx,
 		})
 	}

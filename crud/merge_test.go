@@ -85,6 +85,15 @@ type MergeTestParams struct {
 	CopiedSkip string `json:"copiedSkip" copier:"-"`
 }
 
+func mustUpdateMerger[TModel, TParams any](t *testing.T) *updateMerger[TModel, TParams] {
+	t.Helper()
+
+	merger, err := newUpdateMerger[TModel, TParams]()
+	require.NoError(t, err, "newUpdateMerger should succeed")
+
+	return merger
+}
+
 func runMerge(
 	t *testing.T,
 	oldModel MergeTestModel,
@@ -102,7 +111,7 @@ func runMerge(
 	require.NoError(t, rawParams.Decode(&params), "rawParams should decode into MergeTestParams")
 	require.NoError(t, copier.Copy(&params, &model), "params should copy into MergeTestModel")
 
-	merger := newUpdateMerger[MergeTestModel, MergeTestParams]()
+	merger := mustUpdateMerger[MergeTestModel, MergeTestParams](t)
 	present, err := merger.prepareModel(rawParams, &model)
 	require.NoError(t, err, "prepareModel should succeed")
 	require.NoError(t, snapshotBeforeHook(&model, &beforeHook), "snapshotBeforeHook should succeed")
@@ -255,7 +264,7 @@ func TestUpdateMergerDecoderDrivenPresence(t *testing.T) {
 			require.NoError(t, raw.Decode(&params), "raw params should decode")
 			require.NoError(t, copier.Copy(&params, &model), "params should copy")
 
-			merger := newUpdateMerger[RemarkModel, RemarkParams]()
+			merger := mustUpdateMerger[RemarkModel, RemarkParams](t)
 			present, err := merger.prepareModel(raw, &model)
 			require.NoError(t, err, "prepareModel should succeed")
 			require.NoError(t, snapshotBeforeHook(&model, &beforeHook), "snapshotBeforeHook should succeed")
@@ -287,6 +296,48 @@ func TestUpdateMergerDecoderDrivenPresence(t *testing.T) {
 		assert.Equal(t, "persisted-tagged", dropped.TaggedRemark, "Key ignored by mapx must not clear tagged field")
 	})
 
+	t.Run("AnonymousPointerEmbeddingTheDecoderSkipsNeverClears", func(t *testing.T) {
+		type Base struct {
+			Name string `json:"name"`
+		}
+
+		type Model struct {
+			Name   string
+			Remark string
+		}
+
+		// mapstructure squashes an anonymous pointer only when it is non-nil, so
+		// from a zero value it never reads Base's fields and copier copies none.
+		type Params struct {
+			api.P
+			*Base
+
+			Remark string `json:"remark"`
+		}
+
+		for _, raw := range []api.Params{{"remark": "new"}, {"remark": "new", "name": "ignored"}} {
+			var (
+				params     Params
+				model      Model
+				beforeHook Model
+			)
+
+			require.NoError(t, raw.Decode(&params), "raw params should decode")
+			require.NoError(t, copier.Copy(&params, &model), "params should copy")
+
+			merger := mustUpdateMerger[Model, Params](t)
+			present, err := merger.prepareModel(raw, &model)
+			require.NoError(t, err, "prepareModel should succeed")
+			require.NoError(t, snapshotBeforeHook(&model, &beforeHook), "snapshotBeforeHook should succeed")
+
+			old := Model{Name: "persisted-name", Remark: "old"}
+			merger.merge(&old, &model, &beforeHook, present)
+
+			assert.Equal(t, "persisted-name", old.Name, "A field the decoder never reads must not be treated as an explicit null")
+			assert.Equal(t, "new", old.Remark, "A decoded field must still be applied")
+		}
+	})
+
 	t.Run("AnonymousEmbeddedStructWithJSONTagName", func(t *testing.T) {
 		type EmbeddedMeta struct {
 			Code  string `json:"code"`
@@ -316,7 +367,7 @@ func TestUpdateMergerDecoderDrivenPresence(t *testing.T) {
 			require.NoError(t, raw.Decode(&params), "raw params should decode")
 			require.NoError(t, copier.Copy(&params, &model), "params should copy")
 
-			merger := newUpdateMerger[Model, Params]()
+			merger := mustUpdateMerger[Model, Params](t)
 			present, err := merger.prepareModel(raw, &model)
 			require.NoError(t, err, "prepareModel should succeed")
 			require.NoError(t, snapshotBeforeHook(&model, &beforeHook), "snapshotBeforeHook should succeed")
@@ -379,7 +430,7 @@ func TestUpdateMergerDecoderDrivenPresence(t *testing.T) {
 			require.NoError(t, raw.Decode(&params), "raw params should decode")
 			require.NoError(t, copier.Copy(&params, &model), "params should copy")
 
-			merger := newUpdateMerger[Model, Params]()
+			merger := mustUpdateMerger[Model, Params](t)
 			present, err := merger.prepareModel(raw, &model)
 			require.NoError(t, err, "prepareModel should succeed")
 			require.NoError(t, snapshotBeforeHook(&model, &beforeHook), "snapshotBeforeHook should succeed")
@@ -454,7 +505,7 @@ func TestUpdateMergerDecoderDrivenPresence(t *testing.T) {
 		require.NoError(t, raw.Decode(&params), "raw params should decode")
 		require.NoError(t, copier.Copy(&params, &model), "params should copy")
 
-		merger := newUpdateMerger[Model, Params]()
+		merger := mustUpdateMerger[Model, Params](t)
 		present, err := merger.prepareModel(raw, &model)
 		require.NoError(t, err, "prepareModel should succeed")
 		require.NoError(t, snapshotBeforeHook(&model, &beforeHook), "snapshotBeforeHook should succeed")
@@ -576,7 +627,7 @@ func TestParamMappingMatchesCopierCopy(t *testing.T) {
 		}
 	}
 
-	merger := newUpdateMerger[ParityModel, ParityParams]()
+	merger := mustUpdateMerger[ParityModel, ParityParams](t)
 
 	var mapped []pair
 	for _, pm := range merger.paramMappings {
@@ -665,7 +716,7 @@ func TestUpdateMergerHookMutations(t *testing.T) {
 			ID string `json:"id"`
 		}
 
-		merger := newUpdateMerger[HookModel, HookParams]()
+		merger := mustUpdateMerger[HookModel, HookParams](t)
 
 		oldModel := HookModel{
 			ID:         "id-1",
@@ -763,7 +814,7 @@ func TestUpdateMergerEmbeddedPointerModel(t *testing.T) {
 		Label string `json:"label"`
 	}
 
-	merger := newUpdateMerger[PtrModel, PtrParams]()
+	merger := mustUpdateMerger[PtrModel, PtrParams](t)
 	oldModel := PtrModel{ID: "1"}
 	model := PtrModel{ID: "1", EmbeddedPtr: &EmbeddedPtr{Label: "hello"}}
 	present, err := merger.prepareModel(api.Params{"id": "1", "label": "hello"}, &model)

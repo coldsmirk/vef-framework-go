@@ -66,7 +66,11 @@ func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files
 	}
 
 	typedFiles := storage.NewFilesFor[TModel](files)
-	merger := newUpdateMerger[TModel, TParams]()
+
+	merger, err := newUpdateMerger[TModel, TParams]()
+	if err != nil {
+		return nil, err
+	}
 
 	return func(ctx fiber.Ctx, db orm.DB, params TParams, rawParams api.Params) error {
 		var (

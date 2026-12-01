@@ -66,7 +66,11 @@ func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files stora
 	}
 
 	typedFiles := storage.NewFilesFor[TModel](files)
-	merger := newUpdateMerger[TModel, TParams]()
+
+	merger, err := newUpdateMerger[TModel, TParams]()
+	if err != nil {
+		return nil, err
+	}
 
 	return func(ctx fiber.Ctx, db orm.DB, params UpdateManyParams[TParams], rawParams api.Params) error {
 		if len(params.List) == 0 {
