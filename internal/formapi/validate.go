@@ -2,6 +2,7 @@ package formapi
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/coldsmirk/go-collections"
 
@@ -156,8 +157,8 @@ func validateDefaultValue(paramName string, dv formapi.DynamicValue) error {
 
 // isValidContextReferencePath accepts only dot-separated context paths rooted
 // at $user, $applicant, $globals, or $node with at least one non-empty member
-// segment. Form-local roots ($form, $vars, $steps) and bare keys are rejected
-// because catalog defaults are form-independent.
+// segment containing no whitespace. Form-local roots ($form, $vars, $steps)
+// and bare keys are rejected because catalog defaults are form-independent.
 func isValidContextReferencePath(path string) bool {
 	if path == "" {
 		return false
@@ -169,7 +170,7 @@ func isValidContextReferencePath(path string) bool {
 	}
 
 	for _, seg := range segments[1:] {
-		if seg == "" || strings.TrimSpace(seg) != seg {
+		if seg == "" || strings.ContainsFunc(seg, unicode.IsSpace) {
 			return false
 		}
 	}
