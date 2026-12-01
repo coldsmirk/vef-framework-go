@@ -61,6 +61,14 @@ type DescribeOperationParams struct {
 	Version  string `json:"version"`
 }
 
+// ToggleEnabledParams toggles whether a sys/form_api entry is enabled.
+type ToggleEnabledParams struct {
+	api.P
+
+	ID        string `json:"id" validate:"required"`
+	IsEnabled bool   `json:"isEnabled"`
+}
+
 // Resource exposes the sys/form_api management, inspection, and designer catalog endpoints.
 type Resource struct {
 	api.Resource
@@ -135,6 +143,11 @@ func newResource(svc *service) api.Resource {
 				ReadOnly:           true,
 				Result:             reflect.TypeFor[[]CatalogAPI](),
 			},
+			api.OperationSpec{
+				Action:             "toggle_enabled",
+				RequiredPermission: permissionManage,
+				EnableAudit:        true,
+			},
 		),
 	)
 
@@ -169,4 +182,13 @@ func (r *Resource) FindCatalog(ctx fiber.Ctx, db orm.DB) error {
 	}
 
 	return result.Ok(catalog).Response(ctx)
+}
+
+// ToggleEnabled toggles an entry's enabled state without running full save validation.
+func (r *Resource) ToggleEnabled(ctx fiber.Ctx, db orm.DB, params ToggleEnabledParams) error {
+	if err := r.svc.toggleEnabled(ctx.Context(), db, params.ID, params.IsEnabled); err != nil {
+		return err
+	}
+
+	return result.Ok().Response(ctx)
 }

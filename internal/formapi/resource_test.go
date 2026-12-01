@@ -235,7 +235,7 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 			assert.NotNil(t, op.Result, "sys/form_api.%s must declare Result", action)
 		}
 
-		for _, action := range []string{"create", "update", "delete"} {
+		for _, action := range []string{"create", "update", "delete", "toggle_enabled"} {
 			op := descCatalog.Lookup(api.Identifier{Resource: "sys/form_api", Action: action, Version: api.VersionV1})
 			require.NotNil(t, op, "sys/form_api.%s must be registered", action)
 			assert.False(t, op.ReadOnly, "sys/form_api.%s must not declare ReadOnly", action)
@@ -255,7 +255,7 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 		assert.True(t, call("find_catalog", designerToken, nil, nil).IsOk(), "Designer with query permission can read find_catalog")
 		assert.True(t, call("find_page", designerToken, nil, nil).IsOk(), "Designer with query permission can read find_page")
 
-		for _, manageAction := range []string{"find_candidates", "describe_operation", "create", "update", "delete"} {
+		for _, manageAction := range []string{"find_candidates", "describe_operation", "create", "update", "delete", "toggle_enabled"} {
 			assert.Equal(t, result.ErrCodeAccessDenied, call(manageAction, designerToken, nil, nil).Code,
 				"Designer without manage permission must be denied %s", manageAction)
 		}
@@ -598,5 +598,99 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 		require.True(t, candAfterDelete.IsOk(), "find_candidates after delete must succeed")
 		assert.Len(t, appSuite.ReadDataAsSlice(appSuite.ReadDataAsMap(candAfterDelete.Data)["items"]), 1,
 			"Deleted entry must reappear in find_candidates")
+	})
+
+	t.Run("ToggleEnabledAllowsDisablingDriftedAndRestrictsReEnabling", func(t *testing.T) {
+		// Insert a drifted REST row so all catalog-eligibility rejections (2900/2901/2902) are exercised.
+		restRow := iformapi.Entry{
+			Resource: "demo/rest-item", Action: "get", Version: api.VersionV1,
+			Label: "漂移REST接口", GroupName: "漂移测试", SortOrder: 4, IsEnabled: true,
+		}
+		_, err := db.NewInsert().Model(&restRow).Exec(context.Background())
+		require.NoError(t, err, "Fixture REST drifted row should insert cleanly")
+
+		findEntryID := func(resource, action string) string {
+			t.Helper()
+
+			res := call("find_page", designerToken, nil, api.Meta{"page": 1, "size": 50})
+			require.True(t, res.IsOk(), "find_page must succeed: %s", res.Message)
+
+			for _, raw := range appSuite.ReadDataAsSlice(appSuite.ReadDataAsMap(res.Data)["items"]) {
+				row := appSuite.ReadDataAsMap(raw)
+				if row["resource"] == resource && row["action"] == action {
+					return row["id"].(string)
+				}
+			}
+
+			t.Fatalf("entry %s.%s not found in find_page", resource, action)
+
+			return ""
+		}
+
+		missingID := findEntryID("demo/deleted", "find_all")
+		notReadOnlyID := findEntryID("demo/employee", "create")
+		restID := restRow.ID
+		staleID := findEntryID("demo/lookup", "get_detail")
+		healthyID := findEntryID("demo/department", "find_tree")
+
+		// Disabling always succeeds regardless of drift status, and is idempotent.
+		for _, tc := range []struct {
+			name string
+			id   string
+		}{
+			{"operation_missing", missingID},
+			{"not_read_only", notReadOnlyID},
+			{"rest_not_rpc", restID},
+			{"params_stale", staleID},
+			{"ok", healthyID},
+		} {
+			res := call("toggle_enabled", adminToken, api.Params{"id": tc.id, "isEnabled": false}, nil)
+			require.True(t, res.IsOk(), "Disabling %s entry must succeed: %s", tc.name, res.Message)
+		}
+
+		assert.True(t, call("toggle_enabled", adminToken, api.Params{"id": missingID, "isEnabled": false}, nil).IsOk(),
+			"Idempotent disable on already-disabled drifted entry must succeed")
+
+		// Every entry is now disabled so find_catalog must be empty.
+		emptyCatalog := call("find_catalog", designerToken, nil, nil)
+		require.True(t, emptyCatalog.IsOk(), "find_catalog must succeed")
+		assert.Empty(t, appSuite.ReadDataAsSlice(emptyCatalog.Data), "find_catalog must be empty when all entries are disabled")
+
+		// Re-enabling ineligible operations must fail with the standard eligibility error codes.
+		assert.Equal(t, iformapi.ErrCodeOperationNotFound,
+			call("toggle_enabled", adminToken, api.Params{"id": missingID, "isEnabled": true}, nil).Code,
+			"Enabling operation_missing entry must fail with ErrCodeOperationNotFound")
+
+		assert.Equal(t, iformapi.ErrCodeOperationNotReadOnly,
+			call("toggle_enabled", adminToken, api.Params{"id": notReadOnlyID, "isEnabled": true}, nil).Code,
+			"Enabling non-read-only RPC entry must fail with ErrCodeOperationNotReadOnly")
+
+		assert.Equal(t, iformapi.ErrCodeOperationNotRPC,
+			call("toggle_enabled", adminToken, api.Params{"id": restID, "isEnabled": true}, nil).Code,
+			"Enabling REST entry must fail with ErrCodeOperationNotRPC")
+
+		// Re-enabling params_stale and ok entries must succeed and republish them to find_catalog.
+		require.True(t, call("toggle_enabled", adminToken, api.Params{"id": staleID, "isEnabled": true}, nil).IsOk(),
+			"Enabling params_stale entry must succeed")
+		require.True(t, call("toggle_enabled", adminToken, api.Params{"id": healthyID, "isEnabled": true}, nil).IsOk(),
+			"Enabling healthy entry must succeed")
+
+		catalogAfterReEnable := call("find_catalog", designerToken, nil, nil)
+		require.True(t, catalogAfterReEnable.IsOk(), "find_catalog must succeed after re-enable")
+
+		catalogItems := appSuite.ReadDataAsSlice(catalogAfterReEnable.Data)
+		require.Len(t, catalogItems, 2, "Re-enabled params_stale and ok entries must both appear in find_catalog")
+
+		staleCatalogItem := appSuite.ReadDataAsMap(catalogItems[0])
+		assert.Equal(t, "参数过期接口", staleCatalogItem["label"], "Re-enabled params_stale entry must appear in find_catalog")
+		assert.Len(t, appSuite.ReadDataAsSlice(staleCatalogItem["params"]), 1,
+			"Re-enabled params_stale entry must still omit obsolete parameters in find_catalog")
+
+		// Unknown ID must return ErrCodeRecordNotFound and blank ID must be rejected.
+		assert.Equal(t, result.ErrCodeRecordNotFound,
+			call("toggle_enabled", adminToken, api.Params{"id": "nonexistent-entry-id", "isEnabled": false}, nil).Code,
+			"Toggling an unknown entry ID must return ErrCodeRecordNotFound")
+		assert.False(t, call("toggle_enabled", adminToken, api.Params{"id": "", "isEnabled": false}, nil).IsOk(),
+			"Toggling with blank entry ID must fail validation")
 	})
 }

@@ -12,6 +12,7 @@ import (
 	ilogx "github.com/coldsmirk/vef-framework-go/internal/logx"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/page"
+	"github.com/coldsmirk/vef-framework-go/result"
 )
 
 var logger = ilogx.Named("formapi")
@@ -217,6 +218,62 @@ func (s *service) findCatalog(ctx context.Context, db orm.DB) ([]CatalogAPI, err
 	}
 
 	return items, nil
+}
+
+func (s *service) toggleEnabled(ctx context.Context, db orm.DB, id string, isEnabled bool) error {
+	var entry Entry
+	if err := db.NewSelect().
+		Model(&entry).
+		Where(func(cb orm.ConditionBuilder) {
+			cb.PKEquals(id)
+		}).
+		Scan(ctx); err != nil {
+		if result.IsRecordNotFound(err) {
+			return result.ErrRecordNotFound
+		}
+
+		return err
+	}
+
+	if isEnabled {
+		catalog, err := s.descriptorCatalog()
+		if err != nil {
+			return err
+		}
+
+		res := resolveEntry(catalog, entry)
+		switch res.status {
+		case StatusOperationMissing, StatusNotReadOnly:
+			return catalogEligibilityError(res.op)
+		case StatusOK, StatusParamsStale:
+		}
+	}
+
+	if entry.IsEnabled == isEnabled {
+		return nil
+	}
+
+	updateResult, err := db.NewUpdate().
+		Model((*Entry)(nil)).
+		Set("is_enabled", isEnabled).
+		Where(func(cb orm.ConditionBuilder) {
+			cb.PKEquals(id)
+		}).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+
+	affected, err := updateResult.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if affected == 0 {
+		return result.ErrRecordNotFound
+	}
+
+	return nil
 }
 
 func loadRegisteredIdentifiers(ctx context.Context, db orm.DB) (collections.Set[api.Identifier], error) {
