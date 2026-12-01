@@ -11,7 +11,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/api"
 	"github.com/coldsmirk/vef-framework-go/config"
-	"github.com/coldsmirk/vef-framework-go/internal/apiexport"
+	"github.com/coldsmirk/vef-framework-go/internal/apidesc"
 	ilogx "github.com/coldsmirk/vef-framework-go/internal/logx"
 	"github.com/coldsmirk/vef-framework-go/logx"
 )
@@ -45,7 +45,7 @@ var ErrEngineNotInspectable = errors.New("vef: the API engine does not support i
 // long-running process accumulates them.
 func ExportAPI(w io.Writer, options ...fx.Option) error {
 	var (
-		manifest apiexport.Manifest
+		manifest apidesc.Manifest
 		captured error
 	)
 
@@ -59,7 +59,7 @@ func ExportAPI(w io.Writer, options ...fx.Option) error {
 				return
 			}
 
-			manifest = apiexport.Build(inspector.Operations())
+			manifest = apidesc.Build(inspector.Operations())
 		}),
 	)...)
 

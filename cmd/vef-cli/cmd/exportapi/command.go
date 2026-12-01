@@ -43,8 +43,9 @@ func Command() *cobra.Command {
 
 The manifest is produced by the application itself: this command runs its main
 package with VEF_EXPORT_API set, so what it reports is what the binary really
-registers — resource names, actions, permissions, audit flags, rate limits and
-parameter shapes — rather than what a source scan guesses. Building the graph
+registers — resource names, actions, permissions, audit and read-only flags,
+rate limits, and JSON Schema contracts for parameters, metadata and results —
+rather than what a source scan guesses. Building the graph
 does not start it, so no database, no listener and no scheduled job is involved
 and the command is safe in a build pipeline.
 
