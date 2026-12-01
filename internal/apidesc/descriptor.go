@@ -52,6 +52,10 @@ type Operation struct {
 // Catalog holds immutable JSON Schema descriptions for a set of registered API
 // operations. Build it once from api.EngineInspector.Operations() and query it
 // repeatedly in long-lived services without re-walking reflection metadata.
+//
+// Accessors return shared read-only pointers directly from the catalog rather
+// than deep copies; callers must not mutate any returned Operation, RateLimit,
+// or jsonschema.Schema.
 type Catalog struct {
 	operations []*Operation
 	byID       map[api.Identifier]*Operation
@@ -59,7 +63,9 @@ type Catalog struct {
 }
 
 // Describe builds a Catalog describing every operation in operations.
-// The result is independent of input order and safe for concurrent read-only use.
+// Every Go type renders identically regardless of whether it appears in params,
+// meta, or result, so the result is independent of input order and safe for
+// concurrent read-only use.
 func Describe(operations []*api.Operation) *Catalog {
 	sorted := slices.Clone(operations)
 	slices.SortFunc(sorted, func(a, b *api.Operation) int {
@@ -70,11 +76,6 @@ func Describe(operations []*api.Operation) *Catalog {
 	described := make([]*Operation, len(sorted))
 	byID := make(map[api.Identifier]*Operation, len(sorted))
 
-	// Pass 1 walks every request channel (params and meta) before Pass 2 walks
-	// result types. If a nested struct is shared between a request and a result,
-	// recording it in request mode first keeps its required list governed by
-	// validate:"required" rather than injecting spurious required fields into
-	// request inputs.
 	for i, op := range sorted {
 		paramsSchema, metaSchema := describeRequestChannels(op.Handler, walker)
 		entry := &Operation{
@@ -96,14 +97,12 @@ func Describe(operations []*api.Operation) *Catalog {
 			}
 		}
 
+		if op.Result != nil {
+			entry.Result = walker.describe(op.Result)
+		}
+
 		described[i] = entry
 		byID[op.Identifier] = entry
-	}
-
-	for i, op := range sorted {
-		if op.Result != nil {
-			described[i].Result = walker.describe(op.Result, modeResult)
-		}
 	}
 
 	return &Catalog{
@@ -113,23 +112,27 @@ func Describe(operations []*api.Operation) *Catalog {
 	}
 }
 
-// Operations returns all described operations, ordered by identifier.
+// Operations returns a shallow slice of all described operations ordered by
+// identifier. Returned Operation pointers are shared and must not be mutated.
 func (c *Catalog) Operations() []*Operation {
 	return slices.Clone(c.operations)
 }
 
-// Lookup returns the description for id, or nil if no such operation is registered.
+// Lookup returns the shared read-only description for id, or nil if no such
+// operation is registered. Callers must not mutate the returned Operation.
 func (c *Catalog) Lookup(id api.Identifier) *Operation {
 	return c.byID[id]
 }
 
-// Schema returns the shared schema registered under key, or nil if absent.
+// Schema returns the shared read-only schema registered under key, or nil if
+// absent. Callers must not mutate the returned Schema.
 func (c *Catalog) Schema(key string) *jsonschema.Schema {
 	return c.schemas[key]
 }
 
 // ResolveRef resolves a local "#/schemas/<escaped>" JSON Pointer against the
-// catalog's shared schema table, returning nil when ref is not a known local ref.
+// catalog's shared schema table, returning nil when ref is not a known local
+// ref. Callers must not mutate the returned Schema.
 func (c *Catalog) ResolveRef(ref string) *jsonschema.Schema {
 	key, ok := SchemaKeyFromRef(ref)
 	if !ok {
@@ -139,8 +142,9 @@ func (c *Catalog) ResolveRef(ref string) *jsonschema.Schema {
 	return c.schemas[key]
 }
 
-// Resolve follows s.Ref when present, returning the referenced schema from the
-// catalog; otherwise it returns s unchanged.
+// Resolve follows s.Ref when present, returning the shared read-only schema
+// from the catalog; otherwise it returns s unchanged. Callers must not mutate
+// the returned Schema.
 func (c *Catalog) Resolve(s *jsonschema.Schema) *jsonschema.Schema {
 	if s == nil || s.Ref == "" {
 		return s
@@ -150,6 +154,7 @@ func (c *Catalog) Resolve(s *jsonschema.Schema) *jsonschema.Schema {
 }
 
 // Schemas returns a shallow copy of the shared schema table, or nil when empty.
+// The map values are shared read-only pointers and must not be mutated.
 func (c *Catalog) Schemas() map[string]*jsonschema.Schema {
 	if len(c.schemas) == 0 {
 		return nil
@@ -206,12 +211,12 @@ func buildChannelSchema(types []reflect.Type, hasRaw bool, w *schemaWalker) *jso
 		return nil
 
 	case 1:
-		return w.describe(types[0], modeRequest)
+		return w.describe(types[0])
 
 	default:
 		allOf := make([]*jsonschema.Schema, 0, len(types))
 		for _, t := range types {
-			allOf = append(allOf, w.describe(t, modeRequest))
+			allOf = append(allOf, w.describe(t))
 		}
 
 		return &jsonschema.Schema{AllOf: allOf}

@@ -12,7 +12,7 @@ import (
 	"github.com/coldsmirk/go-collections"
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"github.com/coldsmirk/vef-framework-go/api"
+	"github.com/coldsmirk/vef-framework-go/internal/api/param"
 	"github.com/coldsmirk/vef-framework-go/sortx"
 	"github.com/coldsmirk/vef-framework-go/timex"
 )
@@ -26,10 +26,8 @@ var (
 	jsonPointerEscaper   = strings.NewReplacer("~", "~0", "/", "~1")
 	jsonPointerUnescaper = strings.NewReplacer("~1", "/", "~0", "~")
 
-	jsonMarshalerType  = reflect.TypeFor[json.Marshaler]()
-	textMarshalerType  = reflect.TypeFor[encoding.TextMarshaler]()
-	paramsSentinelType = reflect.TypeFor[api.P]()
-	metaSentinelType   = reflect.TypeFor[api.M]()
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 
 	// builtinTypeSchemas maps well-known stdlib and framework types to exact
 	// JSON Schema 2020-12 representations.
@@ -86,15 +84,6 @@ func SchemaKeyFromRef(ref string) (string, bool) {
 	return jsonPointerUnescaper.Replace(escaped), true
 }
 
-// schemaMode distinguishes request payload structs from response result structs
-// when deciding which properties belong in "required".
-type schemaMode int
-
-const (
-	modeRequest schemaMode = iota
-	modeResult
-)
-
 // openObjectSchema describes an untyped key-value object (api.Params / api.Meta).
 func openObjectSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{
@@ -124,7 +113,7 @@ func newSchemaWalker() *schemaWalker {
 	}
 }
 
-func (w *schemaWalker) describe(target reflect.Type, mode schemaMode) *jsonschema.Schema {
+func (w *schemaWalker) describe(target reflect.Type) *jsonschema.Schema {
 	if target == nil {
 		return nil
 	}
@@ -167,7 +156,7 @@ func (w *schemaWalker) describe(target reflect.Type, mode schemaMode) *jsonschem
 
 		return &jsonschema.Schema{
 			Type:  "array",
-			Items: w.describe(target.Elem(), mode),
+			Items: w.describe(target.Elem()),
 		}
 
 	case reflect.Array:
@@ -175,7 +164,7 @@ func (w *schemaWalker) describe(target reflect.Type, mode schemaMode) *jsonschem
 
 		return &jsonschema.Schema{
 			Type:     "array",
-			Items:    w.describe(target.Elem(), mode),
+			Items:    w.describe(target.Elem()),
 			MinItems: new(length),
 			MaxItems: new(length),
 		}
@@ -183,17 +172,17 @@ func (w *schemaWalker) describe(target reflect.Type, mode schemaMode) *jsonschem
 	case reflect.Map:
 		return &jsonschema.Schema{
 			Type:                 "object",
-			AdditionalProperties: w.describe(target.Elem(), mode),
+			AdditionalProperties: w.describe(target.Elem()),
 		}
 
 	case reflect.Struct:
 		if key := typeKey(target); key != "" {
-			w.recordStruct(target, key, mode)
+			w.recordStruct(target, key)
 
 			return &jsonschema.Schema{Ref: SchemaRef(key)}
 		}
 
-		return w.buildStructSchema(target, "", mode)
+		return w.buildStructSchema(target, "")
 
 	default:
 		// Includes reflect.Interface (any) and any non-JSON Go kinds.
@@ -201,17 +190,17 @@ func (w *schemaWalker) describe(target reflect.Type, mode schemaMode) *jsonschem
 	}
 }
 
-func (w *schemaWalker) recordStruct(target reflect.Type, key string, mode schemaMode) {
+func (w *schemaWalker) recordStruct(target reflect.Type, key string) {
 	if _, recorded := w.schemas[key]; recorded {
 		return
 	}
 
 	// Reserve the key before walking so self-referential fields terminate.
 	w.schemas[key] = new(jsonschema.Schema)
-	w.schemas[key] = w.buildStructSchema(target, key, mode)
+	w.schemas[key] = w.buildStructSchema(target, key)
 }
 
-func (w *schemaWalker) buildStructSchema(target reflect.Type, key string, mode schemaMode) *jsonschema.Schema {
+func (w *schemaWalker) buildStructSchema(target reflect.Type, key string) *jsonschema.Schema {
 	if key != "" {
 		w.visiting.Add(key)
 		defer w.visiting.Remove(key)
@@ -222,7 +211,7 @@ func (w *schemaWalker) buildStructSchema(target reflect.Type, key string, mode s
 		seen:       collections.NewHashSet[string](),
 	}
 
-	w.collectFields(target, mode, &acc, collections.NewHashSet[string]())
+	w.collectFields(target, &acc, collections.NewHashSet[string]())
 
 	return &jsonschema.Schema{
 		Type:          "object",
@@ -244,7 +233,6 @@ type structFieldAccumulator struct {
 // (direct fields override promoted embedded fields).
 func (w *schemaWalker) collectFields(
 	target reflect.Type,
-	mode schemaMode,
 	acc *structFieldAccumulator,
 	shadowed collections.Set[string],
 ) {
@@ -253,11 +241,11 @@ func (w *schemaWalker) collectFields(
 	// guaranteeing PropertyOrder never carries duplicates.
 	directShadowed := collections.NewHashSetFrom(shadowed.ToSlice()...)
 	for field := range target.Fields() {
-		if field.Anonymous || !field.IsExported() || isSentinel(field) {
+		if field.Anonymous || !field.IsExported() || param.IsSentinelField(field) {
 			continue
 		}
 
-		name, _, skip := parseJSONTag(field)
+		name, skip := parseJSONTag(field)
 		if skip {
 			continue
 		}
@@ -270,11 +258,11 @@ func (w *schemaWalker) collectFields(
 	}
 
 	for field := range target.Fields() {
-		if isSentinel(field) {
+		if param.IsSentinelField(field) {
 			continue
 		}
 
-		name, omitempty, skip := parseJSONTag(field)
+		name, skip := parseJSONTag(field)
 		if skip {
 			continue
 		}
@@ -282,7 +270,7 @@ func (w *schemaWalker) collectFields(
 		if field.Anonymous && name == "" {
 			embedded := deref(field.Type)
 			if embedded.Kind() == reflect.Struct && !isLeafType(embedded) {
-				w.flattenEmbedded(embedded, mode, acc, directShadowed)
+				w.flattenEmbedded(embedded, acc, directShadowed)
 
 				continue
 			}
@@ -302,11 +290,11 @@ func (w *schemaWalker) collectFields(
 
 		acc.seen.Add(name)
 
-		prop := w.describeField(field, mode)
+		prop := w.describeField(field)
 		acc.properties[name] = prop
 		acc.order = append(acc.order, name)
 
-		if isFieldRequired(field, omitempty, mode) {
+		if hasRequiredValidateRule(field.Tag.Get("validate")) {
 			acc.required = append(acc.required, name)
 		}
 	}
@@ -314,7 +302,6 @@ func (w *schemaWalker) collectFields(
 
 func (w *schemaWalker) flattenEmbedded(
 	embedded reflect.Type,
-	mode schemaMode,
 	acc *structFieldAccumulator,
 	shadowed collections.Set[string],
 ) {
@@ -328,11 +315,11 @@ func (w *schemaWalker) flattenEmbedded(
 		defer w.visiting.Remove(key)
 	}
 
-	w.collectFields(embedded, mode, acc, shadowed)
+	w.collectFields(embedded, acc, shadowed)
 }
 
-func (w *schemaWalker) describeField(field reflect.StructField, mode schemaMode) *jsonschema.Schema {
-	prop := w.describe(field.Type, mode)
+func (w *schemaWalker) describeField(field reflect.StructField) *jsonschema.Schema {
+	prop := w.describe(field.Type)
 
 	if label := field.Tag.Get("label"); label != "" {
 		prop.Title = label
@@ -343,14 +330,6 @@ func (w *schemaWalker) describeField(field reflect.StructField, mode schemaMode)
 	}
 
 	return prop
-}
-
-func isFieldRequired(field reflect.StructField, omitempty bool, mode schemaMode) bool {
-	if mode == modeRequest {
-		return hasRequiredValidateRule(field.Tag.Get("validate"))
-	}
-
-	return !omitempty && field.Type.Kind() != reflect.Pointer
 }
 
 func hasRequiredValidateRule(validateTag string) bool {
@@ -616,30 +595,19 @@ func implementsInterface(target, iface reflect.Type) bool {
 	return target.Implements(iface) || reflect.PointerTo(target).Implements(iface)
 }
 
-func isSentinel(field reflect.StructField) bool {
-	return field.Anonymous && (field.Type == paramsSentinelType || field.Type == metaSentinelType)
-}
-
-func parseJSONTag(field reflect.StructField) (name string, omitempty, skip bool) {
+func parseJSONTag(field reflect.StructField) (name string, skip bool) {
 	tag := field.Tag.Get("json")
 	if tag == "" {
-		return "", false, false
+		return "", false
 	}
 
 	if tag == "-" {
-		return "", false, true
+		return "", true
 	}
 
-	name, options, _ := strings.Cut(tag, ",")
-	for opt := range strings.SplitSeq(options, ",") {
-		if opt == "omitempty" || opt == "omitzero" {
-			omitempty = true
+	name, _, _ = strings.Cut(tag, ",")
 
-			break
-		}
-	}
-
-	return name, omitempty, false
+	return name, false
 }
 
 // typeKey returns a named struct's fully qualified Go name for use as a key in

@@ -11,6 +11,10 @@ import (
 	"github.com/coldsmirk/vef-framework-go/version"
 )
 
+// JSONSchemaDialect is the JSON Schema dialect URI declared at the top level of
+// every exported API manifest (matching OpenAPI 3.1's jsonSchemaDialect).
+const JSONSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
+
 // Manifest is the application's API surface, rendered as JSON Schema data.
 //
 // It carries no timestamp and everything in it is sorted, so the file is
@@ -20,6 +24,8 @@ import (
 type Manifest struct {
 	// Framework is the version of the framework that produced the manifest.
 	Framework string `json:"framework"`
+	// JSONSchemaDialect identifies the JSON Schema draft used by all schemas in the manifest.
+	JSONSchemaDialect string `json:"jsonSchemaDialect"`
 	// Resources are the registered API resources, ordered by name and version.
 	Resources []ManifestResource `json:"resources"`
 	// Schemas is the shared JSON Schema 2020-12 table of named Go structs
@@ -124,8 +130,9 @@ func (c *Catalog) Manifest() Manifest {
 	})
 
 	return Manifest{
-		Framework: version.VEFVersion,
-		Resources: resources,
-		Schemas:   c.Schemas(),
+		Framework:         version.VEFVersion,
+		JSONSchemaDialect: JSONSchemaDialect,
+		Resources:         resources,
+		Schemas:           c.Schemas(),
 	}
 }

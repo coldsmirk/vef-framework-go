@@ -153,7 +153,7 @@ func TestSchemaWalkerPrimitivesAndContainers(t *testing.T) {
 	}
 
 	w := newSchemaWalker()
-	ref := w.describe(reflect.TypeFor[payload](), modeResult)
+	ref := w.describe(reflect.TypeFor[payload]())
 	require.NotEmpty(t, ref.Ref, "Named struct must return a $ref")
 
 	key, ok := SchemaKeyFromRef(ref.Ref)
@@ -207,7 +207,7 @@ func TestSchemaWalkerPrimitivesAndContainers(t *testing.T) {
 	hyphenStruct := reflect.StructOf([]reflect.StructField{
 		{Name: "Hyphen", Type: reflect.TypeFor[string](), Tag: `json:"-,"`},
 	})
-	hyphenSchema := w.describe(hyphenStruct, modeResult)
+	hyphenSchema := w.describe(hyphenStruct)
 	assert.Contains(t, hyphenSchema.Properties, "-", `json:"-," must keep literal field name "-"`)
 }
 
@@ -227,7 +227,7 @@ func TestSchemaWalkerBuiltinAndMarshalerTypes(t *testing.T) {
 	}
 
 	w := newSchemaWalker()
-	ref := w.describe(reflect.TypeFor[temporalAndCustom](), modeResult)
+	ref := w.describe(reflect.TypeFor[temporalAndCustom]())
 	key, _ := SchemaKeyFromRef(ref.Ref)
 	s := w.schemas[key]
 
@@ -264,7 +264,7 @@ func TestSchemaWalkerBuiltinAndMarshalerTypes(t *testing.T) {
 	assert.Len(t, w.schemas, 1, "None of the built-in or self-marshaling leaf types may be expanded into shared schemas")
 }
 
-func TestSchemaWalkerTagsAndRequiredModes(t *testing.T) {
+func TestSchemaWalkerTagsAndRequired(t *testing.T) {
 	type requestPayload struct {
 		api.P
 
@@ -279,14 +279,14 @@ func TestSchemaWalkerTagsAndRequiredModes(t *testing.T) {
 		CondField string   `json:"condField" validate:"required_if=Status active"`
 	}
 
-	t.Run("RequestModeRequiredAndValidationMapping", func(t *testing.T) {
+	t.Run("ValidateTagsAndRequiredMapping", func(t *testing.T) {
 		w := newSchemaWalker()
-		ref := w.describe(reflect.TypeFor[requestPayload](), modeRequest)
+		ref := w.describe(reflect.TypeFor[requestPayload]())
 		key, _ := SchemaKeyFromRef(ref.Ref)
 		s := w.schemas[key]
 
 		assert.Equal(t, []string{"name", "code", "status", "age", "tags"}, s.Required,
-			"Request mode required must derive strictly from top-level validate:required (ignoring required_if and post-dive rules)")
+			"Required must derive strictly from top-level validate:required (ignoring required_if and post-dive rules)")
 
 		name := s.Properties["name"]
 		assert.Equal(t, "姓名", name.Title, "label tag must map to title")
@@ -333,7 +333,7 @@ func TestSchemaWalkerTagsAndRequiredModes(t *testing.T) {
 		assert.Equal(t, "required,min=1,max=5,dive,required,max=10", tags.Extra[validateExtKey], "x-validate keeps the entire raw rule string")
 	})
 
-	t.Run("ResultModeRequiredFromOmitemptyAndPointers", func(t *testing.T) {
+	t.Run("OmitsRequiredWithoutValidateTag", func(t *testing.T) {
 		type modelView struct {
 			bun.BaseModel `bun:"table:demo"`
 			orm.Model
@@ -345,13 +345,14 @@ func TestSchemaWalkerTagsAndRequiredModes(t *testing.T) {
 		}
 
 		w := newSchemaWalker()
-		ref := w.describe(reflect.TypeFor[modelView](), modeResult)
+		ref := w.describe(reflect.TypeFor[modelView]())
 		key, _ := SchemaKeyFromRef(ref.Ref)
 		s := w.schemas[key]
 
-		assert.Equal(t, []string{"id", "title"}, s.Required,
-			"Result mode required must contain non-omitempty, non-pointer fields including flattened embeds")
-		assert.Equal(t, "标题", s.Properties["title"].Title, "Result fields also preserve label as title")
+		assert.Empty(t, s.Required,
+			"Fields without validate:required must not be marked required regardless of omitempty or pointer types")
+		assert.Contains(t, s.Properties, "id", "Flattened orm.Model embed must contribute id")
+		assert.Equal(t, "标题", s.Properties["title"].Title, "Fields without validate tags still preserve label as title")
 		assert.NotContains(t, s.Properties, "BaseModel", "Empty bun.BaseModel embed must not produce a property")
 		assert.NotContains(t, s.Properties, "Hidden", `json:"-" field must be skipped`)
 	})
@@ -361,12 +362,12 @@ func TestSchemaWalkerEmbeddingCyclesAndShadowing(t *testing.T) {
 	t.Run("TerminatesOnSelfAndMutualEmbeddingCycles", func(t *testing.T) {
 		w := newSchemaWalker()
 
-		selfRef := w.describe(reflect.TypeFor[SelfEmbedding](), modeResult)
+		selfRef := w.describe(reflect.TypeFor[SelfEmbedding]())
 		selfKey, _ := SchemaKeyFromRef(selfRef.Ref)
 		selfSchema := w.schemas[selfKey]
 		assert.Equal(t, []string{"value"}, selfSchema.PropertyOrder, "Self-embedding pointer must contribute its field once")
 
-		mutualRef := w.describe(reflect.TypeFor[MutualA](), modeResult)
+		mutualRef := w.describe(reflect.TypeFor[MutualA]())
 		mutualKey, _ := SchemaKeyFromRef(mutualRef.Ref)
 		mutualSchema := w.schemas[mutualKey]
 		assert.Equal(t, []string{"right", "left"}, mutualSchema.PropertyOrder, "Mutual embedding cycle must include each side once")
@@ -377,7 +378,7 @@ func TestSchemaWalkerEmbeddingCyclesAndShadowing(t *testing.T) {
 
 	t.Run("TerminatesOnSelfReferentialField", func(t *testing.T) {
 		w := newSchemaWalker()
-		ref := w.describe(reflect.TypeFor[RecursiveNode](), modeResult)
+		ref := w.describe(reflect.TypeFor[RecursiveNode]())
 		key, _ := SchemaKeyFromRef(ref.Ref)
 		node := w.schemas[key]
 
@@ -388,7 +389,7 @@ func TestSchemaWalkerEmbeddingCyclesAndShadowing(t *testing.T) {
 
 	t.Run("DirectFieldShadowsEmbeddedAndFlattensUnexportedEmbed", func(t *testing.T) {
 		w := newSchemaWalker()
-		ref := w.describe(reflect.TypeFor[shadowingStruct](), modeRequest)
+		ref := w.describe(reflect.TypeFor[shadowingStruct]())
 		key, _ := SchemaKeyFromRef(ref.Ref)
 		s := w.schemas[key]
 
@@ -404,14 +405,15 @@ func TestSchemaWalkerEmbeddingCyclesAndShadowing(t *testing.T) {
 
 	t.Run("GenericPageSchemaRoundTripsJSON", func(t *testing.T) {
 		w := newSchemaWalker()
-		ref := w.describe(reflect.TypeFor[page.Page[RecursiveNode]](), modeResult)
+		ref := w.describe(reflect.TypeFor[page.Page[RecursiveNode]]())
 
 		key, ok := SchemaKeyFromRef(ref.Ref)
 		require.True(t, ok, "Generic Page ref must decode cleanly")
 
 		pageSchema := w.schemas[key]
 		require.NotNil(t, pageSchema, "Generic Page schema must be recorded")
-		assert.Equal(t, []string{"page", "size", "total", "items"}, pageSchema.Required, "Page fields must all be required in result mode")
+		assert.Equal(t, []string{"page", "size", "total", "items"}, pageSchema.PropertyOrder, "Page fields must preserve struct declaration order")
+		assert.Empty(t, pageSchema.Required, "Page fields carry no validate:required tags and must not be marked required")
 		assert.Equal(t, "array", pageSchema.Properties["items"].Type, "Page items must be an array")
 		assert.Equal(t, SchemaRef(typeKey(reflect.TypeFor[RecursiveNode]())), pageSchema.Properties["items"].Items.Ref,
 			"Page items must $ref the element struct")

@@ -30,7 +30,7 @@ func (h *TestHandlerFunc) H() reflect.Value { return h.Value }
 
 // ScheduleSpec is a nested struct shared across test payloads.
 type ScheduleSpec struct {
-	StartsAt time.Time `json:"startsAt"`
+	StartsAt time.Time `json:"startsAt" validate:"required"`
 	EveryMs  int64     `json:"everyMs"`
 }
 
@@ -197,12 +197,13 @@ func TestDescribeCatalog(t *testing.T) {
 		require.NotNil(t, pageOp.Result, "find_page must describe its Page[HolidayView] result")
 		pageSchema := catalog.Resolve(pageOp.Result)
 		require.NotNil(t, pageSchema, "Page result ref must resolve in catalog")
-		assert.Equal(t, []string{"page", "size", "total", "items"}, pageSchema.Required, "Page result fields must be required")
+		assert.Equal(t, []string{"page", "size", "total", "items"}, pageSchema.PropertyOrder, "Page result must expose page, size, total, and items")
+		assert.Empty(t, pageSchema.Required, "Page result has no validate:required tags")
 
 		itemSchema := catalog.Resolve(pageSchema.Properties["items"].Items)
 		require.NotNil(t, itemSchema, "Page items ref must resolve to HolidayView")
-		assert.Equal(t, []string{"id", "name", "schedule"}, itemSchema.Required,
-			"HolidayView result must mark non-omitempty, non-pointer fields required and exclude pointer Remark")
+		assert.Equal(t, []string{"id", "name", "schedule", "remark"}, itemSchema.PropertyOrder, "HolidayView result must expose all JSON fields")
+		assert.Empty(t, itemSchema.Required, "HolidayView fields carry no validate:required tags")
 
 		optOp := catalog.Lookup(api.Identifier{Resource: "md/holiday", Action: "find_options", Version: api.VersionV1})
 		require.NotNil(t, optOp.Result, "find_options must describe its []DataOption result")
@@ -210,7 +211,9 @@ func TestDescribeCatalog(t *testing.T) {
 
 		optionItem := catalog.Resolve(optOp.Result.Items)
 		require.NotNil(t, optionItem, "DataOption item ref must resolve in catalog")
-		assert.Equal(t, []string{"label", "value"}, optionItem.Required, "DataOption must mark label and value required")
+		assert.Contains(t, optionItem.Properties, "label", "DataOption must expose label")
+		assert.Contains(t, optionItem.Properties, "value", "DataOption must expose value")
+		assert.Empty(t, optionItem.Required, "DataOption fields carry no validate:required tags")
 	})
 
 	t.Run("ConcurrentReadOnlyQueriesAreSafe", func(t *testing.T) {
@@ -231,20 +234,27 @@ func TestDescribeCatalog(t *testing.T) {
 	})
 }
 
-func TestDescribeSharedStructBetweenRequestAndResultIsOrderIndependent(t *testing.T) {
+func TestDescribeCanonicalSchemaAcrossChannelsAndOrder(t *testing.T) {
 	// ScheduleSpec appears in HolidayParams (request) and HolidayView (result).
-	// Regardless of operation order, request mode must govern ScheduleSpec so
-	// request inputs never gain false required constraints.
-	opA := testOperation("a/first", "read", &TestHandlerFunc{Value: reflect.ValueOf(func(fiber.Ctx) error { return nil })}, func(op *api.Operation) {
+	// Every Go type must produce the exact same schema whether it appears only in
+	// a result, only in a request, or in both regardless of registration order.
+	resultOnlyOp := testOperation("a/first", "read", &TestHandlerFunc{Value: reflect.ValueOf(func(fiber.Ctx) error { return nil })}, func(op *api.Operation) {
 		op.ReadOnly = true
 		op.Result = reflect.TypeFor[HolidayView]()
 	})
-	opB := testOperation("z/last", "write", &TestHandlerFunc{Value: reflect.ValueOf(directParamsHandler)})
+	requestOnlyOp := testOperation("z/last", "write", &TestHandlerFunc{Value: reflect.ValueOf(directParamsHandler)})
 
-	first := Describe([]*api.Operation{opA, opB})
-	second := Describe([]*api.Operation{opB, opA})
+	resultOnly := Describe([]*api.Operation{resultOnlyOp})
+	requestOnly := Describe([]*api.Operation{requestOnlyOp})
+	resultThenRequest := Describe([]*api.Operation{resultOnlyOp, requestOnlyOp})
+	requestThenResult := Describe([]*api.Operation{requestOnlyOp, resultOnlyOp})
 
 	specKey := typeKey(reflect.TypeFor[ScheduleSpec]())
-	require.Equal(t, first.Schema(specKey), second.Schema(specKey), "Shared struct schema must not depend on registration order")
-	assert.Empty(t, first.Schema(specKey).Required, "Shared struct used in a request must use request-mode required rules")
+	expected := resultOnly.Schema(specKey)
+	require.NotNil(t, expected, "ScheduleSpec schema must be present")
+	assert.Equal(t, []string{"startsAt"}, expected.Required,
+		"Required must derive strictly from validate:required even when ScheduleSpec appears only in a result")
+	assert.Equal(t, expected, requestOnly.Schema(specKey), "Request-only catalog must produce identical ScheduleSpec schema")
+	assert.Equal(t, expected, resultThenRequest.Schema(specKey), "Result-then-request catalog must produce identical ScheduleSpec schema")
+	assert.Equal(t, expected, requestThenResult.Schema(specKey), "Request-then-result catalog must produce identical ScheduleSpec schema")
 }

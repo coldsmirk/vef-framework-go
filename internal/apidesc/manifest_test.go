@@ -36,6 +36,11 @@ func TestBuildManifest(t *testing.T) {
 		}),
 	})
 
+	t.Run("DeclaresJSONSchemaDialect", func(t *testing.T) {
+		assert.Equal(t, "https://json-schema.org/draft/2020-12/schema", manifest.JSONSchemaDialect,
+			"Manifest must declare JSON Schema 2020-12 dialect at the top level")
+	})
+
 	t.Run("SortsResourcesByName", func(t *testing.T) {
 		require.Len(t, manifest.Resources, 2, "Each resource must appear once")
 		assert.Equal(t, "md/allowance", manifest.Resources[0].Name, "Resources must be ordered by name")
@@ -71,6 +76,7 @@ func TestBuildManifest(t *testing.T) {
 
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(raw, &doc), "Marshaled manifest must be valid JSON")
+		assert.Equal(t, JSONSchemaDialect, doc["jsonSchemaDialect"], "Manifest JSON must declare jsonSchemaDialect")
 		assert.Contains(t, doc, "schemas", "Manifest must expose shared JSON Schemas under schemas")
 		assert.NotContains(t, doc, "types", "Legacy types map must be completely removed")
 	})
