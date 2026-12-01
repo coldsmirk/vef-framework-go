@@ -1,6 +1,7 @@
 package crud
 
 import (
+	"reflect"
 	"slices"
 
 	"github.com/gofiber/fiber/v3"
@@ -71,8 +72,32 @@ type baseFindOperation[TModel, TSearch, TProcessorIn, TOperation any] struct {
 	auditUserNameColumn string
 	defaultSort         []*sortx.OrderSpec
 	processor           Processor[TProcessorIn, TSearch]
+	readOnly            bool
+	defaultResult       reflect.Type
+	explicitResult      bool
 
 	self TOperation
+}
+
+func (a *baseFindOperation[TModel, TSearch, TProcessorIn, TOperation]) Result(t reflect.Type) TOperation {
+	a.explicitResult = true
+
+	return a.Builder.Result(t)
+}
+
+func (a *baseFindOperation[TModel, TSearch, TProcessorIn, TOperation]) Build(handler any) api.OperationSpec {
+	spec := a.Builder.Build(handler)
+	if a.readOnly {
+		spec.ReadOnly = true
+	}
+
+	// Only apply the inferred default result type when no processor may alter
+	// the payload shape and the caller did not set Result explicitly.
+	if !a.explicitResult && a.processor == nil && a.defaultResult != nil {
+		spec.Result = a.defaultResult
+	}
+
+	return spec
 }
 
 // Setup initializes the find operation with database and configuration.

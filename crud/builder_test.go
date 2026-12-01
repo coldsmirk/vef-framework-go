@@ -1,6 +1,7 @@
 package crud_test
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -38,6 +39,18 @@ func TestBuilderMethods(t *testing.T) {
 		assert.NotNil(t, specs[0].RateLimit, "RateLimit should be set")
 		assert.Equal(t, 100, specs[0].RateLimit.Max, "RateLimit max should be set")
 		assert.Equal(t, 1*time.Minute, specs[0].RateLimit.Period, "RateLimit period should be set")
+	})
+
+	t.Run("Result", func(t *testing.T) {
+		type createdResult struct {
+			ID string `json:"id"`
+		}
+
+		resType := reflect.TypeFor[createdResult]()
+		c := crud.NewCreate[orm.FullAuditedModel, orm.FullAuditedModel]().Result(resType)
+		specs := c.Provide()
+		assert.Equal(t, resType, specs[0].Result, "Result should record the explicitly declared Go type")
+		assert.False(t, specs[0].ReadOnly, "Create builder must not declare ReadOnly")
 	})
 
 	t.Run("CombinedOptions", func(t *testing.T) {

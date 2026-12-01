@@ -1,6 +1,11 @@
 package crud
 
-import "github.com/coldsmirk/vef-framework-go/api"
+import (
+	"reflect"
+
+	"github.com/coldsmirk/vef-framework-go/api"
+	"github.com/coldsmirk/vef-framework-go/page"
+)
 
 // NewBuilder creates a new base API builder instance.
 func NewBuilder[T any](self T, kind ...api.Kind) Builder[T] {
@@ -77,11 +82,26 @@ func NewFind[TModel, TSearch, TProcessor, TOperation any](self TOperation, kind 
 	}
 }
 
+func newReadOnlyFind[TModel, TSearch, TProcessor, TOperation any](
+	self TOperation,
+	defaultResult reflect.Type,
+	kind ...api.Kind,
+) Find[TModel, TSearch, TProcessor, TOperation] {
+	return &baseFindOperation[TModel, TSearch, TProcessor, TOperation]{
+		Builder:       NewBuilder(self, kind...),
+		readOnly:      true,
+		defaultResult: defaultResult,
+
+		self: self,
+	}
+}
+
 // NewFindOne creates a new FindOne instance.
 func NewFindOne[TModel, TSearch any](kind ...api.Kind) FindOne[TModel, TSearch] {
 	api := new(findOneOperation[TModel, TSearch])
-	api.Find = NewFind[TModel, TSearch, TModel, FindOne[TModel, TSearch]](
+	api.Find = newReadOnlyFind[TModel, TSearch, TModel, FindOne[TModel, TSearch]](
 		api,
+		reflect.TypeFor[TModel](),
 		kind...,
 	)
 
@@ -91,8 +111,9 @@ func NewFindOne[TModel, TSearch any](kind ...api.Kind) FindOne[TModel, TSearch] 
 // NewFindAll creates a new FindAll instance.
 func NewFindAll[TModel, TSearch any](kind ...api.Kind) FindAll[TModel, TSearch] {
 	api := new(findAllOperation[TModel, TSearch])
-	api.Find = NewFind[TModel, TSearch, []TModel, FindAll[TModel, TSearch]](
+	api.Find = newReadOnlyFind[TModel, TSearch, []TModel, FindAll[TModel, TSearch]](
 		api,
+		reflect.TypeFor[[]TModel](),
 		kind...,
 	)
 
@@ -102,8 +123,9 @@ func NewFindAll[TModel, TSearch any](kind ...api.Kind) FindAll[TModel, TSearch] 
 // NewFindPage creates a new FindPage instance.
 func NewFindPage[TModel, TSearch any](kind ...api.Kind) FindPage[TModel, TSearch] {
 	api := new(findPageOperation[TModel, TSearch])
-	api.Find = NewFind[TModel, TSearch, []TModel, FindPage[TModel, TSearch]](
+	api.Find = newReadOnlyFind[TModel, TSearch, []TModel, FindPage[TModel, TSearch]](
 		api,
+		reflect.TypeFor[page.Page[TModel]](),
 		kind...,
 	)
 
@@ -113,8 +135,9 @@ func NewFindPage[TModel, TSearch any](kind ...api.Kind) FindPage[TModel, TSearch
 // NewFindOptions creates a new FindOptions instance.
 func NewFindOptions[TModel, TSearch any](kind ...api.Kind) FindOptions[TModel, TSearch] {
 	api := new(findOptionsOperation[TModel, TSearch])
-	api.Find = NewFind[TModel, TSearch, []DataOption, FindOptions[TModel, TSearch]](
+	api.Find = newReadOnlyFind[TModel, TSearch, []DataOption, FindOptions[TModel, TSearch]](
 		api,
+		reflect.TypeFor[[]DataOption](),
 		kind...,
 	)
 
@@ -133,8 +156,9 @@ func NewFindTree[TModel, TSearch any](
 		parentIDColumn: ParentIDColumn,
 		treeBuilder:    treeBuilder,
 	}
-	api.Find = NewFind[TModel, TSearch, []TModel, FindTree[TModel, TSearch]](
+	api.Find = newReadOnlyFind[TModel, TSearch, []TModel, FindTree[TModel, TSearch]](
 		api,
+		reflect.TypeFor[[]TModel](),
 		kind...,
 	)
 
@@ -147,8 +171,9 @@ func NewFindTreeOptions[TModel, TSearch any](kind ...api.Kind) FindTreeOptions[T
 		idColumn:       IDColumn,
 		parentIDColumn: ParentIDColumn,
 	}
-	api.Find = NewFind[TModel, TSearch, []TreeDataOption, FindTreeOptions[TModel, TSearch]](
+	api.Find = newReadOnlyFind[TModel, TSearch, []TreeDataOption, FindTreeOptions[TModel, TSearch]](
 		api,
+		reflect.TypeFor[[]TreeDataOption](),
 		kind...,
 	)
 

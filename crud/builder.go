@@ -1,6 +1,7 @@
 package crud
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/coldsmirk/vef-framework-go/api"
@@ -20,6 +21,9 @@ type Builder[T any] interface {
 	RequiredPermission(token string) T
 	// RateLimit configures rate limiting for this endpoint.
 	RateLimit(maxRequests int, period time.Duration) T
+	// Result declares the Go type of the result envelope's data payload.
+	// Use nil to explicitly leave the result shape undeclared.
+	Result(t reflect.Type) T
 	// Build creates an OperationSpec with the configured settings and the given handler.
 	Build(handler any) api.OperationSpec
 }
@@ -32,6 +36,7 @@ type baseBuilder[T any] struct {
 	public             bool
 	requiredPermission string
 	rateLimit          *api.RateLimitConfig
+	result             reflect.Type
 
 	self T
 }
@@ -79,6 +84,12 @@ func (b *baseBuilder[T]) RateLimit(maxRequests int, period time.Duration) T {
 	return b.self
 }
 
+func (b *baseBuilder[T]) Result(t reflect.Type) T {
+	b.result = t
+
+	return b.self
+}
+
 func (b *baseBuilder[T]) Build(handler any) api.OperationSpec {
 	return api.OperationSpec{
 		Action:             b.action,
@@ -88,5 +99,6 @@ func (b *baseBuilder[T]) Build(handler any) api.OperationSpec {
 		RequiredPermission: b.requiredPermission,
 		RateLimit:          b.rateLimit,
 		Handler:            handler,
+		Result:             b.result,
 	}
 }
