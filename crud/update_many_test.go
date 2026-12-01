@@ -131,6 +131,42 @@ func NewEmployeeUpdateManyPostHookErrorResource() api.Resource {
 	}
 }
 
+type MergePatchUpdateManyResource struct {
+	api.Resource
+	crud.UpdateMany[MergePatchItem, MergePatchParams]
+}
+
+func NewMergePatchUpdateManyResource() api.Resource {
+	return &MergePatchUpdateManyResource{
+		Resource: api.NewRPCResource("test/merge_patch_update_many"),
+		UpdateMany: crud.NewUpdateMany[MergePatchItem, MergePatchParams]().
+			Public().
+			WithPreUpdateMany(func(oldModels, models []MergePatchItem, paramsList []MergePatchParams, _ orm.UpdateQuery, _ fiber.Ctx, _ orm.DB) error {
+				for i := range models {
+					if paramsList[i].Name != "" {
+						models[i].Derived = "batch:" + paramsList[i].Name
+					}
+
+					if paramsList[i].Secret == "" {
+						models[i].Secret = oldModels[i].Secret
+					} else {
+						models[i].Secret = "hashed:" + paramsList[i].Secret
+					}
+				}
+
+				return nil
+			}).
+			WithPostUpdateMany(func(oldModels, models []MergePatchItem, _ []MergePatchParams, ctx fiber.Ctx, _ orm.DB) error {
+				if len(oldModels) > 0 && len(models) > 0 {
+					ctx.Set("X-First-Old-Name", oldModels[0].Name)
+					ctx.Set("X-First-New-Name", models[0].Name)
+				}
+
+				return nil
+			}),
+	}
+}
+
 // UpdateManyTestSuite tests the UpdateMany API functionality
 // including basic batch update, PreUpdateMany/PostUpdateMany hooks, negative cases, transaction rollback, and partial updates.
 type UpdateManyTestSuite struct {
@@ -148,6 +184,7 @@ func (suite *UpdateManyTestSuite) SetupSuite() {
 		NewEmployeeUpdateManyNoPermResource,
 		NewEmployeeUpdateManyPreHookErrorResource,
 		NewEmployeeUpdateManyPostHookErrorResource,
+		NewMergePatchUpdateManyResource,
 	)
 }
 
@@ -679,4 +716,99 @@ func (suite *UpdateManyTestSuite) TestUpdateManyPostHookError() {
 	suite.Contains([]int{200, 500}, resp.StatusCode, "Should return error status code")
 
 	suite.T().Logf("UpdateMany failed as expected due to post-hook error")
+}
+
+// TestUpdateManyMergePatchPerItem verifies that each item in UpdateMany merges using its own present keys.
+func (suite *UpdateManyTestSuite) TestUpdateManyMergePatchPerItem() {
+	items := []MergePatchItem{
+		{
+			Name:    "Item One",
+			Count:   11,
+			Enabled: true,
+			Note:    new("note one"),
+			Config:  &MergePatchConfig{Host: "one.local", Port: 8001},
+			Meta:    map[string]string{"a": "1", "b": "2"},
+			Tags:    []string{"t1"},
+			Secret:  "hashed:s1",
+			Derived: "init:1",
+		},
+		{
+			Name:    "Item Two",
+			Count:   22,
+			Enabled: true,
+			Note:    new("note two"),
+			Config:  &MergePatchConfig{Host: "two.local", Port: 8002},
+			Meta:    map[string]string{"x": "10", "y": "20"},
+			Tags:    []string{"t2"},
+			Secret:  "hashed:s2",
+			Derived: "init:2",
+		},
+	}
+	items[0].ID = "mp_um_001"
+	items[1].ID = "mp_um_002"
+
+	_, err := suite.db.NewInsert().Model(&items).Exec(suite.ctx)
+	suite.Require().NoError(err, "Should insert batch merge patch seed items")
+
+	// Item 1 explicitly zeroes/clears fields and replaces config wholesale;
+	// Item 2 omits those fields and updates only name + secret.
+	resp := suite.MakeRPCRequest(api.Request{
+		Resource: "test/merge_patch_update_many",
+		Action:   "update_many",
+		Version:  "v1",
+		Params: map[string]any{
+			"list": []any{
+				map[string]any{
+					"id":      "mp_um_001",
+					"name":    "",
+					"count":   0,
+					"enabled": false,
+					"note":    nil,
+					"config":  map[string]any{"host": "one-new.local"},
+					"meta":    nil,
+					"tags":    nil,
+					"secret":  "",
+				},
+				map[string]any{
+					"id":     "mp_um_002",
+					"name":   "Item Two Renamed",
+					"secret": "new-s2",
+				},
+			},
+		},
+	})
+
+	suite.Require().Equal(200, resp.StatusCode, "Should return 200 status code")
+	suite.Require().True(suite.ReadResult(resp).IsOk(), "Should return successful response")
+	suite.Equal("Item One", resp.Header.Get("X-First-Old-Name"), "PostUpdateMany oldModels should carry pre-update snapshot")
+	suite.Empty(resp.Header.Get("X-First-New-Name"), "PostUpdateMany models should carry post-update merged row")
+
+	var got1, got2 MergePatchItem
+
+	got1.ID = "mp_um_001"
+	got2.ID = "mp_um_002"
+
+	suite.Require().NoError(suite.db.NewSelect().Model(&got1).WherePK().Scan(suite.ctx), "Should reload first item")
+	suite.Require().NoError(suite.db.NewSelect().Model(&got2).WherePK().Scan(suite.ctx), "Should reload second item")
+
+	suite.Empty(got1.Name, "Item 1 present empty name must overwrite")
+	suite.Zero(got1.Count, "Item 1 present zero count must overwrite")
+	suite.False(got1.Enabled, "Item 1 present false enabled must overwrite")
+	suite.Nil(got1.Note, "Item 1 present null note must clear")
+	suite.Equal(&MergePatchConfig{Host: "one-new.local", Port: 0}, got1.Config, "Item 1 nested config must replace wholesale")
+	suite.Nil(got1.Meta, "Item 1 present null meta must clear")
+	suite.Nil(got1.Tags, "Item 1 present null tags must clear")
+	suite.Equal("hashed:s1", got1.Secret, "Item 1 blank-keeps-old hook must preserve secret")
+	suite.Equal("init:1", got1.Derived, "Item 1 untouched derived field must be preserved")
+
+	suite.Equal("Item Two Renamed", got2.Name, "Item 2 present name must update")
+	suite.Equal(22, got2.Count, "Item 2 omitted count must be preserved despite Item 1 clearing count")
+	suite.True(got2.Enabled, "Item 2 omitted enabled must be preserved despite Item 1 clearing enabled")
+	suite.Require().NotNil(got2.Note, "Item 2 omitted note must be preserved despite Item 1 clearing note")
+	suite.Equal("note two", *got2.Note, "Item 2 omitted note value must be preserved")
+	suite.Equal(&MergePatchConfig{Host: "two.local", Port: 8002}, got2.Config, "Item 2 omitted config must be preserved")
+	suite.Equal(map[string]string{"x": "10", "y": "20"}, got2.Meta, "Item 2 omitted meta must be preserved")
+	suite.Equal([]string{"t2"}, got2.Tags, "Item 2 omitted tags must be preserved")
+	suite.Equal("hashed:new-s2", got2.Secret, "Item 2 hook-hashed secret must persist")
+	suite.Equal("batch:Item Two Renamed", got2.Derived, "Item 2 hook-derived field must persist")
 }

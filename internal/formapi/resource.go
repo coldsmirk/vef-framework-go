@@ -102,31 +102,12 @@ func newResource(svc *service) api.Resource {
 		Update: crud.NewUpdate[Entry, SaveParams]().
 			RequiredPermission(permissionManage).
 			EnableAudit().
-			WithPreUpdate(func(oldModel, model *Entry, params *SaveParams, _ orm.UpdateQuery, ctx fiber.Ctx, tx orm.DB) error {
-				if err := svc.validateForSave(ctx.Context(), tx, model, oldModel.ID); err != nil {
-					return err
+			WithPreUpdate(func(oldModel, model *Entry, _ *SaveParams, _ orm.UpdateQuery, ctx fiber.Ctx, tx orm.DB) error {
+				if model.Version == "" {
+					model.Version = oldModel.Version
 				}
 
-				// Assign every mutable column directly onto oldModel so clearing
-				// optional values (false, 0, "", nil) survives crud.Update's
-				// copier.WithIgnoreEmpty pass.
-				oldModel.Resource = model.Resource
-				oldModel.Action = model.Action
-				oldModel.Version = model.Version
-				oldModel.Label = model.Label
-				oldModel.Description = model.Description
-				oldModel.GroupName = model.GroupName
-				oldModel.SortOrder = model.SortOrder
-				oldModel.Mapping = model.Mapping
-
-				oldModel.Params = model.Params
-				if params.IsEnabled != nil {
-					oldModel.IsEnabled = *params.IsEnabled
-				}
-
-				model.IsEnabled = oldModel.IsEnabled
-
-				return nil
+				return svc.validateForSave(ctx.Context(), tx, model, oldModel.ID)
 			}),
 		Delete: crud.NewDelete[Entry]().
 			RequiredPermission(permissionManage).

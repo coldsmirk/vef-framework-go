@@ -43,6 +43,7 @@ func setupTestFixtures(t *testing.T, ctx context.Context, db orm.DB, rawDB *sql.
 		(*ImportEmployee)(nil),
 		(*OptionItem)(nil),
 		(*TreeOptionItem)(nil),
+		(*MergePatchItem)(nil),
 	}
 
 	db.RegisterModel(models...)

@@ -241,6 +241,10 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 			assert.False(t, op.ReadOnly, "sys/form_api.%s must not declare ReadOnly", action)
 			assert.True(t, op.Audit, "sys/form_api.%s must enable audit logging", action)
 		}
+
+		updateOp := descCatalog.Lookup(api.Identifier{Resource: "sys/form_api", Action: "update", Version: api.VersionV1})
+		require.NotNil(t, updateOp.Params, "sys/form_api.update must preserve its typed SaveParams schema")
+		assert.NotEmpty(t, updateOp.Params.Ref, "sys/form_api.update params must reference SaveParams rather than collapsing to an open object")
 	})
 
 	t.Run("EnforcesPermissionsAcrossActions", func(t *testing.T) {
@@ -499,6 +503,27 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 		assert.Equal(t, "员工分页查询", empCatalogItem["label"], "Higher sortOrder within group sorts next")
 		assert.Equal(t, "组织人事", empCatalogItem["group"], "Catalog must expose group matching React DataSourceApi.group")
 
+		// Verify partial update omitting optional fields preserves them (including isEnabled=true).
+		partialUpdateRes := call("update", adminToken, api.Params{
+			"id":       empID,
+			"resource": "demo/employee",
+			"action":   "find_page",
+			"label":    "员工分页查询（重命名）",
+		}, nil)
+		require.True(t, partialUpdateRes.IsOk(), "Partial update omitting optional fields must succeed: %s", partialUpdateRes.Message)
+
+		afterPartial := call("find_page", designerToken, nil, api.Meta{"keyword": "员工分页查询（重命名）"})
+		require.True(t, afterPartial.IsOk(), "find_page after partial update must succeed")
+		partialItems := appSuite.ReadDataAsSlice(appSuite.ReadDataAsMap(afterPartial.Data)["items"])
+		require.Len(t, partialItems, 1, "Renamed entry must be found")
+		partialRow := appSuite.ReadDataAsMap(partialItems[0])
+		assert.Equal(t, true, partialRow["isEnabled"], "Omitted isEnabled must keep its created default true")
+		assert.Equal(t, "按部门与关键字分页检索员工", partialRow["description"], "Omitted description must be preserved")
+		assert.Equal(t, "组织人事", partialRow["groupName"], "Omitted groupName must be preserved")
+		assert.InDelta(t, float64(20), partialRow["sortOrder"], 0, "Omitted sortOrder must be preserved")
+		assert.NotNil(t, partialRow["mapping"], "Omitted mapping must be preserved")
+		assert.Len(t, appSuite.ReadDataAsSlice(partialRow["params"]), 3, "Omitted params must be preserved")
+
 		// Verify update: disabling (false), zeroing sortOrder, clearing description/mapping/params.
 		disabled := false
 		updateRes := call("update", adminToken, api.Params{
@@ -527,6 +552,21 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 		assert.NotContains(t, updatedRow, "groupName", "Cleared groupName must persist")
 		assert.NotContains(t, updatedRow, "mapping", "Cleared mapping must persist")
 		assert.NotContains(t, updatedRow, "params", "Cleared params must persist")
+
+		// Updating again while omitting isEnabled must keep isEnabled=false.
+		keepDisabledRes := call("update", adminToken, api.Params{
+			"id":       empID,
+			"resource": "demo/employee",
+			"action":   "find_page",
+			"label":    "员工查询（仍停用）",
+		}, nil)
+		require.True(t, keepDisabledRes.IsOk(), "Updating disabled entry without isEnabled must succeed: %s", keepDisabledRes.Message)
+
+		stillDisabled := call("find_page", designerToken, nil, api.Meta{"keyword": "员工查询（仍停用）"})
+		require.True(t, stillDisabled.IsOk(), "find_page must find still-disabled entry")
+		stillDisabledItems := appSuite.ReadDataAsSlice(appSuite.ReadDataAsMap(stillDisabled.Data)["items"])
+		require.Len(t, stillDisabledItems, 1, "Renamed disabled entry must be found")
+		assert.Equal(t, false, appSuite.ReadDataAsMap(stillDisabledItems[0])["isEnabled"], "Omitted isEnabled must preserve false")
 
 		// Updating rawID to collide with demo/employee.find_page must return ErrAlreadyExists.
 		collideUpdate := call("update", adminToken, api.Params{

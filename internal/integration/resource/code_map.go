@@ -70,8 +70,35 @@ func NewCodeMapResource(loader mold.CodeSetLoader, resolver mold.CodeSetResolver
 			}),
 		Update: crud.NewUpdate[integration.CodeMap, CodeMapParams]().
 			RequiredPermission("integration.code_map.update").
-			WithPreUpdate(func(_, model *integration.CodeMap, _ *CodeMapParams, _ orm.UpdateQuery, ctx fiber.Ctx, _ orm.DB) error {
-				return sealCodeMap(ctx.Context(), inspector, model)
+			WithPreUpdate(func(oldModel, model *integration.CodeMap, params *CodeMapParams, _ orm.UpdateQuery, ctx fiber.Ctx, _ orm.DB) error {
+				if model.OnUnmapped == "" {
+					model.OnUnmapped = oldModel.OnUnmapped
+				}
+
+				candidate := *model
+				// When updating a fallback code map without re-sending onUnmapped or
+				// fallback values, validate against the persisted fallbacks that
+				// Merge Patch will preserve.
+				if params.OnUnmapped == "" && candidate.OnUnmapped == integration.UnmappedPolicyFallback &&
+					candidate.FallbackCanonical == nil && candidate.FallbackExternal == nil {
+					candidate.FallbackCanonical = oldModel.FallbackCanonical
+					candidate.FallbackExternal = oldModel.FallbackExternal
+				}
+
+				if err := sealCodeMap(ctx.Context(), inspector, &candidate); err != nil {
+					return err
+				}
+
+				model.OnUnmapped = candidate.OnUnmapped
+
+				// Switching away from the fallback policy must also drop any
+				// previously persisted fallbacks that the request omitted.
+				if model.OnUnmapped != integration.UnmappedPolicyFallback {
+					oldModel.FallbackCanonical = nil
+					oldModel.FallbackExternal = nil
+				}
+
+				return nil
 			}),
 		Delete: crud.NewDelete[integration.CodeMap]().
 			RequiredPermission("integration.code_map.delete"),

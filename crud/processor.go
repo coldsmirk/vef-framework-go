@@ -19,11 +19,14 @@ type PreCreateProcessor[TModel, TParams any] func(model *TModel, params *TParams
 type PostCreateProcessor[TModel, TParams any] func(model *TModel, params *TParams, ctx fiber.Ctx, tx orm.DB) error
 
 // PreUpdateProcessor handles business logic before model update.
-// Runs within the same transaction. Provides both old and new model states for comparison and validation.
+// Runs within the same transaction before the merge step, receiving the loaded
+// oldModel and the request-decoded model. Fields present in the request params
+// plus fields mutated on model by this hook overwrite oldModel wholesale.
 type PreUpdateProcessor[TModel, TParams any] func(oldModel, model *TModel, params *TParams, query orm.UpdateQuery, ctx fiber.Ctx, tx orm.DB) error
 
 // PostUpdateProcessor handles side effects after successful model update.
-// Runs within the same transaction. Uses: audit trails, change notifications.
+// Runs within the same transaction. Receives the pre-update snapshot as oldModel
+// and the merged, persisted record as model. Uses: audit trails, change notifications.
 type PostUpdateProcessor[TModel, TParams any] func(oldModel, model *TModel, params *TParams, ctx fiber.Ctx, tx orm.DB) error
 
 // PreDeleteProcessor handles validation and checks before model deletion.
@@ -43,11 +46,15 @@ type PreCreateManyProcessor[TModel, TParams any] func(models []TModel, paramsLis
 type PostCreateManyProcessor[TModel, TParams any] func(models []TModel, paramsList []TParams, ctx fiber.Ctx, tx orm.DB) error
 
 // PreUpdateManyProcessor handles business logic before batch model update.
-// Runs within the same transaction. Provides both old and new model states for comparison and validation.
+// Runs within the same transaction before the per-row merge step, receiving the
+// loaded oldModels and request-decoded models. For each row, fields present in
+// that item's raw request params plus fields mutated on models[i] overwrite
+// oldModels[i] wholesale.
 type PreUpdateManyProcessor[TModel, TParams any] func(oldModels, models []TModel, paramsList []TParams, query orm.UpdateQuery, ctx fiber.Ctx, tx orm.DB) error
 
 // PostUpdateManyProcessor handles side effects after successful batch model update.
-// Runs within the same transaction. Uses: audit trails, change notifications.
+// Runs within the same transaction. Receives the pre-update snapshots as oldModels
+// and the merged, persisted records as models. Uses: audit trails, change notifications.
 type PostUpdateManyProcessor[TModel, TParams any] func(oldModels, models []TModel, paramsList []TParams, ctx fiber.Ctx, tx orm.DB) error
 
 // PreDeleteManyProcessor handles validation and checks before batch model deletion.

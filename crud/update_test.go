@@ -134,6 +134,46 @@ func NewEmployeeUpdatePostHookErrorResource() api.Resource {
 	}
 }
 
+type MergePatchUpdateResource struct {
+	api.Resource
+	crud.Update[MergePatchItem, MergePatchParams]
+}
+
+func NewMergePatchUpdateResource() api.Resource {
+	return &MergePatchUpdateResource{
+		Resource: api.NewRPCResource("test/merge_patch_update"),
+		Update: crud.NewUpdate[MergePatchItem, MergePatchParams]().
+			Public().
+			WithPreUpdate(func(oldModel, model *MergePatchItem, params *MergePatchParams, _ orm.UpdateQuery, _ fiber.Ctx, _ orm.DB) error {
+				if params.Name != "" {
+					model.Derived = "derived:" + params.Name
+				}
+
+				if params.Secret == "" {
+					model.Secret = oldModel.Secret
+				} else {
+					model.Secret = "hashed:" + params.Secret
+				}
+
+				return nil
+			}).
+			WithPostUpdate(func(oldModel, model *MergePatchItem, _ *MergePatchParams, ctx fiber.Ctx, _ orm.DB) error {
+				ctx.Set("X-Old-Name", oldModel.Name)
+				ctx.Set("X-New-Name", model.Name)
+
+				if oldModel.Note != nil {
+					ctx.Set("X-Old-Note", *oldModel.Note)
+				}
+
+				if model.Note != nil {
+					ctx.Set("X-New-Note", *model.Note)
+				}
+
+				return nil
+			}),
+	}
+}
+
 // UpdateTestSuite tests the Update API functionality.
 type UpdateTestSuite struct {
 	BaseTestSuite
@@ -149,6 +189,7 @@ func (suite *UpdateTestSuite) SetupSuite() {
 		NewEmployeeUpdateNoPermResource,
 		NewEmployeeUpdatePreHookErrorResource,
 		NewEmployeeUpdatePostHookErrorResource,
+		NewMergePatchUpdateResource,
 	)
 }
 
@@ -466,4 +507,132 @@ func (suite *UpdateTestSuite) TestUpdatePostHookError() {
 	suite.Contains([]int{200, 500}, resp.StatusCode, "Should return error status code")
 
 	suite.T().Logf("Update failed as expected due to post-hook error")
+}
+
+// TestUpdateMergePatchSemantics verifies top-level JSON Merge Patch behavior end-to-end against the database.
+func (suite *UpdateTestSuite) TestUpdateMergePatchSemantics() {
+	seedItem := func(id string) MergePatchItem {
+		item := MergePatchItem{
+			ID:      id,
+			Name:    "Initial Name",
+			Count:   10,
+			Enabled: true,
+			Note:    new("initial note"),
+			Config:  &MergePatchConfig{Host: "db.local", Port: 5432},
+			Meta:    map[string]string{"env": "prod", "owner": "alice"},
+			Tags:    []string{"v1", "stable"},
+			Secret:  "hashed:original",
+			Derived: "derived:Initial Name",
+		}
+
+		_, err := suite.db.NewInsert().Model(&item).Exec(suite.ctx)
+		suite.Require().NoError(err, "Should insert merge patch seed row %s", id)
+
+		return item
+	}
+
+	loadItem := func(id string) MergePatchItem {
+		var got MergePatchItem
+
+		got.ID = id
+		suite.Require().NoError(suite.db.NewSelect().Model(&got).WherePK().Scan(suite.ctx), "Should reload merge patch row %s", id)
+
+		return got
+	}
+
+	suite.Run("PresentZeroFalseEmptyAndNullOverwrite", func() {
+		seedItem("mp_u_001")
+
+		resp := suite.MakeRPCRequest(api.Request{
+			Resource: "test/merge_patch_update",
+			Action:   "update",
+			Version:  "v1",
+			Params: map[string]any{
+				"id":      "mp_u_001",
+				"name":    "",
+				"count":   0,
+				"enabled": false,
+				"note":    nil,
+				"config":  nil,
+				"meta":    nil,
+				"tags":    nil,
+				"secret":  "",
+			},
+		})
+
+		suite.Require().Equal(200, resp.StatusCode, "Should return 200 status code")
+		suite.Require().True(suite.ReadResult(resp).IsOk(), "Should return successful response")
+
+		suite.Equal("Initial Name", resp.Header.Get("X-Old-Name"), "PostUpdate oldModel should hold pre-update snapshot name")
+		suite.Empty(resp.Header.Get("X-New-Name"), "PostUpdate model should hold updated empty name")
+		suite.Equal("initial note", resp.Header.Get("X-Old-Note"), "PostUpdate oldModel should hold pre-update note")
+		suite.Empty(resp.Header.Get("X-New-Note"), "PostUpdate model should observe cleared nil note")
+
+		got := loadItem("mp_u_001")
+		suite.Empty(got.Name, "Present empty string must overwrite")
+		suite.Zero(got.Count, "Present zero int must overwrite")
+		suite.False(got.Enabled, "Present false bool must overwrite")
+		suite.Nil(got.Note, "Present null pointer must clear to SQL NULL")
+		suite.Nil(got.Config, "Present null nested struct must clear to SQL NULL")
+		suite.Nil(got.Meta, "Present null map must clear to SQL NULL")
+		suite.Nil(got.Tags, "Present null slice must clear to SQL NULL")
+		suite.Equal("hashed:original", got.Secret, "PreUpdate hook blank-keeps-old must preserve existing secret")
+		suite.Equal("derived:Initial Name", got.Derived, "Untouched non-param field must remain preserved")
+	})
+
+	suite.Run("OmittedFieldsPreservedAndHookDerivedMerged", func() {
+		seedItem("mp_u_002")
+
+		resp := suite.MakeRPCRequest(api.Request{
+			Resource: "test/merge_patch_update",
+			Action:   "update",
+			Version:  "v1",
+			Params: map[string]any{
+				"id":     "mp_u_002",
+				"name":   "Renamed",
+				"secret": "top-secret",
+			},
+		})
+
+		suite.Require().Equal(200, resp.StatusCode, "Should return 200 status code")
+		suite.Require().True(suite.ReadResult(resp).IsOk(), "Should return successful response")
+
+		got := loadItem("mp_u_002")
+		suite.Equal("Renamed", got.Name, "Present name must update")
+		suite.Equal(10, got.Count, "Omitted int must be preserved")
+		suite.True(got.Enabled, "Omitted bool must be preserved")
+		suite.Require().NotNil(got.Note, "Omitted pointer must be preserved")
+		suite.Equal("initial note", *got.Note, "Omitted pointer value must be preserved")
+		suite.Equal(&MergePatchConfig{Host: "db.local", Port: 5432}, got.Config, "Omitted nested struct must be preserved")
+		suite.Equal(map[string]string{"env": "prod", "owner": "alice"}, got.Meta, "Omitted map must be preserved")
+		suite.Equal([]string{"v1", "stable"}, got.Tags, "Omitted slice must be preserved")
+		suite.Equal("hashed:top-secret", got.Secret, "Hook-rewritten secret must persist")
+		suite.Equal("derived:Renamed", got.Derived, "Hook-derived field absent from TParams must persist")
+	})
+
+	suite.Run("NestedObjectsAndJSONColumnsReplacedWholesale", func() {
+		seedItem("mp_u_003")
+
+		resp := suite.MakeRPCRequest(api.Request{
+			Resource: "test/merge_patch_update",
+			Action:   "update",
+			Version:  "v1",
+			Params: map[string]any{
+				"id":     "mp_u_003",
+				"config": map[string]any{"host": "db2.local"},
+				"meta":   map[string]any{"env": "staging"},
+				"tags":   []any{"v2"},
+			},
+		})
+
+		suite.Require().Equal(200, resp.StatusCode, "Should return 200 status code")
+		suite.Require().True(suite.ReadResult(resp).IsOk(), "Should return successful response")
+
+		got := loadItem("mp_u_003")
+		suite.Equal(&MergePatchConfig{Host: "db2.local", Port: 0}, got.Config, "Nested struct must replace wholesale without retaining old Port")
+		suite.Equal(map[string]string{"env": "staging"}, got.Meta, "JSON map must replace wholesale without retaining dropped keys")
+		suite.Equal([]string{"v2"}, got.Tags, "JSON slice must replace wholesale")
+		suite.Equal("Initial Name", got.Name, "Omitted scalar field must be preserved")
+		suite.True(got.Enabled, "Omitted bool field must be preserved")
+	})
 }

@@ -59,26 +59,31 @@ func (u *updateManyOperation[TModel, TParams]) DisableDataPerm() UpdateMany[TMod
 	return u
 }
 
-func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files storage.Files) (func(ctx fiber.Ctx, db orm.DB, params UpdateManyParams[TParams]) error, error) {
+func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files storage.Files) (func(ctx fiber.Ctx, db orm.DB, params UpdateManyParams[TParams], rawParams api.Params) error, error) {
 	pks, err := requirePKFields[TModel](db)
 	if err != nil {
 		return nil, err
 	}
 
 	typedFiles := storage.NewFilesFor[TModel](files)
+	merger := newUpdateMerger[TModel, TParams]()
 
-	return func(ctx fiber.Ctx, db orm.DB, params UpdateManyParams[TParams]) error {
+	return func(ctx fiber.Ctx, db orm.DB, params UpdateManyParams[TParams], rawParams api.Params) error {
 		if len(params.List) == 0 {
 			return result.Ok().Response(ctx)
 		}
 
+		rawItems := extractRawParamList(rawParams, len(params.List))
 		oldModels := make([]TModel, len(params.List))
 		models := make([]TModel, len(params.List))
+		presentList := make([][]bool, len(params.List))
 
 		for i := range params.List {
 			if err := copier.Copy(&params.List[i], &models[i]); err != nil {
 				return err
 			}
+
+			presentList[i] = merger.prepareModel(rawItems[i], &models[i])
 
 			modelValue := reflect.ValueOf(&models[i]).Elem()
 			for _, pk := range pks {
@@ -98,10 +103,13 @@ func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files stora
 		}
 
 		return db.RunInTx(ctx.Context(), func(txCtx context.Context, tx orm.DB) error {
-			// Snapshot DB-resident state per row before any merge so each
-			// row's diff sees its real previous file references.
+			// Snapshot DB-resident state per row before any merge so file diffs
+			// and PostUpdateMany hooks observe the true pre-update records.
 			snapshots := make([]TModel, len(oldModels))
 			copy(snapshots, oldModels)
+
+			beforeHooks := make([]TModel, len(models))
+			copy(beforeHooks, models)
 
 			query := tx.NewUpdate().Model(&oldModels)
 
@@ -112,9 +120,7 @@ func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files stora
 			}
 
 			for i := range models {
-				if err := copier.Copy(&models[i], &oldModels[i], copier.WithIgnoreEmpty()); err != nil {
-					return err
-				}
+				merger.merge(&oldModels[i], &models[i], &beforeHooks[i], presentList[i])
 			}
 
 			principal := contextx.Principal(txCtx)
@@ -130,7 +136,7 @@ func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files stora
 			}
 
 			if u.postUpdateMany != nil {
-				if err := u.postUpdateMany(oldModels, models, params.List, ctx, tx); err != nil {
+				if err := u.postUpdateMany(snapshots, oldModels, params.List, ctx, tx); err != nil {
 					return err
 				}
 			}

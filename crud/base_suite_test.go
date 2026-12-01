@@ -87,6 +87,44 @@ type ProjectAssignment struct {
 	CreatedBy    string `json:"createdBy"    bun:",notnull"`
 }
 
+// MergePatchConfig is a nested JSON struct used to verify wholesale replacement.
+type MergePatchConfig struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+// MergePatchItem is a test model covering scalar zero values, nullable pointers,
+// nested structs, JSON maps/slices, and hook-derived columns in Update/UpdateMany.
+type MergePatchItem struct {
+	bun.BaseModel `bun:"table:test_merge_patch_item,alias:tmpi"`
+	orm.FullAuditedModel
+
+	Name    string            `json:"name"`
+	Count   int               `json:"count"`
+	Enabled bool              `json:"enabled"`
+	Note    *string           `json:"note"    bun:"note,nullzero"`
+	Config  *MergePatchConfig `json:"config"  bun:"config,nullzero"`
+	Meta    map[string]string `json:"meta"    bun:"meta,nullzero"`
+	Tags    []string          `json:"tags"    bun:"tags,nullzero"`
+	Secret  string            `json:"secret"`
+	Derived string            `json:"derived"`
+}
+
+// MergePatchParams carries update inputs for MergePatchItem.
+type MergePatchParams struct {
+	api.P
+
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Count   int               `json:"count"`
+	Enabled bool              `json:"enabled"`
+	Note    *string           `json:"note"`
+	Config  *MergePatchConfig `json:"config"`
+	Meta    map[string]string `json:"meta"`
+	Tags    []string          `json:"tags"`
+	Secret  string            `json:"secret"`
+}
+
 // fixtureEndDate is the upper bound for fixture data timestamps.
 // All fixture data has created_at in 2025; test-inserted data will have 2026+ timestamps.
 var fixtureEndDate = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -116,6 +154,10 @@ func (suite *BaseTestSuite) cleanupTestRecords() {
 	}).Exec(suite.ctx)
 
 	_, _ = suite.db.NewDelete().Model((*Employee)(nil)).Where(func(cb orm.ConditionBuilder) {
+		cb.GreaterThanOrEqual("created_at", fixtureEndDate)
+	}).Exec(suite.ctx)
+
+	_, _ = suite.db.NewDelete().Model((*MergePatchItem)(nil)).Where(func(cb orm.ConditionBuilder) {
 		cb.GreaterThanOrEqual("created_at", fixtureEndDate)
 	}).Exec(suite.ctx)
 }

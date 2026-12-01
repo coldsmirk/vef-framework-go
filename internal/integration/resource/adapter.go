@@ -60,7 +60,11 @@ func NewAdapterResource() api.Resource {
 			}),
 		Update: crud.NewUpdate[integration.Adapter, AdapterParams]().
 			RequiredPermission("integration.adapter.update").
-			WithPreUpdate(func(_, model *integration.Adapter, _ *AdapterParams, _ orm.UpdateQuery, _ fiber.Ctx, _ orm.DB) error {
+			WithPreUpdate(func(oldModel, model *integration.Adapter, _ *AdapterParams, _ orm.UpdateQuery, _ fiber.Ctx, _ orm.DB) error {
+				if model.Direction == "" {
+					model.Direction = oldModel.Direction
+				}
+
 				return sealAdapter(model)
 			}),
 		Delete: crud.NewDelete[integration.Adapter]().

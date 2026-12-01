@@ -59,15 +59,16 @@ func (u *updateOperation[TModel, TParams]) DisableDataPerm() Update[TModel, TPar
 	return u
 }
 
-func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files) (func(ctx fiber.Ctx, db orm.DB, params TParams) error, error) {
+func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files) (func(ctx fiber.Ctx, db orm.DB, params TParams, rawParams api.Params) error, error) {
 	pks, err := requirePKFields[TModel](db)
 	if err != nil {
 		return nil, err
 	}
 
 	typedFiles := storage.NewFilesFor[TModel](files)
+	merger := newUpdateMerger[TModel, TParams]()
 
-	return func(ctx fiber.Ctx, db orm.DB, params TParams) error {
+	return func(ctx fiber.Ctx, db orm.DB, params TParams, rawParams api.Params) error {
 		var (
 			oldModel   TModel
 			model      TModel
@@ -77,6 +78,8 @@ func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files
 		if err := copier.Copy(&params, &model); err != nil {
 			return err
 		}
+
+		present := merger.prepareModel(rawParams, &model)
 
 		for _, pk := range pks {
 			pkValue, err := pk.Value(modelValue)
@@ -94,9 +97,10 @@ func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files
 		}
 
 		return db.RunInTx(ctx.Context(), func(txCtx context.Context, tx orm.DB) error {
-			// Snapshot the DB-resident state before any mutation so the
-			// diff can see which file references are truly being replaced.
+			// Snapshot the DB-resident state before any mutation so file diffs and
+			// PostUpdate hooks observe the true pre-update record.
 			snapshot := oldModel
+			beforeHook := model
 
 			query := tx.NewUpdate().Model(&oldModel)
 			if u.preUpdate != nil {
@@ -105,9 +109,7 @@ func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files
 				}
 			}
 
-			if err := copier.Copy(&model, &oldModel, copier.WithIgnoreEmpty()); err != nil {
-				return err
-			}
+			merger.merge(&oldModel, &model, &beforeHook, present)
 
 			if err := typedFiles.OnUpdate(txCtx, tx, contextx.Principal(txCtx), &snapshot, &oldModel); err != nil {
 				return err
@@ -118,7 +120,7 @@ func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files
 			}
 
 			if u.postUpdate != nil {
-				if err := u.postUpdate(&oldModel, &model, &params, ctx, tx); err != nil {
+				if err := u.postUpdate(&snapshot, &oldModel, &params, ctx, tx); err != nil {
 					return err
 				}
 			}
