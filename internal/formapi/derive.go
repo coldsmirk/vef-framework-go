@@ -529,28 +529,34 @@ func describeSchemaType(catalog *apidesc.Catalog, schema *jsonschema.Schema) str
 }
 
 func isScalarSchema(schema *jsonschema.Schema) bool {
-	if isScalarSchemaType(schema.Type) {
-		return true
+	return schemaTypeMatches(schema, isScalarSchemaType)
+}
+
+func isArraySchema(schema *jsonschema.Schema) bool {
+	return schemaTypeMatches(schema, func(schemaType string) bool { return schemaType == "array" })
+}
+
+// schemaTypeMatches reports whether a schema's type satisfies match: its single
+// type, or every non-null entry of its type list, with at least one such entry.
+func schemaTypeMatches(schema *jsonschema.Schema, match func(string) bool) bool {
+	if schema.Type != "" {
+		return match(schema.Type)
 	}
 
-	if len(schema.Types) == 0 {
-		return false
-	}
-
-	hasScalar := false
+	matched := false
 	for _, t := range schema.Types {
 		if t == "null" {
 			continue
 		}
 
-		if !isScalarSchemaType(t) {
+		if !match(t) {
 			return false
 		}
 
-		hasScalar = true
+		matched = true
 	}
 
-	return hasScalar
+	return matched
 }
 
 func isScalarSchemaType(schemaType string) bool {
@@ -560,31 +566,6 @@ func isScalarSchemaType(schemaType string) bool {
 	default:
 		return false
 	}
-}
-
-func isArraySchema(schema *jsonschema.Schema) bool {
-	if schema.Type == "array" {
-		return true
-	}
-
-	if len(schema.Types) == 0 {
-		return false
-	}
-
-	hasArray := false
-	for _, t := range schema.Types {
-		if t == "null" {
-			continue
-		}
-
-		if t != "array" {
-			return false
-		}
-
-		hasArray = true
-	}
-
-	return hasArray
 }
 
 func isUnconstrainedSchema(schema *jsonschema.Schema) bool {
