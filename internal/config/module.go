@@ -23,5 +23,6 @@ var Module = fx.Module(
 		newIntegrationConfig,
 		newCronConfig,
 		newCalendarConfig,
+		newFormAPIConfig,
 	),
 )

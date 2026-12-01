@@ -113,3 +113,7 @@ func newCronConfig(cfg config.Config) (*config.CronConfig, error) {
 
 	return cronConfig, nil
 }
+
+func newFormAPIConfig(cfg config.Config) (*config.FormAPIConfig, error) {
+	return unmarshalConfig(cfg, "vef.form_api", new(config.FormAPIConfig))
+}
