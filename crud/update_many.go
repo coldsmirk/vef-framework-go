@@ -83,7 +83,12 @@ func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files stora
 				return err
 			}
 
-			presentList[i] = merger.prepareModel(rawItems[i], &models[i])
+			present, err := merger.prepareModel(rawItems[i], &models[i])
+			if err != nil {
+				return err
+			}
+
+			presentList[i] = present
 
 			modelValue := reflect.ValueOf(&models[i]).Elem()
 			for _, pk := range pks {
@@ -109,7 +114,11 @@ func (u *updateManyOperation[TModel, TParams]) updateMany(db orm.DB, files stora
 			copy(snapshots, oldModels)
 
 			beforeHooks := make([]TModel, len(models))
-			copy(beforeHooks, models)
+			for i := range models {
+				if err := snapshotBeforeHook(&models[i], &beforeHooks[i]); err != nil {
+					return err
+				}
+			}
 
 			query := tx.NewUpdate().Model(&oldModels)
 

@@ -20,8 +20,10 @@ type PostCreateProcessor[TModel, TParams any] func(model *TModel, params *TParam
 
 // PreUpdateProcessor handles business logic before model update.
 // Runs within the same transaction before the merge step, receiving the loaded
-// oldModel and the request-decoded model. Fields present in the request params
-// plus fields mutated on model by this hook overwrite oldModel wholesale.
+// oldModel and the request-decoded model. Fields decoded from the request params
+// plus fields mutated on model by this hook (detected against a deep-copy
+// pre-hook snapshot, including in-place mutations to pointers, slices, and maps)
+// overwrite oldModel wholesale.
 type PreUpdateProcessor[TModel, TParams any] func(oldModel, model *TModel, params *TParams, query orm.UpdateQuery, ctx fiber.Ctx, tx orm.DB) error
 
 // PostUpdateProcessor handles side effects after successful model update.
@@ -47,9 +49,10 @@ type PostCreateManyProcessor[TModel, TParams any] func(models []TModel, paramsLi
 
 // PreUpdateManyProcessor handles business logic before batch model update.
 // Runs within the same transaction before the per-row merge step, receiving the
-// loaded oldModels and request-decoded models. For each row, fields present in
-// that item's raw request params plus fields mutated on models[i] overwrite
-// oldModels[i] wholesale.
+// loaded oldModels and request-decoded models. For each row, fields decoded from
+// that item's request params plus fields mutated on models[i] (detected against
+// a deep-copy pre-hook snapshot, including in-place mutations to pointers,
+// slices, and maps) overwrite oldModels[i] wholesale.
 type PreUpdateManyProcessor[TModel, TParams any] func(oldModels, models []TModel, paramsList []TParams, query orm.UpdateQuery, ctx fiber.Ctx, tx orm.DB) error
 
 // PostUpdateManyProcessor handles side effects after successful batch model update.

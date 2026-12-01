@@ -188,3 +188,89 @@ func TestParamsDecodeReportingUnmapped(t *testing.T) {
 		assert.Equal(t, "value", out.Known, "The declared key must still decode")
 	})
 }
+
+func TestParamsDecodeWithMetadata(t *testing.T) {
+	t.Run("ReportsKeysUnusedUnsetAndExplicitNull", func(t *testing.T) {
+		params := api.Params{
+			"name":    "alice",
+			"count":   0,
+			"note":    nil,
+			"retired": true,
+		}
+
+		var out struct {
+			Name    string  `json:"name"`
+			Count   int     `json:"count"`
+			Note    *string `json:"note"`
+			Omitted string  `json:"omitted"`
+		}
+
+		meta, err := params.DecodeWithMetadata(&out)
+		require.NoError(t, err, "DecodeWithMetadata should succeed")
+		assert.Equal(t, "alice", out.Name, "Name should decode")
+		assert.Equal(t, 0, out.Count, "Zero int should decode")
+		assert.Nil(t, out.Note, "Null pointer should stay nil")
+		assert.Equal(t, []string{"count", "name"}, meta.Keys, "Keys should contain sorted non-nil decoded fields")
+		assert.Equal(t, []string{"retired"}, meta.Unused, "Unused should contain undeclared request keys")
+		assert.Equal(t, []string{"omitted"}, meta.Unset, "Explicit null must be absent from both Keys and Unset")
+	})
+
+	t.Run("HandlesNilParamsByPopulatingUnset", func(t *testing.T) {
+		var params api.Params
+
+		var out struct {
+			Beta  string `json:"beta"`
+			Alpha string `json:"alpha"`
+		}
+
+		meta, err := params.DecodeWithMetadata(&out)
+		require.NoError(t, err, "Nil params should decode without error")
+		assert.Empty(t, meta.Keys, "Nil params must decode no keys")
+		assert.Empty(t, meta.Unused, "Nil params must report no unused keys")
+		assert.Equal(t, []string{"alpha", "beta"}, meta.Unset, "Nil params must mark every target field unset")
+	})
+
+	t.Run("FlattensAnonymousAndInlineStructs", func(t *testing.T) {
+		type NamedEmbedded struct {
+			Code string `json:"code"`
+		}
+
+		type InlineBlock struct {
+			Label string `json:"label"`
+		}
+
+		var out struct {
+			NamedEmbedded `json:"embedded"`
+
+			Extra  InlineBlock `json:",inline"`
+			Remark string
+		}
+
+		params := api.Params{
+			"code":   "C1",
+			"label":  "L1",
+			"remark": "R1",
+			"embedded": map[string]any{
+				"code": "ignored",
+			},
+		}
+
+		meta, err := params.DecodeWithMetadata(&out)
+		require.NoError(t, err, "Squashed structs should decode cleanly")
+		assert.Equal(t, "C1", out.Code, "Anonymous struct with json tag is squashed by mapx")
+		assert.Equal(t, "L1", out.Extra.Label, "Named struct with ,inline is squashed by mapx")
+		assert.Equal(t, "R1", out.Remark, "Untagged field matches camelCase key")
+		assert.Equal(t, []string{"Remark", "code", "label"}, meta.Keys, "Keys should reflect mapstructure field names")
+		assert.Equal(t, []string{"embedded"}, meta.Unused, "Nested key for squashed anonymous struct must report unused")
+		assert.Empty(t, meta.Unset, "All fields were populated")
+	})
+
+	t.Run("RejectsNonStructPointer", func(t *testing.T) {
+		params := api.Params{"name": "alice"}
+
+		var target string
+
+		_, err := params.DecodeWithMetadata(&target)
+		assert.ErrorIs(t, err, api.ErrInvalidParamsType, "Non-struct pointer must fail with ErrInvalidParamsType")
+	})
+}

@@ -4,13 +4,15 @@ import (
 	"encoding"
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/coldsmirk/go-collections"
-	"github.com/samber/lo"
 
 	"github.com/coldsmirk/vef-framework-go/api"
+	"github.com/coldsmirk/vef-framework-go/copier"
 	"github.com/coldsmirk/vef-framework-go/reflectx"
 )
 
@@ -22,30 +24,42 @@ var (
 )
 
 type modelField struct {
-	name          string
-	index         []int
-	typ           reflect.Type
-	copierIgnored bool
+	name  string
+	index []int
+	typ   reflect.Type
 }
 
 type paramFieldMapping struct {
-	jsonKey         string
-	camelKey        string
+	// keys holds the mapstructure Metadata key(s) emitted for the source TParams
+	// field: a single key for normal fields, or the squashed leaf keys when a
+	// struct field is flattened via `json:",inline"` / anonymous embedding.
+	keys            []string
+	inlined         bool
 	modelFieldIndex int
 }
 
+type copierTagNames struct {
+	fieldToTag map[string]string
+	tagToField map[string]string
+	ignored    collections.Set[string]
+}
+
 // updateMerger implements top-level JSON Merge Patch semantics for crud.Update
-// and crud.UpdateMany: fields present in the raw request params or mutated on
-// model by a pre-update hook overwrite oldModel wholesale, while absent and
-// untouched fields keep their persisted values.
+// and crud.UpdateMany: fields decoded from the request params (as reported by
+// api.Params.DecodeWithMetadata) or mutated on model by a pre-update hook
+// overwrite oldModel wholesale, while absent and untouched fields keep their
+// persisted values.
 type updateMerger[TModel, TParams any] struct {
 	modelFields   []modelField
 	paramMappings []paramFieldMapping
 }
 
 func newUpdateMerger[TModel, TParams any]() *updateMerger[TModel, TParams] {
-	modelFields, modelByName := collectModelFields(reflect.TypeFor[TModel]())
-	paramMappings := collectParamMappings(reflect.TypeFor[TParams](), modelByName, modelFields)
+	modelType := reflect.TypeFor[TModel]()
+	paramsType := reflect.TypeFor[TParams]()
+
+	modelFields, modelByName := collectModelFields(modelType)
+	paramMappings := collectParamMappings(paramsType, modelType, modelByName)
 
 	return &updateMerger[TModel, TParams]{
 		modelFields:   modelFields,
@@ -53,42 +67,75 @@ func newUpdateMerger[TModel, TParams any]() *updateMerger[TModel, TParams] {
 	}
 }
 
-// prepareModel resolves which TModel fields were supplied in rawParams and
-// zeroes mapped model fields that were either absent or explicitly null.
-// Zeroing null and absent fields guarantees that value-to-pointer copier
-// converters never synthesize a non-nil pointer (e.g., &"" instead of nil)
-// when a client sends null or omits an optional field.
-func (m *updateMerger[TModel, TParams]) prepareModel(rawParams map[string]any, model *TModel) []bool {
+// prepareModel asks the parameter decoder itself which TParams fields were
+// supplied in rawParams (distinguishing non-null values, explicit JSON null,
+// and omitted/unrecognized keys via mapx.Metadata) and zeroes mapped model
+// fields that were absent or explicitly null. Zeroing absent and null fields
+// guarantees that value-to-pointer copier converters never synthesize a non-nil
+// pointer (e.g., &"" instead of nil) when a client sends null or omits a field.
+func (m *updateMerger[TModel, TParams]) prepareModel(rawParams api.Params, model *TModel) ([]bool, error) {
+	var probe TParams
+
+	metadata, err := rawParams.DecodeWithMetadata(&probe)
+	if err != nil {
+		return nil, err
+	}
+
 	present := make([]bool, len(m.modelFields))
-	rawNil := make([]bool, len(m.modelFields))
+	hasValue := make([]bool, len(m.modelFields))
 	mapped := make([]bool, len(m.modelFields))
+
+	inKeys := func(key string) bool {
+		_, ok := slices.BinarySearch(metadata.Keys, key)
+
+		return ok
+	}
+	inUnset := func(key string) bool {
+		_, ok := slices.BinarySearch(metadata.Unset, key)
+
+		return ok
+	}
 
 	for _, pm := range m.paramMappings {
 		mapped[pm.modelFieldIndex] = true
 
-		rawVal, ok := lookupRawKey(rawParams, pm.jsonKey, pm.camelKey)
-		if !ok {
+		if !pm.inlined {
+			key := pm.keys[0]
+			if inKeys(key) {
+				present[pm.modelFieldIndex] = true
+				hasValue[pm.modelFieldIndex] = true
+			} else if !inUnset(key) {
+				// Absent from both Keys and Unset means mapstructure matched the
+				// key in rawParams with an explicit nil (JSON null) value.
+				present[pm.modelFieldIndex] = true
+			}
+
 			continue
 		}
 
-		present[pm.modelFieldIndex] = true
-		if rawVal == nil {
-			rawNil[pm.modelFieldIndex] = true
+		for _, key := range pm.keys {
+			if inKeys(key) || !inUnset(key) {
+				present[pm.modelFieldIndex] = true
+				hasValue[pm.modelFieldIndex] = true
+
+				break
+			}
 		}
 	}
 
 	modelVal := reflect.ValueOf(model).Elem()
 	for i, field := range m.modelFields {
-		if mapped[i] && (!present[i] || rawNil[i]) {
+		if mapped[i] && !hasValue[i] {
 			zeroModelField(modelVal, field)
 		}
 	}
 
-	return present
+	return present, nil
 }
 
-// merge copies every top-level TModel field that was present in rawParams or
-// mutated on model relative to beforeHook onto oldModel wholesale.
+// merge copies every top-level TModel field that was present in the decoded
+// request params or mutated on model relative to beforeHook onto oldModel
+// wholesale.
 func (m *updateMerger[TModel, TParams]) merge(oldModel, model, beforeHook *TModel, present []bool) {
 	oldVal := reflect.ValueOf(oldModel).Elem()
 	newVal := reflect.ValueOf(model).Elem()
@@ -118,6 +165,147 @@ func (m *updateMerger[TModel, TParams]) merge(oldModel, model, beforeHook *TMode
 			oldField.Set(newField)
 		}
 	}
+}
+
+// snapshotBeforeHook deep-copies src into dst using the framework's copier so
+// that in-place hook mutations to pointers, slices, or maps on model are
+// detected when merging. Nil slices and maps inside containers are restored to
+// nil so untouched fields remain reflect.DeepEqual to their pre-hook snapshot.
+func snapshotBeforeHook[TModel any](src, dst *TModel) error {
+	if err := copier.Copy(src, dst, copier.WithDeepCopy(), copier.WithIgnoreEmpty()); err != nil {
+		return err
+	}
+
+	restoreNilContainers(reflect.ValueOf(src).Elem(), reflect.ValueOf(dst).Elem(), make(map[uintptr]struct{}))
+
+	return nil
+}
+
+func restoreNilContainers(src, dst reflect.Value, visited map[uintptr]struct{}) {
+	if !src.IsValid() || !dst.IsValid() || src.Type() != dst.Type() {
+		return
+	}
+
+	switch src.Kind() {
+	case reflect.Pointer:
+		if src.IsNil() {
+			if !dst.IsNil() && dst.CanSet() {
+				dst.Set(reflect.Zero(dst.Type()))
+			}
+
+			return
+		}
+
+		if dst.IsNil() {
+			return
+		}
+
+		ptr := src.Pointer()
+		if _, seen := visited[ptr]; seen {
+			return
+		}
+
+		visited[ptr] = struct{}{}
+		restoreNilContainers(src.Elem(), dst.Elem(), visited)
+
+	case reflect.Struct:
+		for i := range src.NumField() {
+			if !src.Type().Field(i).IsExported() {
+				continue
+			}
+
+			restoreNilContainers(src.Field(i), dst.Field(i), visited)
+		}
+
+	case reflect.Slice:
+		if src.IsNil() {
+			if !dst.IsNil() && dst.CanSet() {
+				dst.Set(reflect.Zero(dst.Type()))
+			}
+
+			return
+		}
+
+		for i := range min(src.Len(), dst.Len()) {
+			restoreNilContainers(src.Index(i), dst.Index(i), visited)
+		}
+
+	case reflect.Map:
+		if src.IsNil() {
+			if !dst.IsNil() && dst.CanSet() {
+				dst.Set(reflect.Zero(dst.Type()))
+			}
+
+			return
+		}
+
+		if dst.IsNil() {
+			return
+		}
+
+		for iter := src.MapRange(); iter.Next(); {
+			k := iter.Key()
+			sv := iter.Value()
+			dv := dst.MapIndex(k)
+
+			if dv.IsValid() {
+				restoreNilMapEntry(dst, k, sv, dv, visited)
+			}
+		}
+
+	case reflect.Interface:
+		if src.IsNil() || dst.IsNil() {
+			return
+		}
+
+		se, de := src.Elem(), dst.Elem()
+		if se.Type() != de.Type() {
+			return
+		}
+
+		if isNilContainerPair(se, de) && dst.CanSet() {
+			dst.Set(src)
+
+			return
+		}
+
+		restoreNilContainers(se, de, visited)
+	}
+}
+
+func restoreNilMapEntry(dst, k, sv, dv reflect.Value, visited map[uintptr]struct{}) {
+	switch sv.Kind() {
+	case reflect.Slice, reflect.Map:
+		if sv.IsNil() && !dv.IsNil() {
+			dst.SetMapIndex(k, reflect.Zero(dv.Type()))
+		} else if !sv.IsNil() && !dv.IsNil() {
+			restoreNilContainers(sv, dv, visited)
+		}
+
+	case reflect.Pointer:
+		restoreNilContainers(sv, dv, visited)
+
+	case reflect.Interface:
+		if sv.IsNil() || dv.IsNil() || sv.Elem().Type() != dv.Elem().Type() {
+			return
+		}
+
+		if isNilContainerPair(sv.Elem(), dv.Elem()) {
+			dst.SetMapIndex(k, sv)
+		} else {
+			restoreNilContainers(sv.Elem(), dv.Elem(), visited)
+		}
+
+	case reflect.Struct:
+		tmp := reflect.New(dv.Type()).Elem()
+		tmp.Set(dv)
+		restoreNilContainers(sv, tmp, visited)
+		dst.SetMapIndex(k, tmp)
+	}
+}
+
+func isNilContainerPair(src, dst reflect.Value) bool {
+	return (src.Kind() == reflect.Slice || src.Kind() == reflect.Map) && src.IsNil() && !dst.IsNil()
 }
 
 func collectModelFields(root reflect.Type) ([]modelField, map[string]int) {
@@ -154,7 +342,7 @@ func collectModelFields(root reflect.Type) ([]modelField, map[string]int) {
 				}
 
 				embedded := reflectx.Indirect(field.Type)
-				if embedded.Kind() == reflect.Struct && !isLeafStruct(embedded) {
+				if embedded != nil && embedded.Kind() == reflect.Struct && !isLeafStruct(embedded) {
 					if !node.ancestors.Contains(embedded) {
 						nextAncestors := node.ancestors.Clone()
 						nextAncestors.Add(embedded)
@@ -177,13 +365,11 @@ func collectModelFields(root reflect.Type) ([]modelField, map[string]int) {
 				continue
 			}
 
-			_, copierIgnored := parseCopierTag(field)
 			byName[field.Name] = len(fields)
 			fields = append(fields, modelField{
-				name:          field.Name,
-				index:         absIndex,
-				typ:           field.Type,
-				copierIgnored: copierIgnored,
+				name:  field.Name,
+				index: absIndex,
+				typ:   field.Type,
 			})
 		}
 	}
@@ -191,9 +377,250 @@ func collectModelFields(root reflect.Type) ([]modelField, map[string]int) {
 	return fields, byName
 }
 
-func collectParamMappings(root reflect.Type, modelByName map[string]int, modelFields []modelField) []paramFieldMapping {
+// collectParamMappings resolves which TParams fields copy into which TModel
+// fields (matching jinzhu/copier's deepFields, copier tag renames, and dest "-"
+// ignores) and binds each mapped TParams field to the key(s) mapstructure emits
+// in mapx.Metadata.
+func collectParamMappings(paramsType, modelType reflect.Type, modelByName map[string]int) []paramFieldMapping {
+	paramsType = reflectx.Indirect(paramsType)
+	modelType = reflectx.Indirect(modelType)
+
+	if paramsType == nil || paramsType.Kind() != reflect.Struct || len(modelByName) == 0 {
+		return nil
+	}
+
+	srcFields := copierDeepFields(paramsType)
+	destFields := copierDeepFields(modelType)
+	srcTags := collectCopierTagNames(srcFields, false)
+	destTags := collectCopierTagNames(destFields, true)
+
+	type mappingIdentity struct {
+		srcPath  string
+		modelIdx int
+	}
+
+	var (
+		mappings []paramFieldMapping
+		seen     = collections.NewHashSet[mappingIdentity]()
+	)
+
+	for _, field := range srcFields {
+		if field.Anonymous && isSentinelType(field.Type) {
+			continue
+		}
+
+		if destTags.ignored.Contains(field.Name) {
+			continue
+		}
+
+		srcName, destName := resolveCopierFieldName(field.Name, srcTags, destTags)
+
+		actualSrc, ok := paramsType.FieldByName(srcName)
+		if !ok || !actualSrc.IsExported() {
+			continue
+		}
+
+		modelIdx, ok := modelByName[destName]
+		if !ok {
+			continue
+		}
+
+		id := mappingIdentity{srcPath: indexKey(actualSrc.Index), modelIdx: modelIdx}
+		if seen.Contains(id) {
+			continue
+		}
+
+		seen.Add(id)
+
+		if isMapstructureSquashed(actualSrc) {
+			keys := collectSquashedMapstructureKeys(actualSrc.Type)
+			if len(keys) == 0 {
+				continue
+			}
+
+			mappings = append(mappings, paramFieldMapping{
+				keys:            keys,
+				inlined:         true,
+				modelFieldIndex: modelIdx,
+			})
+
+			continue
+		}
+
+		mappings = append(mappings, paramFieldMapping{
+			keys:            []string{mapstructureFieldName(actualSrc)},
+			modelFieldIndex: modelIdx,
+		})
+	}
+
+	return mappings
+}
+
+func copierDeepFields(root reflect.Type) []reflect.StructField {
 	root = reflectx.Indirect(root)
-	if root == nil || root.Kind() != reflect.Struct || len(modelByName) == 0 {
+	if root == nil || root.Kind() != reflect.Struct {
+		return nil
+	}
+
+	var walk func(cur reflect.Type, ancestors collections.Set[reflect.Type]) []reflect.StructField
+
+	walk = func(cur reflect.Type, ancestors collections.Set[reflect.Type]) []reflect.StructField {
+		var out []reflect.StructField
+
+		for field := range cur.Fields() {
+			if !field.IsExported() {
+				continue
+			}
+
+			out = append(out, field)
+
+			if field.Anonymous {
+				embedded := reflectx.Indirect(field.Type)
+				if embedded != nil && embedded.Kind() == reflect.Struct && !ancestors.Contains(embedded) {
+					next := ancestors.Clone()
+					next.Add(embedded)
+					out = append(out, walk(embedded, next)...)
+				}
+			}
+		}
+
+		return out
+	}
+
+	return walk(root, collections.NewHashSetFrom(root))
+}
+
+func collectCopierTagNames(fields []reflect.StructField, trackIgnore bool) copierTagNames {
+	tags := copierTagNames{
+		fieldToTag: make(map[string]string),
+		tagToField: make(map[string]string),
+		ignored:    collections.NewHashSet[string](),
+	}
+
+	for _, field := range fields {
+		tagName, ignored := parseCopierTag(field)
+		if ignored {
+			if trackIgnore {
+				tags.ignored.Add(field.Name)
+			}
+
+			continue
+		}
+
+		if tagName != "" {
+			tags.fieldToTag[field.Name] = tagName
+			tags.tagToField[tagName] = field.Name
+		}
+	}
+
+	return tags
+}
+
+// resolveCopierFieldName mirrors jinzhu/copier's getFieldName resolution for
+// source/destination `copier` rename tags.
+func resolveCopierFieldName(fieldName string, srcTags, destTags copierTagNames) (srcFieldName, destFieldName string) {
+	if srcTag, ok := srcTags.fieldToTag[fieldName]; ok {
+		destFieldName = srcTag
+		if destField, ok := destTags.tagToField[srcTag]; ok {
+			destFieldName = destField
+		}
+	} else if destField, ok := destTags.tagToField[fieldName]; ok {
+		destFieldName = destField
+	}
+
+	if destFieldName == "" {
+		destFieldName = fieldName
+	}
+
+	if destTag, ok := destTags.fieldToTag[fieldName]; ok {
+		srcFieldName = destTag
+		if srcField, ok := srcTags.tagToField[destTag]; ok {
+			srcFieldName = srcField
+		}
+	} else if srcField, ok := srcTags.tagToField[fieldName]; ok {
+		srcFieldName = srcField
+	}
+
+	if srcFieldName == "" {
+		srcFieldName = fieldName
+	}
+
+	return srcFieldName, destFieldName
+}
+
+// parseCopierTag mirrors jinzhu/copier's parseTags: "-" sets ignored, and an
+// uppercase token renames the matched field on the opposite struct.
+func parseCopierTag(field reflect.StructField) (tagName string, ignored bool) {
+	tag := field.Tag.Get("copier")
+	if tag == "" {
+		return "", false
+	}
+
+	for part := range strings.SplitSeq(tag, ",") {
+		switch part {
+		case "-":
+			return "", true
+		case "", "must", "nopanic", "override":
+			continue
+		default:
+			trimmed := strings.TrimSpace(part)
+			if trimmed != "" && unicode.IsUpper([]rune(trimmed)[0]) {
+				tagName = trimmed
+			}
+		}
+	}
+
+	return tagName, false
+}
+
+// mapstructureFieldName returns the field key mapstructure records in
+// Metadata.Keys and Metadata.Unset: the `json` tag name before any comma, or
+// the Go struct field name when no tag name is set.
+func mapstructureFieldName(field reflect.StructField) string {
+	if tagName, _, _ := strings.Cut(field.Tag.Get("json"), ","); tagName != "" {
+		return tagName
+	}
+
+	return field.Name
+}
+
+func isMapstructureSquashed(field reflect.StructField) bool {
+	if field.Anonymous && field.Type.Kind() == reflect.Struct {
+		return true
+	}
+
+	if hasInlineOption(field) {
+		elem := reflectx.Indirect(field.Type)
+
+		return elem != nil && elem.Kind() == reflect.Struct
+	}
+
+	return false
+}
+
+func hasInlineOption(field reflect.StructField) bool {
+	tag := field.Tag.Get("json")
+	if tag == "" {
+		return false
+	}
+
+	_, rest, found := strings.Cut(tag, ",")
+	if !found {
+		return false
+	}
+
+	for opt := range strings.SplitSeq(rest, ",") {
+		if opt == "inline" {
+			return true
+		}
+	}
+
+	return false
+}
+
+func collectSquashedMapstructureKeys(root reflect.Type) []string {
+	root = reflectx.Indirect(root)
+	if root == nil || root.Kind() != reflect.Struct {
 		return nil
 	}
 
@@ -203,10 +630,9 @@ func collectParamMappings(root reflect.Type, modelByName map[string]int, modelFi
 	}
 
 	var (
-		mappings       []paramFieldMapping
-		seenJSONKeys   = collections.NewHashSet[string]()
-		seenFieldNames = collections.NewHashSet[string]()
-		queue          = []structNode{{
+		keys  []string
+		seen  = collections.NewHashSet[string]()
+		queue = []structNode{{
 			typ:       root,
 			ancestors: collections.NewHashSetFrom(root),
 		}}
@@ -221,71 +647,33 @@ func collectParamMappings(root reflect.Type, modelByName map[string]int, modelFi
 				continue
 			}
 
-			jsonName, skip := parseJSONFieldTag(field)
-			if skip {
-				if !field.Anonymous && field.IsExported() {
-					seenFieldNames.Add(field.Name)
+			if isMapstructureSquashed(field) {
+				embedded := reflectx.Indirect(field.Type)
+				if embedded != nil && embedded.Kind() == reflect.Struct && !node.ancestors.Contains(embedded) {
+					next := node.ancestors.Clone()
+					next.Add(embedded)
+					queue = append(queue, structNode{
+						typ:       embedded,
+						ancestors: next,
+					})
 				}
 
 				continue
-			}
-
-			if field.Anonymous && jsonName == "" {
-				embedded := reflectx.Indirect(field.Type)
-				if embedded.Kind() == reflect.Struct && !isLeafStruct(embedded) {
-					if !node.ancestors.Contains(embedded) {
-						nextAncestors := node.ancestors.Clone()
-						nextAncestors.Add(embedded)
-						queue = append(queue, structNode{
-							typ:       embedded,
-							ancestors: nextAncestors,
-						})
-					}
-
-					continue
-				}
 			}
 
 			if !field.IsExported() {
 				continue
 			}
 
-			key := jsonName
-			if key == "" {
-				key = field.Name
+			key := mapstructureFieldName(field)
+			if !seen.Contains(key) {
+				seen.Add(key)
+				keys = append(keys, key)
 			}
-
-			if seenJSONKeys.Contains(key) || seenFieldNames.Contains(field.Name) {
-				continue
-			}
-
-			seenJSONKeys.Add(key)
-			seenFieldNames.Add(field.Name)
-
-			targetName, copierIgnored := parseCopierTag(field)
-			if copierIgnored {
-				continue
-			}
-
-			modelIdx, ok := modelByName[targetName]
-			if !ok || modelFields[modelIdx].copierIgnored {
-				continue
-			}
-
-			camel := lo.CamelCase(key)
-			if camel == key {
-				camel = ""
-			}
-
-			mappings = append(mappings, paramFieldMapping{
-				jsonKey:         key,
-				camelKey:        camel,
-				modelFieldIndex: modelIdx,
-			})
 		}
 	}
 
-	return mappings
+	return keys
 }
 
 func isSentinelType(t reflect.Type) bool {
@@ -299,69 +687,13 @@ func isLeafStruct(t reflect.Type) bool {
 		reflect.PointerTo(t).Implements(textMarshalerType)
 }
 
-func parseJSONFieldTag(field reflect.StructField) (name string, skip bool) {
-	tag := field.Tag.Get("json")
-	if tag == "-" {
-		return "", true
-	}
-
-	name, _, _ = strings.Cut(tag, ",")
-
-	return name, false
-}
-
-// parseCopierTag follows jinzhu/copier's struct tag syntax: "-" skips the field,
-// and an uppercase token renames the matched field on the opposite struct.
-func parseCopierTag(field reflect.StructField) (targetName string, ignored bool) {
-	targetName = field.Name
-
-	tag := field.Tag.Get("copier")
-	if tag == "" {
-		return targetName, false
-	}
-
-	for part := range strings.SplitSeq(tag, ",") {
-		switch part {
-		case "-":
-			return "", true
-		case "", "must", "nopanic", "override":
-			continue
-		default:
-			trimmed := strings.TrimSpace(part)
-			if trimmed != "" && unicode.IsUpper([]rune(trimmed)[0]) {
-				targetName = trimmed
-			}
-		}
-	}
-
-	return targetName, false
-}
-
-func lookupRawKey(raw map[string]any, key, camelKey string) (any, bool) {
-	if len(raw) == 0 {
-		return nil, false
-	}
-
-	if val, ok := raw[key]; ok {
-		return val, true
-	}
-
-	if camelKey != "" {
-		if val, ok := raw[camelKey]; ok {
-			return val, true
-		}
-	}
-
-	return nil, false
-}
-
-func extractRawParamList(rawParams api.Params, length int) []map[string]any {
-	items := make([]map[string]any, length)
+func extractRawParamList(rawParams api.Params, length int) []api.Params {
+	items := make([]api.Params, length)
 	if len(rawParams) == 0 {
 		return items
 	}
 
-	rawList, ok := lookupRawKey(rawParams, "list", "")
+	rawList, ok := rawParams["list"]
 	if !ok || rawList == nil {
 		return items
 	}
@@ -371,21 +703,35 @@ func extractRawParamList(rawParams api.Params, length int) []map[string]any {
 		for i := range min(len(typed), length) {
 			switch elem := typed[i].(type) {
 			case map[string]any:
-				items[i] = elem
+				items[i] = api.Params(elem)
 			case api.Params:
-				items[i] = map[string]any(elem)
+				items[i] = elem
 			}
 		}
 
 	case []map[string]any:
-		copy(items, typed)
-	case []api.Params:
 		for i := range min(len(typed), length) {
-			items[i] = map[string]any(typed[i])
+			items[i] = api.Params(typed[i])
 		}
+
+	case []api.Params:
+		copy(items, typed)
 	}
 
 	return items
+}
+
+func indexKey(index []int) string {
+	var b strings.Builder
+	for i, idx := range index {
+		if i > 0 {
+			b.WriteByte('.')
+		}
+
+		b.WriteString(strconv.Itoa(idx))
+	}
+
+	return b.String()
 }
 
 func appendIndex(base, next []int) []int {

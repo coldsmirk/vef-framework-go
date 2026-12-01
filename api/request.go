@@ -41,7 +41,7 @@ func (p *Params) UnmarshalJSON(data []byte) error {
 // working; DecodeReportingUnmapped surfaces them instead of dropping them in
 // silence.
 func (p Params) Decode(out any) error {
-	_, err := p.DecodeReportingUnmapped(out)
+	_, err := p.DecodeWithMetadata(out)
 
 	return err
 }
@@ -51,16 +51,41 @@ func (p Params) Decode(out any) error {
 // request pipeline logs them once per operation, which keeps a misspelled or
 // retired field visible without failing a request older clients still send.
 func (p Params) DecodeReportingUnmapped(out any) ([]string, error) {
-	var metadata mapx.Metadata
-
-	if err := decodeMapWithOptions(p, out, ErrInvalidParamsType, mapx.WithMetadata(&metadata)); err != nil {
+	metadata, err := p.DecodeWithMetadata(out)
+	if err != nil {
 		return nil, err
 	}
 
-	// Map iteration leaves Unused unordered; sort so callers can key on it.
-	slices.Sort(metadata.Unused)
-
 	return metadata.Unused, nil
+}
+
+// DecodeWithMetadata decodes exactly like Decode and returns the decoder's
+// sorted metadata: Keys (target fields decoded with a non-nil value), Unused
+// (request keys with no matching target field), and Unset (target fields absent
+// from the request). A target field supplied with an explicit JSON null is
+// absent from both Keys and Unset.
+func (p Params) DecodeWithMetadata(out any) (mapx.Metadata, error) {
+	var metadata mapx.Metadata
+
+	data := map[string]any(p)
+	if data == nil {
+		// Normalize nil to an empty map so mapstructure still traverses out
+		// and populates Metadata.Unset for every target field.
+		data = map[string]any{}
+	}
+
+	if err := decodeMapWithOptions(data, out, ErrInvalidParamsType, mapx.WithMetadata(&metadata)); err != nil {
+		return mapx.Metadata{}, err
+	}
+
+	// Map iteration leaves metadata slices unordered; sort for deterministic callers.
+	slices.Sort(metadata.Keys)
+	metadata.Keys = slices.Compact(metadata.Keys)
+	slices.Sort(metadata.Unused)
+	slices.Sort(metadata.Unset)
+	metadata.Unset = slices.Compact(metadata.Unset)
+
+	return metadata, nil
 }
 
 // Meta holds API request metadata.

@@ -79,7 +79,10 @@ func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files
 			return err
 		}
 
-		present := merger.prepareModel(rawParams, &model)
+		present, err := merger.prepareModel(rawParams, &model)
+		if err != nil {
+			return err
+		}
 
 		for _, pk := range pks {
 			pkValue, err := pk.Value(modelValue)
@@ -100,7 +103,11 @@ func (u *updateOperation[TModel, TParams]) update(db orm.DB, files storage.Files
 			// Snapshot the DB-resident state before any mutation so file diffs and
 			// PostUpdate hooks observe the true pre-update record.
 			snapshot := oldModel
-			beforeHook := model
+
+			var beforeHook TModel
+			if err := snapshotBeforeHook(&model, &beforeHook); err != nil {
+				return err
+			}
 
 			query := tx.NewUpdate().Model(&oldModel)
 			if u.preUpdate != nil {
