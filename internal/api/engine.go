@@ -267,7 +267,9 @@ func (e *engine) buildOperation(res api.Resource, spec api.OperationSpec, handle
 		Meta: map[string]any{
 			shared.MetaKeyResource: res,
 		},
-		Handler: handler,
+		Handler:  handler,
+		ReadOnly: spec.ReadOnly,
+		Result:   spec.Result,
 	}, nil
 }
 

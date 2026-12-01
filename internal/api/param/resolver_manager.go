@@ -42,11 +42,11 @@ func (m *HandlerParamResolverManager) Resolve(target reflect.Value, paramType re
 		return resolver, nil
 	}
 
-	if embedsAPIParams(paramType) {
+	if IsParamsStruct(paramType) {
 		return buildParamsResolver(paramType), nil
 	}
 
-	if embedsAPIMeta(paramType) || isBuiltinMetaType(paramType) {
+	if IsMetaStruct(paramType) {
 		return buildMetaResolver(paramType), nil
 	}
 

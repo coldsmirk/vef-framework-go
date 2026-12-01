@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -472,6 +473,31 @@ func TestEngineRegister(t *testing.T) {
 		op := e.Lookup(api.Identifier{Resource: "test/resource", Action: "update", Version: api.VersionV1})
 		require.NotNil(t, op, "Operation should be found")
 		assert.True(t, op.EnableAudit, "Operation should have audit enabled")
+	})
+
+	t.Run("OperationWithReadOnlyAndResult", func(t *testing.T) {
+		type view struct {
+			ID string `json:"id"`
+		}
+
+		resultType := reflect.TypeFor[[]view]()
+		e, _ := newRegistrationEngine(t, []api.OperationSpec{
+			{Action: "list", ReadOnly: true, Result: resultType},
+			{Action: "mutate"},
+		})
+		res := &MockResource{kind: api.KindRPC, name: "test/resource"}
+
+		require.NoError(t, e.Register(res), "Registration with ReadOnly and Result should succeed")
+
+		listOp := e.Lookup(api.Identifier{Resource: "test/resource", Action: "list", Version: api.VersionV1})
+		require.NotNil(t, listOp, "Read-only operation should be found")
+		assert.True(t, listOp.ReadOnly, "ReadOnly flag should be copied from spec")
+		assert.Equal(t, resultType, listOp.Result, "Result type should be copied from spec")
+
+		mutateOp := e.Lookup(api.Identifier{Resource: "test/resource", Action: "mutate", Version: api.VersionV1})
+		require.NotNil(t, mutateOp, "Mutating operation should be found")
+		assert.False(t, mutateOp.ReadOnly, "ReadOnly should remain false when undeclared")
+		assert.Nil(t, mutateOp.Result, "Result should remain nil when undeclared")
 	})
 }
 

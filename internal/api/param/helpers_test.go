@@ -47,38 +47,73 @@ type InnerTagged struct {
 	Name string
 }
 
-// TestEmbedsAPIParams tests embedsAPIParams detection.
-func TestEmbedsAPIParams(t *testing.T) {
+// TestIsParamsStruct tests IsParamsStruct detection.
+func TestIsParamsStruct(t *testing.T) {
 	t.Run("DirectEmbed", func(t *testing.T) {
-		assert.True(t, embedsAPIParams(reflect.TypeFor[EmbeddedParams]()), "Should detect direct api.P embed")
+		assert.True(t, IsParamsStruct(reflect.TypeFor[EmbeddedParams]()), "Should detect direct api.P embed")
 	})
 
 	t.Run("DeepEmbed", func(t *testing.T) {
-		assert.True(t, embedsAPIParams(reflect.TypeFor[DeepEmbeddedParams]()), "Should detect deeply embedded api.P")
+		assert.True(t, IsParamsStruct(reflect.TypeFor[DeepEmbeddedParams]()), "Should detect deeply embedded api.P")
 	})
 
 	t.Run("NoEmbed", func(t *testing.T) {
-		assert.False(t, embedsAPIParams(reflect.TypeFor[NoEmbed]()), "Should return false for no api.P embed")
+		assert.False(t, IsParamsStruct(reflect.TypeFor[NoEmbed]()), "Should return false for no api.P embed")
 	})
 
 	t.Run("PointerType", func(t *testing.T) {
-		assert.True(t, embedsAPIParams(reflect.TypeFor[*EmbeddedParams]()), "Should handle pointer types")
+		assert.True(t, IsParamsStruct(reflect.TypeFor[*EmbeddedParams]()), "Should handle pointer types")
 	})
 
 	t.Run("NonStruct", func(t *testing.T) {
-		assert.False(t, embedsAPIParams(reflect.TypeFor[string]()), "Should return false for non-struct")
+		assert.False(t, IsParamsStruct(reflect.TypeFor[string]()), "Should return false for non-struct")
 	})
 }
 
-// TestEmbedsAPIMeta tests embedsAPIMeta detection.
-func TestEmbedsAPIMeta(t *testing.T) {
+// TestIsMetaStruct tests IsMetaStruct detection.
+func TestIsMetaStruct(t *testing.T) {
 	t.Run("DirectEmbed", func(t *testing.T) {
-		assert.True(t, embedsAPIMeta(reflect.TypeFor[EmbeddedMeta]()), "Should detect direct api.M embed")
+		assert.True(t, IsMetaStruct(reflect.TypeFor[EmbeddedMeta]()), "Should detect direct api.M embed")
+	})
+
+	t.Run("BuiltinMetaType", func(t *testing.T) {
+		assert.True(t, IsMetaStruct(reflect.TypeFor[page.Pageable]()), "Should detect built-in page.Pageable meta type")
+		assert.True(t, IsMetaStruct(reflect.TypeFor[*page.Pageable]()), "Should detect pointer to built-in meta type")
 	})
 
 	t.Run("NoEmbed", func(t *testing.T) {
-		assert.False(t, embedsAPIMeta(reflect.TypeFor[NoEmbed]()), "Should return false for no api.M embed")
+		assert.False(t, IsMetaStruct(reflect.TypeFor[NoEmbed]()), "Should return false for no api.M embed")
 	})
+}
+
+// TestClassifyParam tests shared parameter channel classification.
+func TestClassifyParam(t *testing.T) {
+	tests := []struct {
+		name        string
+		paramType   reflect.Type
+		wantChannel Channel
+		wantUntyped bool
+	}{
+		{"NilType", nil, ChannelNone, false},
+		{"TypedParams", reflect.TypeFor[EmbeddedParams](), ChannelParams, false},
+		{"DeepTypedParams", reflect.TypeFor[DeepEmbeddedParams](), ChannelParams, false},
+		{"PointerTypedParams", reflect.TypeFor[*EmbeddedParams](), ChannelParams, false},
+		{"UntypedParams", reflect.TypeFor[api.Params](), ChannelParams, true},
+		{"TypedMeta", reflect.TypeFor[EmbeddedMeta](), ChannelMeta, false},
+		{"BuiltinPageable", reflect.TypeFor[page.Pageable](), ChannelMeta, false},
+		{"PointerPageable", reflect.TypeFor[*page.Pageable](), ChannelMeta, false},
+		{"UntypedMeta", reflect.TypeFor[api.Meta](), ChannelMeta, true},
+		{"PlainStruct", reflect.TypeFor[NoEmbed](), ChannelNone, false},
+		{"Primitive", reflect.TypeFor[string](), ChannelNone, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			channel, untyped := ClassifyParam(tt.paramType)
+			assert.Equal(t, tt.wantChannel, channel, "Classified channel should match expected")
+			assert.Equal(t, tt.wantUntyped, untyped, "Untyped flag should match expected")
+		})
+	}
 }
 
 // TestIsBuiltinMetaType tests isBuiltinMetaType.

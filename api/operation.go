@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"reflect"
+	"time"
+)
 
 // OperationSpec defines the specification for an API endpoint.
 type OperationSpec struct {
@@ -18,6 +21,13 @@ type OperationSpec struct {
 	RateLimit *RateLimitConfig
 	// Handler is the business logic handler.
 	Handler any
+	// ReadOnly declares that this endpoint is a side-effect-free query returning
+	// result data. This is an opt-in declaration, not enforcement: false means
+	// undeclared rather than "writes data".
+	ReadOnly bool
+	// Result is the Go type of the result envelope's data payload on a successful
+	// call (for example reflect.TypeFor[[]User]()). Nil means undeclared.
+	Result reflect.Type
 }
 
 // Operation is the runtime operation definition.
@@ -39,6 +49,11 @@ type Operation struct {
 	// Meta holds additional operation-specific data.
 	// For REST: may contain parsed method, path pattern, etc.
 	Meta map[string]any
+	// ReadOnly reports whether the endpoint declared itself a side-effect-free
+	// query returning result data. False means undeclared, not that it writes data.
+	ReadOnly bool
+	// Result is the declared Go type of the result envelope's data payload, or nil if undeclared.
+	Result reflect.Type
 }
 
 // RateLimitConfig defines rate limiting configuration.
