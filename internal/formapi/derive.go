@@ -298,78 +298,138 @@ func describeOperation(catalog *apidesc.Catalog, op *apidesc.Operation) Operatio
 	}
 }
 
-// evaluateEntryStatus computes the real-time drift status of a persisted entry
-// against the live API descriptor catalog.
-func evaluateEntryStatus(catalog *apidesc.Catalog, entry Entry) (EntryStatus, *apidesc.Operation) {
+// catalogEligibilityError reports why op cannot enter the form API catalog,
+// or nil when op satisfies the single eligibility rule (an RPC operation
+// declared read-only).
+func catalogEligibilityError(op *apidesc.Operation) error {
+	if op == nil {
+		return ErrOperationNotFound
+	}
+
+	if op.Kind != api.KindRPC.String() {
+		return ErrOperationNotRPC
+	}
+
+	if !op.ReadOnly {
+		return ErrOperationNotReadOnly
+	}
+
+	return nil
+}
+
+// isCatalogableOperation reports whether op meets the catalog eligibility rule.
+func isCatalogableOperation(op *apidesc.Operation) bool {
+	return catalogEligibilityError(op) == nil
+}
+
+type paramResolutionStatus uint8
+
+const (
+	paramMatched paramResolutionStatus = iota
+	paramChannelInvalid
+	paramNameEmpty
+	paramNotFound
+)
+
+type resolvedParam struct {
+	config ParamConfig
+	status paramResolutionStatus
+	schema OperationParam
+}
+
+type entryResolution struct {
+	op     *apidesc.Operation
+	status EntryStatus
+	params []resolvedParam
+}
+
+// resolveEntry matches a catalog entry against the live API descriptor catalog,
+// returning the referenced operation, overall drift status, and per-parameter
+// channel resolution in entry order.
+func resolveEntry(catalog *apidesc.Catalog, entry Entry) entryResolution {
 	op := lookupOperation(catalog, entry.Resource, entry.Action, entry.Version)
 	if op == nil {
-		return StatusOperationMissing, nil
+		return entryResolution{status: StatusOperationMissing}
 	}
 
-	if op.Kind != api.KindRPC.String() || !op.ReadOnly {
-		return StatusNotReadOnly, op
+	if !isCatalogableOperation(op) {
+		return entryResolution{op: op, status: StatusNotReadOnly}
 	}
 
+	res := entryResolution{
+		op:     op,
+		status: StatusOK,
+	}
 	if len(entry.Params) == 0 {
-		return StatusOK, op
+		return res
 	}
 
 	paramsInfo := resolveChannelInfo(catalog, channelParams, op.Params)
 	metaInfo := resolveChannelInfo(catalog, channelMeta, op.Meta)
+	res.params = make([]resolvedParam, len(entry.Params))
 
-	for _, param := range entry.Params {
-		channel, ok := selectChannel(param.In, paramsInfo, metaInfo)
+	for i, cfg := range entry.Params {
+		channel, ok := selectChannel(cfg.In, paramsInfo, metaInfo)
 		if !ok {
-			return StatusParamsStale, op
+			res.params[i] = resolvedParam{config: cfg, status: paramChannelInvalid}
+			res.status = StatusParamsStale
+
+			continue
 		}
 
-		if !channel.open {
-			if _, exists := channel.byName[param.Name]; !exists {
-				return StatusParamsStale, op
-			}
+		if strings.TrimSpace(cfg.Name) == "" {
+			res.params[i] = resolvedParam{config: cfg, status: paramNameEmpty}
+			res.status = StatusParamsStale
+
+			continue
+		}
+
+		schemaParam, exists := channel.byName[cfg.Name]
+		if !exists && !channel.open {
+			res.params[i] = resolvedParam{config: cfg, status: paramNotFound}
+			res.status = StatusParamsStale
+
+			continue
+		}
+
+		res.params[i] = resolvedParam{
+			config: cfg,
+			status: paramMatched,
+			schema: schemaParam,
 		}
 	}
 
-	return StatusOK, op
+	return res
 }
 
 // deriveCatalogAPI builds a React DataSourceApi-shaped catalog entry from a
 // persisted row and live operation description. It returns false when the
 // referenced operation is missing, non-RPC, or no longer read-only.
 func deriveCatalogAPI(catalog *apidesc.Catalog, entry Entry) (CatalogAPI, bool) {
-	op := lookupOperation(catalog, entry.Resource, entry.Action, entry.Version)
-	if op == nil || op.Kind != api.KindRPC.String() || !op.ReadOnly {
+	res := resolveEntry(catalog, entry)
+	if !isCatalogableOperation(res.op) {
 		return CatalogAPI{}, false
 	}
 
-	paramsInfo := resolveChannelInfo(catalog, channelParams, op.Params)
-	metaInfo := resolveChannelInfo(catalog, channelMeta, op.Meta)
-
 	var params []CatalogParam
-	for _, cfg := range entry.Params {
-		channel, ok := selectChannel(cfg.In, paramsInfo, metaInfo)
-		if !ok {
-			continue
-		}
-
-		schemaParam, exists := channel.byName[cfg.Name]
-		if !exists && !channel.open {
+	for _, param := range res.params {
+		if param.status != paramMatched {
 			continue
 		}
 
 		params = append(params, CatalogParam{
-			In:           cfg.In,
-			Name:         cfg.Name,
-			Label:        firstNonEmpty(strings.TrimSpace(cfg.Label), schemaParam.Title, cfg.Name),
-			Description:  cfg.Description,
-			Required:     schemaParam.Required,
-			DefaultValue: cfg.DefaultValue,
+			In:           param.config.In,
+			Name:         param.config.Name,
+			Label:        firstNonEmpty(strings.TrimSpace(param.config.Label), param.schema.Title, param.config.Name),
+			Description:  param.config.Description,
+			Required:     param.schema.Required,
+			DefaultValue: param.config.DefaultValue,
 		})
 	}
 
 	var fields []RecordField
-	if op.Result != nil {
-		fields = deriveRecordFields(catalog, op.Result)
+	if res.op.Result != nil {
+		fields = deriveRecordFields(catalog, res.op.Result)
 	}
 
 	return CatalogAPI{

@@ -88,9 +88,11 @@ type TestFilterMeta struct {
 }
 
 func makeTestOp(resource, action string, kind api.Kind, readOnly bool, resultType reflect.Type, h any, perm string) *api.Operation {
-	res := api.NewRPCResource(resource)
+	var res api.Resource
 	if kind == api.KindREST {
 		res = api.NewRESTResource(resource)
+	} else {
+		res = api.NewRPCResource(resource)
 	}
 
 	op := &api.Operation{
@@ -291,7 +293,112 @@ func TestDeriveRecordFields(t *testing.T) {
 	})
 }
 
-func TestEvaluateEntryStatusAndDeriveCatalogAPI(t *testing.T) {
+func TestResolveEntry(t *testing.T) {
+	catalog := apidesc.Describe([]*api.Operation{
+		makeTestOp(
+			"demo/employee", "find_page", api.KindRPC, true, reflect.TypeFor[page.Page[TestOwner]](),
+			func(fiber.Ctx, TestQueryParams, TestFilterMeta) error { return nil },
+			"demo.employee.query",
+		),
+		makeTestOp(
+			"demo/employee", "create", api.KindRPC, false, nil,
+			func(fiber.Ctx, TestQueryParams) error { return nil },
+			"demo.employee.create",
+		),
+		makeTestOp(
+			"demo/rest-item", "get", api.KindREST, true, reflect.TypeFor[TestOwner](),
+			func(fiber.Ctx) error { return nil },
+			"demo.rest.query",
+		),
+		makeTestOp(
+			"demo/open", "query", api.KindRPC, true, nil,
+			func(fiber.Ctx, api.Params) error { return nil },
+			"",
+		),
+	})
+
+	t.Run("EligibilityPredicateAndMissingOrIneligibleOperations", func(t *testing.T) {
+		missing := resolveEntry(catalog, Entry{Resource: "demo/missing", Action: "get", Version: api.VersionV1})
+		assert.Equal(t, StatusOperationMissing, missing.status, "Missing op must resolve to operation_missing")
+		assert.Nil(t, missing.op, "Missing op must leave op nil")
+		assert.Empty(t, missing.params, "Missing op must not resolve params")
+		assert.False(t, isCatalogableOperation(missing.op), "Nil op must not be catalogable")
+		assert.ErrorIs(t, catalogEligibilityError(missing.op), ErrOperationNotFound, "Nil op error must be ErrOperationNotFound")
+
+		rest := resolveEntry(catalog, Entry{Resource: "demo/rest-item", Action: "get", Version: api.VersionV1})
+		assert.Equal(t, StatusNotReadOnly, rest.status, "REST op must resolve to not_read_only status")
+		require.NotNil(t, rest.op, "REST op must still be returned for permission inspection")
+		assert.False(t, isCatalogableOperation(rest.op), "REST op must not be catalogable")
+		assert.ErrorIs(t, catalogEligibilityError(rest.op), ErrOperationNotRPC, "REST op error must be ErrOperationNotRPC")
+
+		write := resolveEntry(catalog, Entry{Resource: "demo/employee", Action: "create", Version: api.VersionV1})
+		assert.Equal(t, StatusNotReadOnly, write.status, "Non-read-only RPC op must resolve to not_read_only status")
+		require.NotNil(t, write.op, "Non-read-only op must still be returned")
+		assert.False(t, isCatalogableOperation(write.op), "Non-read-only op must not be catalogable")
+		assert.ErrorIs(t, catalogEligibilityError(write.op), ErrOperationNotReadOnly, "Non-read-only op error must be ErrOperationNotReadOnly")
+
+		healthy := resolveEntry(catalog, Entry{Resource: "demo/employee", Action: "find_page", Version: api.VersionV1})
+		assert.Equal(t, StatusOK, healthy.status, "Catalogable op without params must resolve to ok")
+		require.NotNil(t, healthy.op, "Catalogable op must be returned")
+		assert.True(t, isCatalogableOperation(healthy.op), "Read-only RPC op must be catalogable")
+		assert.NoError(t, catalogEligibilityError(healthy.op), "Read-only RPC op must produce nil eligibility error")
+	})
+
+	t.Run("MatchesAndClassifiesEachParamInOrder", func(t *testing.T) {
+		entry := Entry{
+			Resource: "demo/employee",
+			Action:   "find_page",
+			Version:  api.VersionV1,
+			Params: []ParamConfig{
+				{In: "params", Name: "tenantId", Label: "Custom Tenant"},
+				{In: "meta", Name: "deptId"},
+				{In: "body", Name: "tenantId"},
+				{In: "params", Name: "   "},
+				{In: "meta", Name: "removed_param"},
+			},
+		}
+
+		res := resolveEntry(catalog, entry)
+		assert.Equal(t, StatusParamsStale, res.status, "Any unmatched param must mark entry params_stale")
+		require.Len(t, res.params, 5, "Every configured param must produce a resolution entry in order")
+
+		assert.Equal(t, paramMatched, res.params[0].status, "Declared params field must match")
+		assert.Equal(t, OperationParam{In: "params", Name: "tenantId", Title: "租户ID", Required: true, Type: "string"}, res.params[0].schema,
+			"Matched param must carry its resolved schema metadata")
+
+		assert.Equal(t, paramMatched, res.params[1].status, "Declared meta field must match")
+		assert.Equal(t, OperationParam{In: "meta", Name: "deptId", Title: "部门", Required: true, Type: "string"}, res.params[1].schema,
+			"Matched meta param must carry its resolved schema metadata")
+
+		assert.Equal(t, paramChannelInvalid, res.params[2].status, "Unsupported channel must classify as paramChannelInvalid")
+		assert.Equal(t, paramNameEmpty, res.params[3].status, "Blank name must classify as paramNameEmpty")
+		assert.Equal(t, paramNotFound, res.params[4].status, "Unknown name on closed channel must classify as paramNotFound")
+	})
+
+	t.Run("HandlesOpenChannelsAndRejectsBlankParamNames", func(t *testing.T) {
+		okRes := resolveEntry(catalog, Entry{
+			Resource: "demo/open",
+			Action:   "query",
+			Version:  api.VersionV1,
+			Params:   []ParamConfig{{In: "params", Name: "scene"}},
+		})
+		assert.Equal(t, StatusOK, okRes.status, "Non-empty param on open channel must resolve ok")
+		require.Len(t, okRes.params, 1, "Single param must produce one resolution entry")
+		assert.Equal(t, paramMatched, okRes.params[0].status, "Non-empty param on open channel must match")
+
+		blankRes := resolveEntry(catalog, Entry{
+			Resource: "demo/open",
+			Action:   "query",
+			Version:  api.VersionV1,
+			Params:   []ParamConfig{{In: "params", Name: ""}},
+		})
+		assert.Equal(t, StatusParamsStale, blankRes.status, "Empty param name even on open channel must mark params_stale")
+		require.Len(t, blankRes.params, 1, "Single param must produce one resolution entry")
+		assert.Equal(t, paramNameEmpty, blankRes.params[0].status, "Empty param name on open channel must classify as paramNameEmpty")
+	})
+}
+
+func TestDeriveCatalogAPI(t *testing.T) {
 	catalog := apidesc.Describe([]*api.Operation{
 		makeTestOp(
 			"demo/employee", "find_page", api.KindRPC, true, reflect.TypeFor[page.Page[TestOwner]](),
@@ -329,9 +436,9 @@ func TestEvaluateEntryStatusAndDeriveCatalogAPI(t *testing.T) {
 			IsEnabled: true,
 		}
 
-		status, op := evaluateEntryStatus(catalog, entry)
-		assert.Equal(t, StatusParamsStale, status, "Missing param on closed channel must mark entry params_stale")
-		require.NotNil(t, op, "Operation must be returned alongside stale status")
+		res := resolveEntry(catalog, entry)
+		assert.Equal(t, StatusParamsStale, res.status, "Missing param on closed channel must mark entry params_stale")
+		require.NotNil(t, res.op, "Operation must be returned alongside stale status")
 
 		derived, ok := deriveCatalogAPI(catalog, entry)
 		require.True(t, ok, "Stale params must still emit the catalog entry while dropping stale parameters")
@@ -348,21 +455,19 @@ func TestEvaluateEntryStatusAndDeriveCatalogAPI(t *testing.T) {
 		}, derived.Fields, "Derived fields must match record schema")
 
 		entry.Params = entry.Params[:3]
-		status, _ = evaluateEntryStatus(catalog, entry)
-		assert.Equal(t, StatusOK, status, "Removing stale param must yield status ok")
+		res = resolveEntry(catalog, entry)
+		assert.Equal(t, StatusOK, res.status, "Removing stale param must yield status ok")
 	})
 
 	t.Run("MissingAndNonReadOnlyEntriesAreSkippedInCatalog", func(t *testing.T) {
 		missing := Entry{Resource: "demo/gone", Action: "find_all", Version: api.VersionV1, Label: "Gone"}
-		status, _ := evaluateEntryStatus(catalog, missing)
-		assert.Equal(t, StatusOperationMissing, status, "Missing operation must report operation_missing")
+		assert.Equal(t, StatusOperationMissing, resolveEntry(catalog, missing).status, "Missing operation must report operation_missing")
 
 		_, ok := deriveCatalogAPI(catalog, missing)
 		assert.False(t, ok, "Missing operation must be omitted from find_catalog")
 
 		writeOp := Entry{Resource: "demo/employee", Action: "create", Version: api.VersionV1, Label: "Create"}
-		status, _ = evaluateEntryStatus(catalog, writeOp)
-		assert.Equal(t, StatusNotReadOnly, status, "Non-read-only operation must report not_read_only")
+		assert.Equal(t, StatusNotReadOnly, resolveEntry(catalog, writeOp).status, "Non-read-only operation must report not_read_only")
 
 		_, ok = deriveCatalogAPI(catalog, writeOp)
 		assert.False(t, ok, "Non-read-only operation must be omitted from find_catalog")
@@ -377,8 +482,7 @@ func TestEvaluateEntryStatusAndDeriveCatalogAPI(t *testing.T) {
 			Params:   []ParamConfig{{In: "params", Name: "customKey"}},
 		}
 
-		status, _ := evaluateEntryStatus(catalog, entry)
-		assert.Equal(t, StatusOK, status, "Open params channel must accept arbitrary param names without marking stale")
+		assert.Equal(t, StatusOK, resolveEntry(catalog, entry).status, "Open params channel must accept arbitrary param names without marking stale")
 
 		derived, ok := deriveCatalogAPI(catalog, entry)
 		require.True(t, ok, "Healthy entry with undeclared result must appear in catalog")

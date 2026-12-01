@@ -104,14 +104,14 @@ func (s *service) enrichEntries(entries []Entry) []EntryListItem {
 
 	items := make([]EntryListItem, len(entries))
 	for i, entry := range entries {
-		status, op := evaluateEntryStatus(catalog, entry)
+		res := resolveEntry(catalog, entry)
 
 		item := EntryListItem{
 			Entry:  entry,
-			Status: status,
+			Status: res.status,
 		}
-		if op != nil {
-			item.Permission = op.Permission
+		if res.op != nil {
+			item.Permission = res.op.Permission
 		}
 
 		items[i] = item
@@ -142,7 +142,7 @@ func (s *service) listCandidates(
 	candidates := make([]CandidateOperation, 0)
 
 	for _, op := range catalog.Operations() {
-		if op.Kind != api.KindRPC.String() || !op.ReadOnly {
+		if !isCatalogableOperation(op) {
 			continue
 		}
 
@@ -219,29 +219,21 @@ func (s *service) findCatalog(ctx context.Context, db orm.DB) ([]CatalogAPI, err
 	return items, nil
 }
 
-type registeredRow struct {
-	orm.BaseModel `bun:"table:sys_form_api"`
-
-	Resource string `bun:"resource"`
-	Action   string `bun:"action"`
-	Version  string `bun:"version"`
-}
-
 func loadRegisteredIdentifiers(ctx context.Context, db orm.DB) (collections.Set[api.Identifier], error) {
-	var rows []registeredRow
+	var entries []Entry
 	if err := db.NewSelect().
-		Model(&rows).
+		Model(&entries).
 		Select("resource", "action", "version").
 		Scan(ctx); err != nil {
 		return nil, err
 	}
 
 	ids := collections.NewHashSet[api.Identifier]()
-	for _, row := range rows {
+	for _, entry := range entries {
 		ids.Add(api.Identifier{
-			Resource: row.Resource,
-			Action:   row.Action,
-			Version:  normalizeVersion(row.Version),
+			Resource: entry.Resource,
+			Action:   entry.Action,
+			Version:  normalizeVersion(entry.Version),
 		})
 	}
 

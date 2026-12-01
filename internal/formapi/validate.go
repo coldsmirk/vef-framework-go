@@ -5,7 +5,6 @@ import (
 
 	"github.com/coldsmirk/go-collections"
 
-	"github.com/coldsmirk/vef-framework-go/api"
 	"github.com/coldsmirk/vef-framework-go/formapi"
 	"github.com/coldsmirk/vef-framework-go/internal/apidesc"
 )
@@ -78,60 +77,47 @@ func validateEntry(catalog *apidesc.Catalog, entry *Entry) error {
 		return ErrLabelRequired
 	}
 
-	op := lookupOperation(catalog, entry.Resource, entry.Action, entry.Version)
-	if op == nil {
-		return ErrOperationNotFound
-	}
-
-	if op.Kind != api.KindRPC.String() {
-		return ErrOperationNotRPC
-	}
-
-	if !op.ReadOnly {
-		return ErrOperationNotReadOnly
-	}
-
-	if err := validateEntryParams(catalog, op, entry.Params); err != nil {
+	res := resolveEntry(catalog, *entry)
+	if err := catalogEligibilityError(res.op); err != nil {
 		return err
 	}
 
-	return validateEntryMapping(catalog, op, entry.Mapping)
+	if err := validateEntryParams(res.params); err != nil {
+		return err
+	}
+
+	return validateEntryMapping(catalog, res.op, entry.Mapping)
 }
 
-func validateEntryParams(catalog *apidesc.Catalog, op *apidesc.Operation, params []ParamConfig) error {
+func validateEntryParams(params []resolvedParam) error {
 	if len(params) == 0 {
 		return nil
 	}
 
-	paramsInfo := resolveChannelInfo(catalog, channelParams, op.Params)
-	metaInfo := resolveChannelInfo(catalog, channelMeta, op.Meta)
 	seen := collections.NewHashSet[paramKey]()
 
 	for _, param := range params {
-		channel, ok := selectChannel(param.In, paramsInfo, metaInfo)
-		if !ok {
-			return errParamChannelInvalid(param.In)
-		}
-
-		if param.Name == "" {
+		switch param.status {
+		case paramChannelInvalid:
+			return errParamChannelInvalid(param.config.In)
+		case paramNameEmpty:
 			return ErrParamNameRequired
+		case paramMatched, paramNotFound:
 		}
 
-		key := paramKey{in: param.In, name: param.Name}
+		key := paramKey{in: param.config.In, name: param.config.Name}
 		if seen.Contains(key) {
-			return errParamDuplicate(param.In, param.Name)
+			return errParamDuplicate(param.config.In, param.config.Name)
 		}
 
 		seen.Add(key)
 
-		if !channel.open {
-			if _, exists := channel.byName[param.Name]; !exists {
-				return errParamNotFound(param.In, param.Name)
-			}
+		if param.status == paramNotFound {
+			return errParamNotFound(param.config.In, param.config.Name)
 		}
 
-		if param.DefaultValue != nil {
-			if err := validateDefaultValue(param.Name, *param.DefaultValue); err != nil {
+		if param.config.DefaultValue != nil {
+			if err := validateDefaultValue(param.config.Name, *param.config.DefaultValue); err != nil {
 				return err
 			}
 		}
