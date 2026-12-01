@@ -18,10 +18,11 @@ type channelInfo struct {
 }
 
 type recordFieldSets struct {
-	fields     []RecordField
-	scalarKeys collections.Set[string]
-	arrayKeys  collections.Set[string]
-	open       bool
+	fields      []RecordField
+	arrayFields []RecordField
+	scalarKeys  collections.Set[string]
+	arrayKeys   collections.Set[string]
+	open        bool
 }
 
 func normalizeVersion(version string) string {
@@ -249,9 +250,15 @@ func collectRecordFields(
 				Label: label,
 			})
 
-		case resolved.Type == "array":
+		case isArraySchema(resolved):
 			seenPaths.Add(path)
 			out.arrayKeys.Add(path)
+
+			label := firstNonEmpty(prop.Title, resolved.Title, name)
+			out.arrayFields = append(out.arrayFields, RecordField{
+				Path:  path,
+				Label: label,
+			})
 
 		case isObjectSchema(resolved):
 			if visiting.Contains(resolved) {
@@ -276,9 +283,16 @@ func describeOperation(catalog *apidesc.Catalog, op *apidesc.Operation) Operatio
 	metaInfo := resolveChannelInfo(catalog, channelMeta, op.Meta)
 
 	fields := make([]RecordField, 0)
+	arrayFields := make([]RecordField, 0)
+
 	if op.Result != nil {
-		if derived := deriveRecordFields(catalog, op.Result); len(derived) > 0 {
-			fields = derived
+		sets := deriveRecordFieldSets(catalog, op.Result)
+		if len(sets.fields) > 0 {
+			fields = sets.fields
+		}
+
+		if len(sets.arrayFields) > 0 {
+			arrayFields = sets.arrayFields
 		}
 	}
 
@@ -294,6 +308,7 @@ func describeOperation(catalog *apidesc.Catalog, op *apidesc.Operation) Operatio
 		ParamsOpen:     paramsInfo.open,
 		MetaOpen:       metaInfo.open,
 		Fields:         fields,
+		ArrayFields:    arrayFields,
 		ResultDeclared: op.Result != nil,
 	}
 }
@@ -545,6 +560,31 @@ func isScalarSchemaType(schemaType string) bool {
 	default:
 		return false
 	}
+}
+
+func isArraySchema(schema *jsonschema.Schema) bool {
+	if schema.Type == "array" {
+		return true
+	}
+
+	if len(schema.Types) == 0 {
+		return false
+	}
+
+	hasArray := false
+	for _, t := range schema.Types {
+		if t == "null" {
+			continue
+		}
+
+		if t != "array" {
+			return false
+		}
+
+		hasArray = true
+	}
+
+	return hasArray
 }
 
 func isUnconstrainedSchema(schema *jsonschema.Schema) bool {

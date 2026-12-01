@@ -91,7 +91,7 @@ type DemoDepartment struct {
 
 	Name     string           `json:"name" label:"部门名称"`
 	ParentID string           `json:"parentId" label:"上级部门ID"`
-	Children []DemoDepartment `json:"children,omitempty" bun:"-"`
+	Children []DemoDepartment `json:"children,omitempty" bun:"-" label:"下级部门"`
 }
 
 type DemoDepartmentSearch struct {
@@ -330,6 +330,18 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 
 		assert.Equal(t, []string{"id", "name", "employeeNo", "disabled", "dept.id", "dept.name"}, fieldPaths,
 			"Derived record fields must unwrap page.Page and flatten nested DemoDeptRef")
+		assert.Empty(t, appSuite.ReadDataAsSlice(empDesc["arrayFields"]), "Flat employee record must report empty arrayFields")
+
+		deptRes := call("describe_operation", adminToken, api.Params{
+			"resource": "demo/department",
+			"action":   "find_tree",
+		}, nil)
+		require.True(t, deptRes.IsOk(), "describe_operation for demo/department.find_tree must succeed")
+		deptDesc := appSuite.ReadDataAsMap(deptRes.Data)
+		deptArrayFields := appSuite.ReadDataAsSlice(deptDesc["arrayFields"])
+		require.Len(t, deptArrayFields, 1, "Tree endpoint must expose its children array field")
+		assert.Equal(t, map[string]any{"path": "children", "label": "下级部门"}, appSuite.ReadDataAsMap(deptArrayFields[0]),
+			"Tree array field must expose both path and label")
 
 		prettyDesc, err := json.MarshalIndent(empRes.Data, "", "  ")
 		require.NoError(t, err, "describe_operation response must marshal")
@@ -344,6 +356,7 @@ func TestFormAPIResourceIntegration(t *testing.T) {
 		assert.Equal(t, true, rawDesc["paramsOpen"], "Untyped api.Params must report paramsOpen=true")
 		assert.Equal(t, false, rawDesc["resultDeclared"], "Undeclared Result must report resultDeclared=false")
 		assert.Empty(t, appSuite.ReadDataAsSlice(rawDesc["fields"]), "Undeclared Result must report empty fields")
+		assert.Empty(t, appSuite.ReadDataAsSlice(rawDesc["arrayFields"]), "Undeclared Result must report empty arrayFields")
 	})
 
 	t.Run("CRUDValidationCatalogDerivationAndStatusDrift", func(t *testing.T) {

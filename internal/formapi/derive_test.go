@@ -53,7 +53,7 @@ type TestCyclicNode struct {
 	ID       string           `json:"id" label:"节点ID"`
 	Name     string           `json:"name" label:"节点名称"`
 	Parent   *TestCyclicNode  `json:"parent,omitempty"`
-	Children []TestCyclicNode `json:"children,omitempty"`
+	Children []TestCyclicNode `json:"children,omitempty" label:"子节点"`
 }
 
 type TestMutualA struct {
@@ -233,9 +233,12 @@ func TestDeriveRecordFields(t *testing.T) {
 			op := catalog.Lookup(api.Identifier{Resource: tc.resource, Action: tc.action, Version: api.VersionV1})
 			require.NotNil(t, op, "Operation must exist")
 
-			fields := deriveRecordFields(catalog, op.Result)
-			assert.Equal(t, expectedRecordFields, fields,
+			sets := deriveRecordFieldSets(catalog, op.Result)
+			assert.Equal(t, expectedRecordFields, sets.fields,
 				"Record fields must unwrap array/page, include nested objects and sibling type reuse, skip arrays/maps, and fall back label to name")
+			assert.Equal(t, []RecordField{
+				{Path: "tags", Label: "tags"},
+			}, sets.arrayFields, "Untitled array fields must be emitted with path fallback label")
 		})
 	}
 
@@ -248,7 +251,14 @@ func TestDeriveRecordFields(t *testing.T) {
 			{Path: "id", Label: "节点ID"},
 			{Path: "name", Label: "节点名称"},
 		}, sets.fields, "Self-referential Parent must truncate and array Children must be excluded from scalar fields")
+		assert.Equal(t, []RecordField{
+			{Path: "children", Label: "子节点"},
+		}, sets.arrayFields, "Array field children must be emitted with its label for describe_operation")
 		assert.True(t, sets.arrayKeys.Contains("children"), "Array field children must be recorded for childrenKey validation")
+
+		desc := describeOperation(catalog, op)
+		assert.Equal(t, sets.fields, desc.Fields, "describeOperation must expose derived scalar fields")
+		assert.Equal(t, sets.arrayFields, desc.ArrayFields, "describeOperation must expose the same derived array fields")
 	})
 
 	t.Run("TruncatesMutualCycles", func(t *testing.T) {
@@ -275,13 +285,19 @@ func TestDeriveRecordFields(t *testing.T) {
 			Type: "object",
 			Properties: map[string]*jsonschema.Schema{
 				"nickname": {Types: []string{"string", "null"}, Title: "Nickname"},
+				"items":    {Types: []string{"array", "null"}, Title: "Items"},
 				"empty":    {Types: []string{"null"}},
 			},
-			PropertyOrder: []string{"nickname", "empty"},
+			PropertyOrder: []string{"nickname", "items", "empty"},
 		}
+		nullableSets := deriveRecordFieldSets(nil, nullableSchema)
 		assert.Equal(t, []RecordField{
 			{Path: "nickname", Label: "Nickname"},
-		}, deriveRecordFields(nil, nullableSchema), "Nullable scalar type array must emit scalar field while null-only is skipped")
+		}, nullableSets.fields, "Nullable scalar type array must emit scalar field while null-only is skipped")
+		assert.Equal(t, []RecordField{
+			{Path: "items", Label: "Items"},
+		}, nullableSets.arrayFields, "Nullable array type must emit array field alongside arrayKeys")
+		assert.True(t, nullableSets.arrayKeys.Contains("items"), "Nullable array type must populate arrayKeys for childrenKey validation")
 
 		anyListCatalog := apidesc.Describe([]*api.Operation{
 			makeTestOp("demo/any", "list", api.KindRPC, true, reflect.TypeFor[[]any](), func(fiber.Ctx) error { return nil }, ""),

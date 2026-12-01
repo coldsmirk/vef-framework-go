@@ -84,8 +84,8 @@ type OperationParam struct {
 	Type     string `json:"type"`
 }
 
-// RecordField describes one scalar field path derived from an operation's
-// declared result record schema.
+// RecordField describes one scalar or array field path derived from an
+// operation's declared result record schema.
 type RecordField struct {
 	Path  string `json:"path"`
 	Label string `json:"label"`
@@ -105,6 +105,7 @@ type OperationDescription struct {
 	ParamsOpen     bool             `json:"paramsOpen,omitempty"`
 	MetaOpen       bool             `json:"metaOpen,omitempty"`
 	Fields         []RecordField    `json:"fields"`
+	ArrayFields    []RecordField    `json:"arrayFields"`
 	ResultDeclared bool             `json:"resultDeclared"`
 }
 
