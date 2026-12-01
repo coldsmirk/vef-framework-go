@@ -47,6 +47,41 @@ type InnerTagged struct {
 	Name string
 }
 
+// TestIsSentinelField tests sentinel channel-marker field detection.
+func TestIsSentinelField(t *testing.T) {
+	type sentinelCases struct {
+		api.P
+		api.M
+		InnerTagged
+
+		NamedParams api.P
+		NamedMeta   api.M
+		Title       string
+	}
+
+	typ := reflect.TypeFor[sentinelCases]()
+
+	tests := []struct {
+		fieldName string
+		want      bool
+	}{
+		{"P", true},
+		{"M", true},
+		{"InnerTagged", false},
+		{"NamedParams", false},
+		{"NamedMeta", false},
+		{"Title", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.fieldName, func(t *testing.T) {
+			field, ok := typ.FieldByName(tt.fieldName)
+			assert.True(t, ok, "Test struct field should exist")
+			assert.Equal(t, tt.want, IsSentinelField(field), "IsSentinelField should match expected")
+		})
+	}
+}
+
 // TestIsParamsStruct tests IsParamsStruct detection.
 func TestIsParamsStruct(t *testing.T) {
 	t.Run("DirectEmbed", func(t *testing.T) {

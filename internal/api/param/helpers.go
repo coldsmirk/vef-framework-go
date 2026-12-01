@@ -33,6 +33,12 @@ const (
 	ChannelMeta
 )
 
+// IsSentinelField reports whether field is an anonymous api.P or api.M
+// channel-marker embedding rather than a wire payload field.
+func IsSentinelField(field reflect.StructField) bool {
+	return field.Anonymous && (field.Type == apiParamsType || field.Type == apiMetaType)
+}
+
 // IsParamsStruct reports whether targetType is a struct (or pointer to struct)
 // embedding api.P and therefore decoded from Request.Params.
 func IsParamsStruct(targetType reflect.Type) bool {
