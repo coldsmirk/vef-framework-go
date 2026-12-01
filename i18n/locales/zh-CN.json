@@ -326,5 +326,18 @@
   "cron_trigger_invalid": "触发规则无效：{{.reason}}",
   "cron_schedule_invalid": "调度配置无效：{{.reason}}",
   "cron_job_not_registered": "任务处理器未注册",
-  "cron_store_disabled": "定时任务持久化存储未启用"
+  "cron_store_disabled": "定时任务持久化存储未启用",
+  "form_api_operation_not_found": "接口不存在",
+  "form_api_operation_not_rpc": "表单接口目录仅支持 RPC 接口",
+  "form_api_operation_not_read_only": "接口未声明只读，不能加入表单接口目录",
+  "form_api_already_exists": "该接口已存在于表单接口目录中",
+  "form_api_label_required": "接口显示名称不能为空",
+  "form_api_param_channel_invalid": "参数通道无效：{{.channel}}（仅支持 params 或 meta）",
+  "form_api_param_name_required": "参数名称不能为空",
+  "form_api_param_not_found": "参数 {{.channel}}.{{.name}} 不存在于接口描述中",
+  "form_api_param_duplicate": "参数 {{.channel}}.{{.name}} 重复",
+  "form_api_default_value_kind_invalid": "参数 {{.name}} 的默认值类型无效：{{.kind}}",
+  "form_api_default_value_reference_invalid": "参数 {{.name}} 的默认引用路径无效：{{.path}}（仅支持 $user / $applicant / $globals / $node 路径）",
+  "form_api_default_value_expression_empty": "参数 {{.name}} 的默认表达式不能为空",
+  "form_api_mapping_key_not_found": "选项映射 {{.field}} 指定的字段 {{.key}} 不存在于返回记录中"
 }

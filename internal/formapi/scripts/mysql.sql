@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS sys_form_api (
+    id VARCHAR(32) NOT NULL COMMENT 'ID',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Created',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Updated',
+    created_by VARCHAR(32) NOT NULL DEFAULT 'system' COMMENT 'Creator',
+    updated_by VARCHAR(32) NOT NULL DEFAULT 'system' COMMENT 'Updater',
+    resource VARCHAR(128) NOT NULL COMMENT 'API Resource',
+    action VARCHAR(128) NOT NULL COMMENT 'API Action',
+    version VARCHAR(32) NOT NULL DEFAULT 'v1' COMMENT 'API Version',
+    label VARCHAR(128) NOT NULL COMMENT 'Display Label',
+    description VARCHAR(512) NOT NULL DEFAULT '' COMMENT 'Description',
+    group_name VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'Group Name',
+    sort_order INTEGER NOT NULL DEFAULT 0 COMMENT 'Sort Order',
+    mapping JSON COMMENT 'Option Mapping',
+    params JSON COMMENT 'Exposed Parameters',
+    is_enabled BOOLEAN NOT NULL DEFAULT true COMMENT 'Enabled',
+    CONSTRAINT pk_sys_form_api PRIMARY KEY (id),
+    CONSTRAINT uk_sys_form_api__resource_action_version UNIQUE (resource, action, version),
+    INDEX idx_sys_form_api__group_name_sort_order (group_name, sort_order)
+) COMMENT 'Form API Catalog';

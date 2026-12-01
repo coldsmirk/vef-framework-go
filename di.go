@@ -5,6 +5,7 @@ import (
 	"go.uber.org/fx"
 
 	iapproval "github.com/coldsmirk/vef-framework-go/internal/approval"
+	iformapi "github.com/coldsmirk/vef-framework-go/internal/formapi"
 	iintegration "github.com/coldsmirk/vef-framework-go/internal/integration"
 	"github.com/coldsmirk/vef-framework-go/mcp"
 	"github.com/coldsmirk/vef-framework-go/middleware"
@@ -29,6 +30,13 @@ var ApprovalModule = iapproval.Module
 // code. Absent from the default boot sequence so applications that do not
 // integrate pay nothing.
 var IntegrationModule = iintegration.Module
+
+// FormAPIModule enables the optional form API catalog: the sys_form_api table
+// storing deployment selections and the sys/form_api RPC resource that derives
+// parameters and record fields live from the API descriptor catalog for form
+// designers. Absent from the default boot sequence so applications that do not
+// expose a managed form API catalog pay nothing.
+var FormAPIModule = iformapi.Module
 
 var (
 	Provide    = fx.Provide

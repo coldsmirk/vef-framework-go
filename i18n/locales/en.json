@@ -326,5 +326,18 @@
   "cron_trigger_invalid": "Invalid trigger: {{.reason}}",
   "cron_schedule_invalid": "Invalid schedule: {{.reason}}",
   "cron_job_not_registered": "Job handler not registered",
-  "cron_store_disabled": "Durable schedule store is disabled"
+  "cron_store_disabled": "Durable schedule store is disabled",
+  "form_api_operation_not_found": "API operation not found",
+  "form_api_operation_not_rpc": "Form API catalog only supports RPC operations",
+  "form_api_operation_not_read_only": "Operation is not declared read-only and cannot be added to the form API catalog",
+  "form_api_already_exists": "API operation already exists in the form API catalog",
+  "form_api_label_required": "API display label is required",
+  "form_api_param_channel_invalid": "Invalid parameter channel: {{.channel}} (must be params or meta)",
+  "form_api_param_name_required": "Parameter name is required",
+  "form_api_param_not_found": "Parameter {{.channel}}.{{.name}} does not exist in the operation description",
+  "form_api_param_duplicate": "Duplicate parameter {{.channel}}.{{.name}}",
+  "form_api_default_value_kind_invalid": "Invalid default value kind for parameter {{.name}}: {{.kind}}",
+  "form_api_default_value_reference_invalid": "Invalid default value reference path for parameter {{.name}}: {{.path}} (must start with $user, $applicant, $globals, or $node)",
+  "form_api_default_value_expression_empty": "Default value expression for parameter {{.name}} cannot be empty",
+  "form_api_mapping_key_not_found": "Option mapping {{.field}} references unknown record field {{.key}}"
 }

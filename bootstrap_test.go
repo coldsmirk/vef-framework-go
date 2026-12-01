@@ -105,9 +105,10 @@ func TestBootOptionsGraphResolves(t *testing.T) {
 			},
 		},
 		{name: "Integration", options: []fx.Option{IntegrationModule}},
+		{name: "FormAPI", options: []fx.Option{FormAPIModule}},
 		{
 			name:    "AllModules",
-			options: []fx.Option{ApprovalModule, IntegrationModule, approvalHostDependencies()},
+			options: []fx.Option{ApprovalModule, IntegrationModule, FormAPIModule, approvalHostDependencies()},
 		},
 	}
 
