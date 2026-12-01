@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/formapi"
 )
 
 func TestCompareFieldContracts(t *testing.T) {
@@ -35,18 +36,19 @@ func TestCompareFieldContracts(t *testing.T) {
 		require.NoError(t, compareFieldContracts("title", pc, mobile), "display-only differences should not conflict")
 	})
 
-	t.Run("RemoteOptionsNormalizeEmptyParamsAndMapping", func(t *testing.T) {
+	t.Run("RemoteOptionsNormalizeEmptyParamsMetaAndMapping", func(t *testing.T) {
 		pc := &approval.FormFieldDefinition{
 			Key:  "dept",
 			Kind: approval.FieldSelect,
 			OptionSource: &approval.FieldOptionSource{
 				Kind: approval.OptionSourceRemote,
-				Request: &approval.RemoteOptionRequest{
+				Request: &formapi.Request{
 					Resource: "org/dept",
 					Action:   "list",
-					Params:   map[string]approval.DynamicParam{},
+					Params:   map[string]formapi.DynamicValue{},
+					Meta:     map[string]formapi.DynamicValue{},
 				},
-				Mapping: &approval.RemoteOptionMapping{},
+				Mapping: &formapi.OptionMapping{},
 			},
 		}
 		mobile := &approval.FormFieldDefinition{
@@ -54,14 +56,14 @@ func TestCompareFieldContracts(t *testing.T) {
 			Kind: approval.FieldSelect,
 			OptionSource: &approval.FieldOptionSource{
 				Kind: approval.OptionSourceRemote,
-				Request: &approval.RemoteOptionRequest{
+				Request: &formapi.Request{
 					Resource: "org/dept",
 					Action:   "list",
 				},
 			},
 		}
 
-		require.NoError(t, compareFieldContracts("dept", pc, mobile), "empty params and empty mapping should match nil")
+		require.NoError(t, compareFieldContracts("dept", pc, mobile), "empty params, empty meta, and empty mapping should match nil")
 	})
 
 	t.Run("RemoteOptionsDetectParamDivergence", func(t *testing.T) {
@@ -70,11 +72,11 @@ func TestCompareFieldContracts(t *testing.T) {
 			Kind: approval.FieldSelect,
 			OptionSource: &approval.FieldOptionSource{
 				Kind: approval.OptionSourceRemote,
-				Request: &approval.RemoteOptionRequest{
+				Request: &formapi.Request{
 					Resource: "org/dept",
 					Action:   "list",
-					Params: map[string]approval.DynamicParam{
-						"orgId": {Kind: approval.DynamicParamExpression, Source: "formData.org"},
+					Params: map[string]formapi.DynamicValue{
+						"orgId": {Kind: formapi.DynamicValueExpression, Source: "formData.org"},
 					},
 				},
 			},
@@ -84,11 +86,11 @@ func TestCompareFieldContracts(t *testing.T) {
 			Kind: approval.FieldSelect,
 			OptionSource: &approval.FieldOptionSource{
 				Kind: approval.OptionSourceRemote,
-				Request: &approval.RemoteOptionRequest{
+				Request: &formapi.Request{
 					Resource: "org/dept",
 					Action:   "list",
-					Params: map[string]approval.DynamicParam{
-						"orgId": {Kind: approval.DynamicParamExpression, Source: "formData.otherOrg"},
+					Params: map[string]formapi.DynamicValue{
+						"orgId": {Kind: formapi.DynamicValueExpression, Source: "formData.otherOrg"},
 					},
 				},
 			},
@@ -99,6 +101,54 @@ func TestCompareFieldContracts(t *testing.T) {
 		require.Contains(t, err.Error(), "dept", "error should name field key")
 	})
 
+	t.Run("RemoteOptionsCompareMetaChannelAndSeparateFromParams", func(t *testing.T) {
+		withRequest := func(req *formapi.Request) *approval.FormFieldDefinition {
+			return &approval.FormFieldDefinition{
+				Key:  "ward",
+				Kind: approval.FieldSelect,
+				OptionSource: &approval.FieldOptionSource{
+					Kind:    approval.OptionSourceRemote,
+					Request: req,
+				},
+			}
+		}
+
+		metaRefA := withRequest(&formapi.Request{
+			Resource: "org/ward",
+			Action:   "find_options",
+			Meta: map[string]formapi.DynamicValue{
+				"deptId": {Kind: formapi.DynamicValueReference, Path: "$form.deptId"},
+			},
+		})
+		metaRefASame := withRequest(&formapi.Request{
+			Resource: "org/ward",
+			Action:   "find_options",
+			Meta: map[string]formapi.DynamicValue{
+				"deptId": {Kind: formapi.DynamicValueReference, Path: "$form.deptId"},
+			},
+		})
+		metaRefB := withRequest(&formapi.Request{
+			Resource: "org/ward",
+			Action:   "find_options",
+			Meta: map[string]formapi.DynamicValue{
+				"deptId": {Kind: formapi.DynamicValueReference, Path: "$form.otherDeptId"},
+			},
+		})
+		paramsRefA := withRequest(&formapi.Request{
+			Resource: "org/ward",
+			Action:   "find_options",
+			Params: map[string]formapi.DynamicValue{
+				"deptId": {Kind: formapi.DynamicValueReference, Path: "$form.deptId"},
+			},
+		})
+
+		require.NoError(t, compareFieldContracts("ward", metaRefA, metaRefASame), "identical meta channels must match")
+		require.ErrorIs(t, compareFieldContracts("ward", metaRefA, metaRefB), approval.ErrInvalidFormDesign,
+			"divergent meta channels must fail")
+		require.ErrorIs(t, compareFieldContracts("ward", metaRefA, paramsRefA), approval.ErrInvalidFormDesign,
+			"same key in meta vs params must fail")
+	})
+
 	t.Run("RemoteOptionsCompareReferenceParamsByPath", func(t *testing.T) {
 		withReference := func(path string) *approval.FormFieldDefinition {
 			return &approval.FormFieldDefinition{
@@ -106,11 +156,11 @@ func TestCompareFieldContracts(t *testing.T) {
 				Kind: approval.FieldSelect,
 				OptionSource: &approval.FieldOptionSource{
 					Kind: approval.OptionSourceRemote,
-					Request: &approval.RemoteOptionRequest{
+					Request: &formapi.Request{
 						Resource: "org/dept",
 						Action:   "list",
-						Params: map[string]approval.DynamicParam{
-							"orgId": {Kind: approval.DynamicParamReference, Path: path},
+						Params: map[string]formapi.DynamicValue{
+							"orgId": {Kind: formapi.DynamicValueReference, Path: path},
 						},
 					},
 				},
@@ -310,13 +360,13 @@ func TestCompareFieldContracts(t *testing.T) {
 	})
 
 	t.Run("RemoteOptionsCompareTreeMappingKeys", func(t *testing.T) {
-		withMapping := func(mapping *approval.RemoteOptionMapping) *approval.FormFieldDefinition {
+		withMapping := func(mapping *formapi.OptionMapping) *approval.FormFieldDefinition {
 			return &approval.FormFieldDefinition{
 				Key:  "dept",
 				Kind: approval.FieldSelect,
 				OptionSource: &approval.FieldOptionSource{
 					Kind: approval.OptionSourceRemote,
-					Request: &approval.RemoteOptionRequest{
+					Request: &formapi.Request{
 						Resource: "md/department",
 						Action:   "find_flat_options",
 					},
@@ -325,10 +375,10 @@ func TestCompareFieldContracts(t *testing.T) {
 			}
 		}
 
-		sameA := withMapping(&approval.RemoteOptionMapping{LabelKey: "name", ValueKey: "id", ParentKey: "parentId"})
-		sameB := withMapping(&approval.RemoteOptionMapping{LabelKey: "name", ValueKey: "id", ParentKey: "parentId"})
-		diffParent := withMapping(&approval.RemoteOptionMapping{LabelKey: "name", ValueKey: "id", ParentKey: "pid"})
-		diffChildren := withMapping(&approval.RemoteOptionMapping{LabelKey: "name", ValueKey: "id", ChildrenKey: "sub"})
+		sameA := withMapping(&formapi.OptionMapping{LabelKey: "name", ValueKey: "id", ParentKey: "parentId"})
+		sameB := withMapping(&formapi.OptionMapping{LabelKey: "name", ValueKey: "id", ParentKey: "parentId"})
+		diffParent := withMapping(&formapi.OptionMapping{LabelKey: "name", ValueKey: "id", ParentKey: "pid"})
+		diffChildren := withMapping(&formapi.OptionMapping{LabelKey: "name", ValueKey: "id", ChildrenKey: "sub"})
 
 		require.NoError(t, compareFieldContracts("dept", sameA, sameB), "identical parentKey mappings should match")
 		require.ErrorIs(t, compareFieldContracts("dept", sameA, diffParent), approval.ErrInvalidFormDesign, "different parentKey must fail")

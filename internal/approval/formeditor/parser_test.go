@@ -43,6 +43,7 @@ var errorTokens = map[string][]string{
 	"cross_device_date_granularity":                 {"period", "date (month)", "date"},
 	"cross_device_options_conflict":                 {"city"},
 	"cross_device_options_label_conflict":           {"level"},
+	"cross_device_options_meta_conflict":            {"ward"},
 	"cross_device_options_source_conflict":          {"gender"},
 	"cross_device_validation_conflict":              {"phone"},
 	"cross_device_table_validation_conflict":        {"items"},
@@ -196,4 +197,20 @@ func TestParseFormFieldsBlankSchema(t *testing.T) {
 			require.Nil(t, got, "a blank schema must project no fields")
 		})
 	}
+}
+
+func TestParseFormFieldsMetaBoundParams(t *testing.T) {
+	parser := formeditor.NewParser()
+	fields, err := parser.ParseFormFields(t.Context(), loadFixture(t, "datasource_remote_meta.schema.json"))
+	require.NoError(t, err, "datasource_remote_meta must project without error")
+	require.Len(t, fields, 4, "datasource_remote_meta must project all 4 fields")
+
+	require.True(t, fields[0].OptionSource.Request.HasBoundParams(),
+		"meta-only reference binding must report HasBoundParams=true")
+	require.True(t, fields[1].OptionSource.Request.HasBoundParams(),
+		"meta expression binding must report HasBoundParams=true")
+	require.False(t, fields[2].OptionSource.Request.HasBoundParams(),
+		"literal-only meta must report HasBoundParams=false")
+	require.False(t, fields[3].FixedRows.Single.Source.Request.HasBoundParams(),
+		"fixed-row literal-only meta must report HasBoundParams=false")
 }

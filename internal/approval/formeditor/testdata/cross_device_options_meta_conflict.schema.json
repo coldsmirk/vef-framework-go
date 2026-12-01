@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "presentations": {
+    "pc": {
+      "children": [
+        {
+          "id": "P1",
+          "type": "select",
+          "key": "ward",
+          "label": "病区",
+          "dataSource": {
+            "kind": "remote",
+            "request": {
+              "resource": "org/ward",
+              "action": "find_options",
+              "params": {
+                "active": { "kind": "literal", "value": true }
+              },
+              "meta": {
+                "deptId": { "kind": "reference", "path": "$form.deptId" }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "mobile": {
+      "children": [
+        {
+          "id": "M1",
+          "type": "select",
+          "key": "ward",
+          "label": "病区",
+          "dataSource": {
+            "kind": "remote",
+            "request": {
+              "resource": "org/ward",
+              "action": "find_options",
+              "params": {
+                "active": { "kind": "literal", "value": true }
+              },
+              "meta": {
+                "deptId": { "kind": "reference", "path": "$form.otherDeptId" }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

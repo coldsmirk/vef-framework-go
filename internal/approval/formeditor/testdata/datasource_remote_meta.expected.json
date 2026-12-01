@@ -1,0 +1,97 @@
+[
+  {
+    "key": "ward",
+    "kind": "select",
+    "label": "病区",
+    "optionSource": {
+      "kind": "remote",
+      "request": {
+        "resource": "org/ward",
+        "action": "find_options",
+        "version": "v1",
+        "meta": {
+          "deptId": { "kind": "reference", "path": "$form.deptId" },
+          "labelColumn": { "kind": "literal", "value": "name" }
+        }
+      }
+    },
+    "sortOrder": 0,
+    "columnType": "text"
+  },
+  {
+    "key": "employee",
+    "kind": "select",
+    "label": "人员",
+    "optionSource": {
+      "kind": "remote",
+      "request": {
+        "resource": "org/employee",
+        "action": "find_page",
+        "params": {
+          "scope": { "kind": "literal", "value": "active" }
+        },
+        "meta": {
+          "page": { "kind": "literal", "value": 1 },
+          "size": { "kind": "literal", "value": 50 },
+          "keyword": { "kind": "expression", "source": "$form.query" }
+        }
+      },
+      "mapping": {
+        "labelKey": "name",
+        "valueKey": "id"
+      }
+    },
+    "sortOrder": 1,
+    "columnType": "text"
+  },
+  {
+    "key": "sharedCatalog",
+    "kind": "select",
+    "label": "共享部门",
+    "optionSource": {
+      "kind": "remote",
+      "request": {
+        "resource": "org/department",
+        "action": "find_options",
+        "version": "v1",
+        "meta": {
+          "labelColumn": { "kind": "literal", "value": "name" },
+          "valueColumn": { "kind": "literal", "value": "id" }
+        }
+      }
+    },
+    "sortOrder": 2,
+    "columnType": "text"
+  },
+  {
+    "key": "checks",
+    "kind": "table",
+    "label": "核查表",
+    "sortOrder": 3,
+    "columns": [
+      {
+        "key": "note",
+        "kind": "input",
+        "label": "备注",
+        "sortOrder": 0,
+        "columnType": "text"
+      }
+    ],
+    "fixedRows": {
+      "itemKey": "item",
+      "itemTitle": "核查项",
+      "single": {
+        "source": {
+          "kind": "remote",
+          "request": {
+            "resource": "hosp/check",
+            "action": "find_options",
+            "meta": {
+              "category": { "kind": "literal", "value": "safety" }
+            }
+          }
+        }
+      }
+    }
+  }
+]

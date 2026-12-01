@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/formapi"
 )
 
 func TestValidateFormFields(t *testing.T) {
@@ -156,7 +157,7 @@ func TestValidateFormFieldsOptionSource(t *testing.T) {
 	t.Run("AcceptsCompleteRemoteSource", func(t *testing.T) {
 		fields := selectField(&approval.FieldOptionSource{
 			Kind:    approval.OptionSourceRemote,
-			Request: &approval.RemoteOptionRequest{Resource: "city", Action: "list"},
+			Request: &formapi.Request{Resource: "city", Action: "list"},
 		})
 		assert.NoError(t, svc.ValidateFormFields(fields), "a remote source naming an operation must deploy")
 	})
@@ -164,7 +165,7 @@ func TestValidateFormFieldsOptionSource(t *testing.T) {
 	t.Run("RejectsUnknownKind", func(t *testing.T) {
 		fields := selectField(&approval.FieldOptionSource{
 			Kind:    approval.OptionSourceKind("graphql"),
-			Request: &approval.RemoteOptionRequest{Resource: "city", Action: "list"},
+			Request: &formapi.Request{Resource: "city", Action: "list"},
 		})
 		assert.ErrorIs(t, svc.ValidateFormFields(fields), errInvalidOptionSourceKind,
 			"a kind no consumer knows how to resolve must be rejected at deploy")
@@ -179,7 +180,7 @@ func TestValidateFormFieldsOptionSource(t *testing.T) {
 	t.Run("RejectsBlankResource", func(t *testing.T) {
 		fields := selectField(&approval.FieldOptionSource{
 			Kind:    approval.OptionSourceRemote,
-			Request: &approval.RemoteOptionRequest{Resource: "  ", Action: "list"},
+			Request: &formapi.Request{Resource: "  ", Action: "list"},
 		})
 		assert.ErrorIs(t, svc.ValidateFormFields(fields), errRemoteOptionRequestIncomplete,
 			"a whitespace-only resource addresses nothing and must be rejected at deploy")
@@ -188,7 +189,7 @@ func TestValidateFormFieldsOptionSource(t *testing.T) {
 	t.Run("RejectsBlankAction", func(t *testing.T) {
 		fields := selectField(&approval.FieldOptionSource{
 			Kind:    approval.OptionSourceRemote,
-			Request: &approval.RemoteOptionRequest{Resource: "city", Action: ""},
+			Request: &formapi.Request{Resource: "city", Action: ""},
 		})
 		assert.ErrorIs(t, svc.ValidateFormFields(fields), errRemoteOptionRequestIncomplete,
 			"a remote source without an action addresses nothing and must be rejected at deploy")
@@ -323,7 +324,7 @@ func TestValidateFormFieldsTableFixedRows(t *testing.T) {
 			Single: &approval.FixedRowItems{
 				Source: &approval.FieldOptionSource{
 					Kind:    approval.OptionSourceRemote,
-					Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+					Request: &formapi.Request{Resource: "hosp/check", Action: "list"},
 				},
 			},
 		})), "remote fixed rows with complete request must deploy")
@@ -356,7 +357,7 @@ func TestValidateFormFieldsTableFixedRows(t *testing.T) {
 						Label: "接口组",
 						Source: &approval.FieldOptionSource{
 							Kind:    approval.OptionSourceRemote,
-							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+							Request: &formapi.Request{Resource: "hosp/check", Action: "list"},
 						},
 					},
 				},
@@ -555,7 +556,7 @@ func TestValidateFormFieldsTableFixedRows(t *testing.T) {
 				Groups: []approval.FixedRowGroup{{
 					Value:  "g1",
 					Label:  "G1",
-					Source: &approval.FieldOptionSource{Kind: approval.OptionSourceRemote, Request: &approval.RemoteOptionRequest{Resource: "hosp/check"}},
+					Source: &approval.FieldOptionSource{Kind: approval.OptionSourceRemote, Request: &formapi.Request{Resource: "hosp/check"}},
 				}},
 			},
 		})), errRemoteOptionRequestIncomplete, "grouped remote source without action must be rejected")

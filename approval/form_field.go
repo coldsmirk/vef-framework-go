@@ -1,5 +1,7 @@
 package approval
 
+import "github.com/coldsmirk/vef-framework-go/formapi"
+
 // FormFieldDefinition represents a single form field.
 type FormFieldDefinition struct {
 	// Key is the unique identifier for this field (used in form data keys).
@@ -31,7 +33,7 @@ type FormFieldDefinition struct {
 	// one — select validation checks a submitted value against Options and
 	// accepts anything when there are none — and carries it for consumers that
 	// must render a stored value as its label rather than as the raw value (see
-	// RemoteOptionRequest.HasBoundParams for when that is a single lookup and
+	// formapi.Request.HasBoundParams for when that is a single lookup and
 	// when it is per-row). A data dictionary is checked: with a CodeSetLoader
 	// registered, a submitted value must be one of the dictionary's codes.
 	OptionSource *FieldOptionSource `json:"optionSource,omitempty"`
@@ -139,93 +141,14 @@ type FieldOptionSource struct {
 	// option records. Deploy validation rejects a remote descriptor without
 	// one, so a consumer reading a deployed version's fields can rely on it
 	// being set.
-	Request *RemoteOptionRequest `json:"request,omitempty"`
+	Request *formapi.Request `json:"request,omitempty"`
 	// Mapping says how to read a label and a value out of each returned record.
 	// Nil means the defaults.
-	Mapping *RemoteOptionMapping `json:"mapping,omitempty"`
+	Mapping *formapi.OptionMapping `json:"mapping,omitempty"`
 	// CodeSet names the host data dictionary of an OptionSourceCodeSet source —
 	// the code set a mold CodeSetLoader loads and a CodeSetResolver translates.
 	// Deploy validation rejects a code set descriptor without one.
 	CodeSet string `json:"codeSet,omitempty"`
-}
-
-// RemoteOptionRequest addresses the operation that returns a remote source's
-// option records, in the framework's own resource/action addressing.
-//
-// A parameter is either literal or bound to the live form, so the request is
-// not necessarily the same for every row: a bound one is what makes a cascading
-// select work, and it resolves against whatever the form held at the time. Ask
-// HasBoundParams before assuming one call can translate a whole column.
-type RemoteOptionRequest struct {
-	// Resource is the API resource name.
-	Resource string `json:"resource"`
-	// Action is the operation name on that resource.
-	Action string `json:"action"`
-	// Version is the resource version (e.g. "v1"). Empty means the default.
-	Version string `json:"version,omitempty"`
-	// Params are the request parameters the designer configured, each a fixed
-	// value, or a scope path or expression the form runtime resolves before
-	// issuing the request. They are carried unevaluated: the framework holds no
-	// form values to evaluate them against, and a consumer replaying the request
-	// owns that step.
-	Params map[string]DynamicParam `json:"params,omitempty"`
-}
-
-// HasBoundParams reports whether any parameter is bound to the live form, by
-// reference or by expression. A request with none resolves identically for
-// every row, so one call builds a value-to-label map for a whole column; a
-// bound one resolves per row, and a consumer translating a list must either
-// evaluate it per row or leave that field untranslated.
-func (r *RemoteOptionRequest) HasBoundParams() bool {
-	if r == nil {
-		return false
-	}
-
-	for _, param := range r.Params {
-		switch param.Kind {
-		case DynamicParamReference, DynamicParamExpression:
-			return true
-		}
-	}
-
-	return false
-}
-
-// DynamicParam is one remote-request parameter. Exactly one of the payload
-// fields is meaningful, per Kind: Value for a literal, Path for a reference,
-// Source for an expression.
-type DynamicParam struct {
-	// Kind says which payload field carries the parameter.
-	Kind DynamicParamKind `json:"kind"`
-	// Value is a literal parameter's value. Deliberately not omitempty — a
-	// literal false, 0 or "" is a value the designer chose, and dropping it on
-	// the way to storage would silently change the request.
-	Value any `json:"value"`
-	// Path is a reference parameter's scope path, read by the form runtime.
-	Path string `json:"path,omitempty"`
-	// Source is an expression parameter's source text, evaluated by the form
-	// runtime against the current form values.
-	Source string `json:"source,omitempty"`
-}
-
-// RemoteOptionMapping says which keys of a returned record carry an option's
-// fields and hierarchy. An empty field falls back to its default: "label",
-// "value", "disabled", "description", "children". Setting ParentKey tells
-// consumers to assemble flat records into a tree and ignore ChildrenKey.
-type RemoteOptionMapping struct {
-	// LabelKey is the record key holding the display label.
-	LabelKey string `json:"labelKey,omitempty"`
-	// ValueKey is the record key holding the stored value.
-	ValueKey string `json:"valueKey,omitempty"`
-	// DisabledKey is the record key marking an option as unselectable.
-	DisabledKey string `json:"disabledKey,omitempty"`
-	// DescriptionKey is the record key holding a secondary description.
-	DescriptionKey string `json:"descriptionKey,omitempty"`
-	// ChildrenKey is the record key holding nested child records (defaults to "children").
-	ChildrenKey string `json:"childrenKey,omitempty"`
-	// ParentKey is the record key holding a flat record's parent value; when set,
-	// consumers build the tree from it and ignore ChildrenKey.
-	ParentKey string `json:"parentKey,omitempty"`
 }
 
 // ValidationRule contains validation constraints for a form field.

@@ -1,6 +1,6 @@
 package formeditor
 
-import "github.com/coldsmirk/vef-framework-go/approval"
+import "github.com/coldsmirk/vef-framework-go/formapi"
 
 // richSchema is the subset of the vef-framework-react form-editor schema the
 // projector reads. The document carries far more (variables, per-device layout
@@ -137,22 +137,22 @@ type richFieldOption struct {
 // consumer can replay it to render a stored value as its label; a code set
 // projects the host data dictionary it names.
 type richOptionSource struct {
-	Kind         string                        `json:"kind"`
-	Options      []richFieldOption             `json:"options"`
-	DataSourceID string                        `json:"dataSourceId"`
-	Request      *approval.RemoteOptionRequest `json:"request"`
-	Mapping      *approval.RemoteOptionMapping `json:"mapping"`
-	CodeSet      string                        `json:"codeSet"`
+	Kind         string                 `json:"kind"`
+	Options      []richFieldOption      `json:"options"`
+	DataSourceID string                 `json:"dataSourceId"`
+	Request      *formapi.Request       `json:"request"`
+	Mapping      *formapi.OptionMapping `json:"mapping"`
+	CodeSet      string                 `json:"codeSet"`
 }
 
 // richDataSource is a form-global, reusable option source referenced by fields
 // through `{ kind: "ref", dataSourceId }`.
 type richDataSource struct {
-	ID      string                        `json:"id"`
-	Kind    string                        `json:"kind"`
-	Options []richFieldOption             `json:"options"`
-	Request *approval.RemoteOptionRequest `json:"request"`
-	Mapping *approval.RemoteOptionMapping `json:"mapping"`
+	ID      string                 `json:"id"`
+	Kind    string                 `json:"kind"`
+	Options []richFieldOption      `json:"options"`
+	Request *formapi.Request       `json:"request"`
+	Mapping *formapi.OptionMapping `json:"mapping"`
 }
 
 // isLayoutContainer reports whether a node type is a pure-layout container whose

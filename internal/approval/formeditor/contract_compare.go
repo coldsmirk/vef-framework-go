@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/formapi"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
 )
 
@@ -203,7 +204,7 @@ func optionSourceEqual(a, b *approval.FieldOptionSource) bool {
 	}
 }
 
-func remoteRequestEqual(a, b *approval.RemoteOptionRequest) bool {
+func remoteRequestEqual(a, b *formapi.Request) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -212,26 +213,30 @@ func remoteRequestEqual(a, b *approval.RemoteOptionRequest) bool {
 		return false
 	}
 
-	if len(a.Params) != len(b.Params) {
+	return dynamicValuesEqual(a.Params, b.Params) && dynamicValuesEqual(a.Meta, b.Meta)
+}
+
+func dynamicValuesEqual(a, b map[string]formapi.DynamicValue) bool {
+	if len(a) != len(b) {
 		return false
 	}
 
-	return maps.EqualFunc(a.Params, b.Params, dynamicParamEqual)
+	return maps.EqualFunc(a, b, dynamicValueEqual)
 }
 
-func dynamicParamEqual(a, b approval.DynamicParam) bool {
+func dynamicValueEqual(a, b formapi.DynamicValue) bool {
 	if a.Kind != b.Kind {
 		return false
 	}
 
 	switch a.Kind {
-	case approval.DynamicParamLiteral:
+	case formapi.DynamicValueLiteral:
 		return equalJSONValue(a.Value, b.Value)
 
-	case approval.DynamicParamReference:
+	case formapi.DynamicValueReference:
 		return a.Path == b.Path
 
-	case approval.DynamicParamExpression:
+	case formapi.DynamicValueExpression:
 		return a.Source == b.Source
 
 	default:
@@ -239,8 +244,8 @@ func dynamicParamEqual(a, b approval.DynamicParam) bool {
 	}
 }
 
-func remoteMappingEqual(a, b *approval.RemoteOptionMapping) bool {
-	var left, right approval.RemoteOptionMapping
+func remoteMappingEqual(a, b *formapi.OptionMapping) bool {
+	var left, right formapi.OptionMapping
 	if a != nil {
 		left = *a
 	}

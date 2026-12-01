@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/formapi"
 	"github.com/coldsmirk/vef-framework-go/mold"
 	"github.com/coldsmirk/vef-framework-go/result"
 )
@@ -282,7 +283,7 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 							Label: "接口组",
 							Source: &approval.FieldOptionSource{
 								Kind:    approval.OptionSourceRemote,
-								Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+								Request: &formapi.Request{Resource: "hosp/check", Action: "list"},
 							},
 						},
 					},

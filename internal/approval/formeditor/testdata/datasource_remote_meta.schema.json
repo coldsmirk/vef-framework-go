@@ -1,0 +1,104 @@
+{
+  "version": 2,
+  "dataSources": [
+    {
+      "id": "DS_META",
+      "kind": "remote",
+      "name": "departments",
+      "request": {
+        "resource": "org/department",
+        "action": "find_options",
+        "version": "v1",
+        "meta": {
+          "labelColumn": { "kind": "literal", "value": "name" },
+          "valueColumn": { "kind": "literal", "value": "id" }
+        }
+      }
+    }
+  ],
+  "presentations": {
+    "pc": {
+      "children": [
+        {
+          "id": "F1",
+          "type": "select",
+          "key": "ward",
+          "label": "病区",
+          "dataSource": {
+            "kind": "remote",
+            "request": {
+              "resource": "org/ward",
+              "action": "find_options",
+              "version": "v1",
+              "meta": {
+                "deptId": { "kind": "reference", "path": "$form.deptId" },
+                "labelColumn": { "kind": "literal", "value": "name" }
+              }
+            }
+          }
+        },
+        {
+          "id": "F2",
+          "type": "select",
+          "key": "employee",
+          "label": "人员",
+          "dataSource": {
+            "kind": "remote",
+            "request": {
+              "resource": "org/employee",
+              "action": "find_page",
+              "params": {
+                "scope": { "kind": "literal", "value": "active" }
+              },
+              "meta": {
+                "page": { "kind": "literal", "value": 1 },
+                "size": { "kind": "literal", "value": 50 },
+                "keyword": { "kind": "expression", "source": "$form.query" }
+              }
+            },
+            "mapping": {
+              "labelKey": "name",
+              "valueKey": "id"
+            }
+          }
+        },
+        {
+          "id": "F3",
+          "type": "select",
+          "key": "sharedCatalog",
+          "label": "共享部门",
+          "dataSource": {
+            "kind": "ref",
+            "dataSourceId": "DS_META"
+          }
+        },
+        {
+          "id": "F4",
+          "type": "subform",
+          "key": "checks",
+          "label": "核查表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "item", "title": "核查项" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": {
+                "kind": "remote",
+                "request": {
+                  "resource": "hosp/check",
+                  "action": "find_options",
+                  "meta": {
+                    "category": { "kind": "literal", "value": "safety" }
+                  }
+                }
+              }
+            }
+          },
+          "template": [
+            { "id": "C1", "type": "textfield", "key": "note", "label": "备注" }
+          ]
+        }
+      ]
+    }
+  }
+}

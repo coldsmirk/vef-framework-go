@@ -10,6 +10,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/config"
+	"github.com/coldsmirk/vef-framework-go/formapi"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/result"
 )
@@ -386,7 +387,7 @@ func TestValidateFormDataFixedRowsTable(t *testing.T) {
 			Single: &approval.FixedRowItems{
 				Source: &approval.FieldOptionSource{
 					Kind:    approval.OptionSourceRemote,
-					Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+					Request: &formapi.Request{Resource: "hosp/check", Action: "list"},
 				},
 			},
 		},
@@ -561,7 +562,7 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 						Label: "动态抽查",
 						Source: &approval.FieldOptionSource{
 							Kind:    approval.OptionSourceRemote,
-							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list"},
+							Request: &formapi.Request{Resource: "hosp/check", Action: "list"},
 						},
 					},
 					{
@@ -589,7 +590,7 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 						Label: "一组",
 						Source: &approval.FieldOptionSource{
 							Kind:    approval.OptionSourceRemote,
-							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list_a"},
+							Request: &formapi.Request{Resource: "hosp/check", Action: "list_a"},
 						},
 					},
 					{
@@ -597,7 +598,7 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 						Label: "二组",
 						Source: &approval.FieldOptionSource{
 							Kind:    approval.OptionSourceRemote,
-							Request: &approval.RemoteOptionRequest{Resource: "hosp/check", Action: "list_b"},
+							Request: &formapi.Request{Resource: "hosp/check", Action: "list_b"},
 						},
 					},
 				},

@@ -488,7 +488,7 @@ func resolveOptionSourceValue(
 		return nil, &approval.FieldOptionSource{
 			Kind:    approval.OptionSourceRemote,
 			Request: request,
-			Mapping: normalizeOptionMapping(mapping),
+			Mapping: mapping.Normalize(),
 		}
 
 	case "codeSet":
@@ -539,27 +539,6 @@ func appendFlattenedOptions(dst *[]approval.FieldOption, options []richFieldOpti
 			appendFlattenedOptions(dst, option.Children, leafOnly)
 		}
 	}
-}
-
-func normalizeOptionMapping(mapping *approval.RemoteOptionMapping) *approval.RemoteOptionMapping {
-	if mapping == nil {
-		return nil
-	}
-
-	normalized := approval.RemoteOptionMapping{
-		LabelKey:       strings.TrimSpace(mapping.LabelKey),
-		ValueKey:       strings.TrimSpace(mapping.ValueKey),
-		DisabledKey:    strings.TrimSpace(mapping.DisabledKey),
-		DescriptionKey: strings.TrimSpace(mapping.DescriptionKey),
-		ChildrenKey:    strings.TrimSpace(mapping.ChildrenKey),
-		ParentKey:      strings.TrimSpace(mapping.ParentKey),
-	}
-
-	if normalized == (approval.RemoteOptionMapping{}) {
-		return nil
-	}
-
-	return &normalized
 }
 
 // resolveColumnType is the column type to emit for a leaf field. An explicit
