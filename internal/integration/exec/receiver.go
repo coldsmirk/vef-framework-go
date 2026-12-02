@@ -264,8 +264,8 @@ func (r *Receiver) runScript(ctx context.Context, d *delivery, handler integrati
 
 	// The codes library joins inbound runtimes too: translating the external
 	// system's codes into canonical values (and back for the reply) is the
-	// inbound script's core job.
-	if err := newCodesLib(inv.codeMapLoader, d.system, inv.codeMaps).Install(runtime); err != nil {
+	// inbound script's core job. Host script libraries install right after.
+	if err := inv.installLibs(runtime, d.system, []js.Lib{newCodesLib(inv.codeMapLoader, d.system, inv.codeMaps)}); err != nil {
 		return nil, integration.FailureConfig, err
 	}
 

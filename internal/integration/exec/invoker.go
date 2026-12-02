@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"go.uber.org/fx"
+
 	"github.com/coldsmirk/vef-framework-go/config"
 	"github.com/coldsmirk/vef-framework-go/contextx"
 	"github.com/coldsmirk/vef-framework-go/datasource"
@@ -27,6 +29,7 @@ type Invoker struct {
 	engine        *js.Engine
 	resolver      integration.RouteResolver
 	codeMapLoader integration.CodeMapLoader
+	scriptLibs    []integration.ScriptLib
 	cfg           *config.IntegrationConfig
 
 	programs  *definition.ProgramCache
@@ -42,35 +45,49 @@ type Invoker struct {
 	codec     *definition.SecretCodec
 }
 
-// NewInvoker assembles the invoker and its caches.
-func NewInvoker(
-	db orm.DB,
-	engine *js.Engine,
-	registry *auth.OutboundRegistry,
-	codec *definition.SecretCodec,
-	resolver integration.RouteResolver,
-	codeMapLoader integration.CodeMapLoader,
-	sources datasource.Registry,
-	cfg *config.IntegrationConfig,
-) *Invoker {
+// InvokerParams collects the dependencies NewInvoker wires from the fx graph.
+type InvokerParams struct {
+	fx.In
+
+	DB            orm.DB
+	Engine        *js.Engine
+	Registry      *auth.OutboundRegistry
+	Codec         *definition.SecretCodec
+	Resolver      integration.RouteResolver
+	CodeMapLoader integration.CodeMapLoader
+	Sources       datasource.Registry
+	Cfg           *config.IntegrationConfig
+	ScriptLibs    []integration.ScriptLib `group:"vef:integration:script_libs"`
+}
+
+// NewInvoker assembles the invoker and its caches, validating and ordering any
+// host-provided adapter script libraries up front so invalid or colliding
+// names fail boot.
+func NewInvoker(p InvokerParams) (*Invoker, error) {
+	validatedLibs, err := validateScriptLibs(p.Engine, p.ScriptLibs)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Invoker{
-		db:            db,
-		engine:        engine,
-		resolver:      resolver,
-		codeMapLoader: codeMapLoader,
-		cfg:           cfg,
+		db:            p.DB,
+		engine:        p.Engine,
+		resolver:      p.Resolver,
+		codeMapLoader: p.CodeMapLoader,
+		scriptLibs:    validatedLibs,
+		cfg:           p.Cfg,
 		programs:      definition.NewProgramCache(definition.CompileScript),
 		envelopes:     newEnvelopePrograms(),
 		schemas:       newSchemaCache(),
 		codeMaps:      definition.NewCodeMapIndexCache(),
-		clients:       newClientFactory(registry, codec, cfg.EffectiveMaxResponseBody()),
-		databases:     newSystemDatabases(sources, codec),
+		clients:       newClientFactory(p.Registry, p.Codec, p.Cfg.EffectiveMaxResponseBody()),
+		databases:     newSystemDatabases(p.Sources, p.Codec),
 		responses:     newResponseCache(),
 		stats:         newStatsRecorder(),
-		recorder:      newLogRecorder(db, cfg),
-		capturer:      newCapturer(&cfg.Log),
-		codec:         codec,
-	}
+		recorder:      newLogRecorder(p.DB, p.Cfg),
+		capturer:      newCapturer(&p.Cfg.Log),
+		codec:         p.Codec,
+	}, nil
 }
 
 // ReleaseSystem drops the datasource registry entry of a deleted system (or
@@ -312,10 +329,8 @@ func (inv *Invoker) newRuntime(ctx context.Context, e *execution) (*js.Runtime, 
 		libs = append(libs, jssql.New(systemDB, kind, sqlOpts...))
 	}
 
-	for _, lib := range libs {
-		if err := lib.Install(runtime); err != nil {
-			return nil, fmt.Errorf("integration: install lib %s: %w", lib.Name(), err)
-		}
+	if err := inv.installLibs(runtime, e.system, libs); err != nil {
+		return nil, err
 	}
 
 	if err := runtime.Set("input", e.input); err != nil {
@@ -323,6 +338,27 @@ func (inv *Invoker) newRuntime(ctx context.Context, e *execution) (*js.Runtime, 
 	}
 
 	return runtime, runtime.Set("system", systemBinding(e.system))
+}
+
+// installLibs installs the framework libraries followed by any host-registered
+// script libraries (in deterministic sorted name order) into an adapter
+// runtime. Both outbound and inbound flows share this step so every adapter
+// runtime — including dry-run and replay — exposes the same host libraries.
+func (inv *Invoker) installLibs(runtime *js.Runtime, system *integration.System, frameworkLibs []js.Lib) error {
+	for _, lib := range frameworkLibs {
+		if err := lib.Install(runtime); err != nil {
+			return fmt.Errorf("integration: install lib %s: %w", lib.Name(), err)
+		}
+	}
+
+	scope := integration.ScriptScope{System: system}
+	for _, lib := range inv.scriptLibs {
+		if err := lib.Install(runtime, scope); err != nil {
+			return fmt.Errorf("integration: install script lib %s: %w", lib.Name(), err)
+		}
+	}
+
+	return nil
 }
 
 // systemBinding is the read-only view of the system exposed to scripts:

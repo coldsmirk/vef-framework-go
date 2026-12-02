@@ -786,6 +786,31 @@ func ProvideIntegrationCodeMapLoader(constructor any, paramTags ...string) fx.Op
 	return fx.Decorate(fx.Annotate(constructor, fx.ParamTags(paramTags...)))
 }
 
+// ProvideIntegrationScriptLib registers a host-provided script library for
+// integration adapter runtimes (requires IntegrationModule). Registered
+// libraries install into outbound (including outbound envelope scripts),
+// inbound, dry-run, and replay runtimes after the framework's own libraries —
+// never into the zero-IO outbound/inbound script auth runtimes.
+//
+// Each library's Name must be a valid JavaScript identifier, unique among host
+// libraries, and must not collide with any adapter runtime binding or engine
+// baseline global; violations fail start-up.
+//
+//	vef.ProvideIntegrationScriptLib(func(db orm.DB) integration.ScriptLib {
+//	    return newDisplayNamesLib(db)
+//	})
+//
+// constructor is an fx-style factory that returns integration.ScriptLib.
+func ProvideIntegrationScriptLib(constructor any, paramTags ...string) fx.Option {
+	return fx.Provide(
+		fx.Annotate(
+			constructor,
+			fx.ParamTags(paramTags...),
+			fx.ResultTags(`group:"vef:integration:script_libs"`),
+		),
+	)
+}
+
 // ProvideCronJobHandler registers a durable cron job handler with the
 // schedule store (vef.cron.store). Exactly one handler per job name;
 // duplicates fail at start-up. Persisted schedules reference the handler by

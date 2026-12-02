@@ -1,7 +1,13 @@
 package vef
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -13,10 +19,15 @@ import (
 	"github.com/coldsmirk/vef-framework-go/app"
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/config"
+	"github.com/coldsmirk/vef-framework-go/cron"
+	"github.com/coldsmirk/vef-framework-go/datasource"
 	"github.com/coldsmirk/vef-framework-go/integration"
 	iapp "github.com/coldsmirk/vef-framework-go/internal/app"
 	"github.com/coldsmirk/vef-framework-go/internal/apptest"
 	iexec "github.com/coldsmirk/vef-framework-go/internal/integration/exec"
+	"github.com/coldsmirk/vef-framework-go/js"
+	"github.com/coldsmirk/vef-framework-go/js/jsconsole"
+	"github.com/coldsmirk/vef-framework-go/js/jscrypto"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/security"
 )
@@ -446,5 +457,617 @@ return { accepted: ack.accepted, sex: codes.toExternal('common.gender', 'U') }`,
 			{SystemID: system.ID, CodeSet: "mms.pat.payment_way", Direction: integration.CodeMapToCanonical},
 			{SystemID: system.ID, CodeSet: "common.gender", Direction: integration.CodeMapToExternal},
 		}, loader.snapshot(), "inbound toCanonical must pass to_canonical and reply toExternal must pass to_external")
+	})
+}
+
+var (
+	errHostInstallFailed = errors.New("host script lib setup unavailable")
+	errHostLookupFailed  = errors.New("host display lookup failed")
+)
+
+// HostInstallRecord captures one ScriptLib.Install invocation for ordering and
+// scope assertions.
+type HostInstallRecord struct {
+	LibName    string
+	SystemCode string
+	HadCodes   bool
+}
+
+// HostInstallRecorder records ScriptLib.Install calls across executions.
+type HostInstallRecorder struct {
+	mu      sync.Mutex
+	records []HostInstallRecord
+}
+
+func (r *HostInstallRecorder) record(rec HostInstallRecord) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.records = append(r.records, rec)
+}
+
+func (r *HostInstallRecorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.records = nil
+}
+
+func (r *HostInstallRecorder) snapshot() []HostInstallRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	copied := make([]HostInstallRecord, len(r.records))
+	copy(copied, r.records)
+
+	return copied
+}
+
+// HostDisplayNamesLib models a business project's display-name script library
+// scoped to the current external system.
+type HostDisplayNamesLib struct {
+	recorder          *HostInstallRecorder
+	failInstallSystem string
+	externalNames     map[string]map[string]string
+	canonicalNames    map[string]map[string]string
+}
+
+func (*HostDisplayNamesLib) Name() string { return "displayNames" }
+
+func (l *HostDisplayNamesLib) Install(rt *js.Runtime, scope integration.ScriptScope) error {
+	var sysCode string
+	if scope.System != nil {
+		sysCode = scope.System.Code
+	}
+
+	if l.recorder != nil {
+		l.recorder.record(HostInstallRecord{
+			LibName:    l.Name(),
+			SystemCode: sysCode,
+			HadCodes:   rt.VM().GlobalObject().Get("codes") != nil,
+		})
+	}
+
+	if l.failInstallSystem != "" && sysCode == l.failInstallSystem {
+		return errHostInstallFailed
+	}
+
+	return rt.Set(l.Name(), map[string]any{
+		"toExternalName": func(codeSet, value string) (string, error) {
+			if err := rt.Context().Err(); err != nil {
+				return "", err
+			}
+
+			if value == "BOOM" {
+				return "", errHostLookupFailed
+			}
+
+			return l.externalNames[sysCode][codeSet+":"+value], nil
+		},
+		"toCanonicalName": func(codeSet, value string) (string, error) {
+			if err := rt.Context().Err(); err != nil {
+				return "", err
+			}
+
+			return l.canonicalNames[sysCode][codeSet+":"+value], nil
+		},
+	})
+}
+
+// HostOrderProbeLib binds a tiny global while recording when Install ran.
+type HostOrderProbeLib struct {
+	name     string
+	recorder *HostInstallRecorder
+}
+
+func (l *HostOrderProbeLib) Name() string { return l.name }
+
+func (l *HostOrderProbeLib) Install(rt *js.Runtime, scope integration.ScriptScope) error {
+	var sysCode string
+	if scope.System != nil {
+		sysCode = scope.System.Code
+	}
+
+	if l.recorder != nil {
+		l.recorder.record(HostInstallRecord{
+			LibName:    l.name,
+			SystemCode: sysCode,
+			HadCodes:   rt.VM().GlobalObject().Get("codes") != nil,
+		})
+	}
+
+	return rt.Set(l.name, map[string]any{"system": sysCode})
+}
+
+// TestProvideIntegrationScriptLib pins the end-to-end host script-library
+// extension point: registered libraries install in deterministic sorted order
+// after framework libs into outbound (including outbound envelope scripts),
+// inbound, dry-run, and replay runtimes with the right ScriptScope.System,
+// stay absent from zero-IO outbound/inbound script auth runtimes, and classify
+// Install failures as config while normal function errors classify normally.
+func TestProvideIntegrationScriptLib(t *testing.T) {
+	type inboundPayload struct {
+		GenderName string `json:"genderName"`
+	}
+
+	type inboundAck struct {
+		Accepted bool `json:"accepted"`
+	}
+
+	recorder := new(HostInstallRecorder)
+	displayLib := &HostDisplayNamesLib{
+		recorder:          recorder,
+		failInstallSystem: "sys-install-fail",
+		externalNames: map[string]map[string]string{
+			"his-a": {"gender:M": "HIS-A:男", "gender:F": "HIS-A:女"},
+			"his-b": {"gender:M": "HIS-B:Male", "gender:F": "HIS-B:Female"},
+		},
+		canonicalNames: map[string]map[string]string{
+			"his-a": {"gender:1": "HIS-A:男性", "gender:2": "HIS-A:女性"},
+			"his-b": {"gender:1": "HIS-B:Man", "gender:2": "HIS-B:Woman"},
+		},
+	}
+
+	var (
+		seenAuthSawHost string
+		seenEnvHeader   string
+		upstreamMu      sync.Mutex
+	)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamMu.Lock()
+		seenAuthSawHost = r.Header.Get("X-Auth-Saw-Host")
+		seenEnvHeader = r.Header.Get("X-Env-Name")
+		upstreamMu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"authSawHost": r.Header.Get("X-Auth-Saw-Host"),
+			"envName":     r.Header.Get("X-Env-Name"),
+		})
+	}))
+	t.Cleanup(upstream.Close)
+
+	var (
+		db              orm.DB
+		invoker         integration.Invoker
+		concreteInvoker *iexec.Invoker
+		receiver        *iexec.Receiver
+		replayer        integration.Replayer
+		seenInbound     inboundPayload
+	)
+
+	secretKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x33}, 32))
+
+	_, cleanup := apptest.NewTestApp(t,
+		fx.Replace(&config.IntegrationConfig{
+			AutoMigrate: true,
+			SecretKey:   secretKey,
+			Log: config.IntegrationLogConfig{
+				Mode:   "all",
+				Replay: true,
+			},
+		}),
+		IntegrationModule,
+		// Register deliberately out of alphabetical order to prove sorting.
+		ProvideIntegrationScriptLib(func() integration.ScriptLib {
+			return &HostOrderProbeLib{name: "zetaProbe", recorder: recorder}
+		}),
+		ProvideIntegrationScriptLib(func(injectedDB orm.DB) integration.ScriptLib {
+			require.NotNil(t, injectedDB, "a ScriptLib constructor should receive graph dependencies")
+
+			return displayLib
+		}),
+		ProvideIntegrationScriptLib(func() integration.ScriptLib {
+			return &HostOrderProbeLib{name: "alphaProbe", recorder: recorder}
+		}),
+		ProvideIntegrationInboundHandler(func() integration.InboundHandler {
+			return integration.NewInboundHandler("scriptlib.in", func(_ context.Context, in inboundPayload) (inboundAck, error) {
+				seenInbound = in
+
+				return inboundAck{Accepted: true}, nil
+			})
+		}),
+		fx.Populate(&db, &invoker, &concreteInvoker, &receiver, &replayer),
+	)
+	t.Cleanup(cleanup)
+
+	ctx := t.Context()
+
+	systemA := &integration.System{
+		Code:    "his-a",
+		Name:    "HIS A",
+		BaseURL: upstream.URL,
+		OutboundAuth: &integration.OutboundAuthConfig{
+			Scheme: "script",
+			Script: `return { 'X-Auth-Saw-Host': typeof displayNames + ':' + typeof alphaProbe }`,
+		},
+		OutboundEnvelope: &integration.OutboundEnvelopeConfig{
+			Request: `
+request.headers = Object.assign({}, request.headers, { 'X-Env-Name': displayNames.toExternalName('gender', 'M') })
+return request`,
+			Response: `return { wire: response.json(), envCanonical: displayNames.toCanonicalName('gender', '1') }`,
+		},
+		InboundAuth: &integration.InboundAuthConfig{
+			Scheme: "script",
+			Script: `return typeof displayNames === 'undefined' && typeof alphaProbe === 'undefined'`,
+		},
+		IsEnabled: true,
+	}
+	_, err := db.NewInsert().Model(systemA).Exec(ctx)
+	require.NoError(t, err, "system A seed should insert")
+
+	systemB := &integration.System{
+		Code:      "his-b",
+		Name:      "HIS B",
+		IsEnabled: true,
+	}
+	_, err = db.NewInsert().Model(systemB).Exec(ctx)
+	require.NoError(t, err, "system B seed should insert")
+
+	systemAuthDenied := &integration.System{
+		Code: "his-auth-denied",
+		Name: "HIS Auth Denied",
+		InboundAuth: &integration.InboundAuthConfig{
+			Scheme: "script",
+			Script: `return typeof displayNames !== 'undefined'`,
+		},
+		IsEnabled: true,
+	}
+	_, err = db.NewInsert().Model(systemAuthDenied).Exec(ctx)
+	require.NoError(t, err, "auth-denied system seed should insert")
+
+	systemInstallFail := &integration.System{
+		Code:        "sys-install-fail",
+		Name:        "System Install Fail",
+		InboundAuth: &integration.InboundAuthConfig{Scheme: "none"},
+		IsEnabled:   true,
+	}
+	_, err = db.NewInsert().Model(systemInstallFail).Exec(ctx)
+	require.NoError(t, err, "install-fail system seed should insert")
+
+	outContract := &integration.Contract{Code: "scriptlib.out", Name: "ScriptLib Out", IsEnabled: true}
+	_, err = db.NewInsert().Model(outContract).Exec(ctx)
+	require.NoError(t, err, "outbound contract seed should insert")
+
+	outAdapterA := &integration.Adapter{
+		SystemID:   systemA.ID,
+		ContractID: outContract.ID,
+		Direction:  integration.DirectionOutbound,
+		Script: `
+const res = http.get('/echo')
+return {
+	wire: res.wire,
+	envCanonical: res.envCanonical,
+	adapterExt: displayNames.toExternalName('gender', 'F'),
+	adapterCan: displayNames.toCanonicalName('gender', '2'),
+	alpha: alphaProbe.system,
+	zeta: zetaProbe.system,
+}`,
+		IsEnabled: true,
+	}
+	_, err = db.NewInsert().Model(outAdapterA).Exec(ctx)
+	require.NoError(t, err, "outbound adapter A seed should insert")
+
+	outAdapterB := &integration.Adapter{
+		SystemID:   systemB.ID,
+		ContractID: outContract.ID,
+		Direction:  integration.DirectionOutbound,
+		Script:     `return { ext: displayNames.toExternalName('gender', 'M'), can: displayNames.toCanonicalName('gender', '1') }`,
+		IsEnabled:  true,
+	}
+	_, err = db.NewInsert().Model(outAdapterB).Exec(ctx)
+	require.NoError(t, err, "outbound adapter B seed should insert")
+
+	outAdapterFailInstall := &integration.Adapter{
+		SystemID:   systemInstallFail.ID,
+		ContractID: outContract.ID,
+		Direction:  integration.DirectionOutbound,
+		Script:     `return displayNames.toExternalName('gender', 'M')`,
+		IsEnabled:  true,
+	}
+	_, err = db.NewInsert().Model(outAdapterFailInstall).Exec(ctx)
+	require.NoError(t, err, "install-fail outbound adapter seed should insert")
+
+	throwContract := &integration.Contract{Code: "scriptlib.throw", Name: "ScriptLib Throw", IsEnabled: true}
+	_, err = db.NewInsert().Model(throwContract).Exec(ctx)
+	require.NoError(t, err, "throw contract seed should insert")
+
+	throwAdapter := &integration.Adapter{
+		SystemID:   systemA.ID,
+		ContractID: throwContract.ID,
+		Direction:  integration.DirectionOutbound,
+		Script:     `return displayNames.toExternalName('gender', 'BOOM')`,
+		IsEnabled:  true,
+	}
+	_, err = db.NewInsert().Model(throwAdapter).Exec(ctx)
+	require.NoError(t, err, "throw adapter seed should insert")
+
+	inContract := &integration.Contract{Code: "scriptlib.in", Name: "ScriptLib In", IsEnabled: true}
+	_, err = db.NewInsert().Model(inContract).Exec(ctx)
+	require.NoError(t, err, "inbound contract seed should insert")
+
+	inScript := `
+const payload = JSON.parse(request.body)
+const ack = dispatch({ genderName: displayNames.toCanonicalName('gender', payload.sex) })
+return { accepted: ack.accepted, extName: displayNames.toExternalName('gender', 'M'), probe: alphaProbe.system }`
+
+	for _, sys := range []*integration.System{systemA, systemAuthDenied, systemInstallFail} {
+		adapter := &integration.Adapter{
+			SystemID:   sys.ID,
+			ContractID: inContract.ID,
+			Direction:  integration.DirectionInbound,
+			Script:     inScript,
+			IsEnabled:  true,
+		}
+		_, err = db.NewInsert().Model(adapter).Exec(ctx)
+		require.NoError(t, err, "inbound adapter seed should insert for %s", sys.Code)
+	}
+
+	assertSortedInstallOrder := func(t *testing.T, expectedSystem string, records []HostInstallRecord) {
+		t.Helper()
+		assert.Equal(t, []HostInstallRecord{
+			{LibName: "alphaProbe", SystemCode: expectedSystem, HadCodes: true},
+			{LibName: "displayNames", SystemCode: expectedSystem, HadCodes: true},
+			{LibName: "zetaProbe", SystemCode: expectedSystem, HadCodes: true},
+		}, records, "host libs must install in deterministic sorted order after framework libs for %s", expectedSystem)
+	}
+
+	latestLog := func(t *testing.T, systemCode, contractCode string, direction integration.Direction) *integration.InvocationLog {
+		t.Helper()
+
+		var logs []integration.InvocationLog
+
+		err := db.NewSelect().
+			Model(&logs).
+			Where(func(cb orm.ConditionBuilder) {
+				cb.Equals("system_code", systemCode).
+					Equals("contract_code", contractCode).
+					Equals("direction", direction)
+			}).
+			OrderByDesc("id").
+			Limit(1).
+			Scan(ctx)
+		require.NoError(t, err, "invocation log query should succeed")
+		require.Len(t, logs, 1, "expected one invocation log row for %s/%s (%s)", systemCode, contractCode, direction)
+
+		return &logs[0]
+	}
+
+	t.Run("OutboundInvokeEnvelopeMultiSystemAndAuthIsolation", func(t *testing.T) {
+		recorder.reset()
+
+		resA, err := invoker.Invoke(ctx, outContract.Code, nil, integration.WithSystem(systemA.Code))
+		require.NoError(t, err, "outbound invoke for system A should succeed")
+
+		outA, ok := resA.Output().(map[string]any)
+		require.True(t, ok, "outbound output should be an object")
+		assert.Equal(t, "HIS-A:女性", outA["adapterCan"], "adapter should see displayNames scoped to system A")
+		assert.Equal(t, "HIS-A:女", outA["adapterExt"], "adapter should call toExternalName scoped to system A")
+		assert.Equal(t, "HIS-A:男性", outA["envCanonical"], "outbound response envelope script should see displayNames")
+		assert.Equal(t, "his-a", outA["alpha"], "alphaProbe should receive system A scope")
+		assert.Equal(t, "his-a", outA["zeta"], "zetaProbe should receive system A scope")
+
+		upstreamMu.Lock()
+		gotAuthSawHost := seenAuthSawHost
+		gotEnvHeader := seenEnvHeader
+		upstreamMu.Unlock()
+
+		assert.Equal(t, "undefined:undefined", gotAuthSawHost, "outbound script auth runtime must NOT see host script libs")
+		assert.Equal(t, "HIS-A:男", gotEnvHeader, "outbound request envelope script should see displayNames")
+		assertSortedInstallOrder(t, systemA.Code, recorder.snapshot())
+
+		recorder.reset()
+
+		resB, err := invoker.Invoke(ctx, outContract.Code, nil, integration.WithSystem(systemB.Code))
+		require.NoError(t, err, "outbound invoke for system B should succeed")
+
+		outB, ok := resB.Output().(map[string]any)
+		require.True(t, ok, "outbound output for system B should be an object")
+		assert.Equal(t, "HIS-B:Male", outB["ext"], "system B run must scope displayNames to system B")
+		assert.Equal(t, "HIS-B:Man", outB["can"], "system B canonical lookup must scope to system B")
+		assertSortedInstallOrder(t, systemB.Code, recorder.snapshot())
+	})
+
+	t.Run("OutboundDryRunAndReplaySeeHostLibs", func(t *testing.T) {
+		recorder.reset()
+
+		dry := concreteInvoker.DryRun(ctx, outContract, systemA, `return displayNames.toExternalName('gender', 'M')`, nil)
+		require.Empty(t, dry.Error, "outbound dry run should succeed with host script lib")
+		assert.Equal(t, "HIS-A:男", dry.Output, "outbound dry run should see displayNames scoped to system A")
+		assertSortedInstallOrder(t, systemA.Code, recorder.snapshot())
+
+		logRow := latestLog(t, systemB.Code, outContract.Code, integration.DirectionOutbound)
+		require.True(t, logRow.Replayable, "logged outbound run should be replayable")
+
+		recorder.reset()
+
+		replayRes, err := replayer.Replay(ctx, logRow.ID, "")
+		require.NoError(t, err, "outbound replay should succeed")
+		require.Empty(t, replayRes.Error, "outbound replay script should succeed with host script lib")
+		assert.JSONEq(t, `{"ext":"HIS-B:Male","can":"HIS-B:Man"}`, string(replayRes.Output),
+			"outbound replay must see host script libs scoped to the logged system")
+		assertSortedInstallOrder(t, systemB.Code, recorder.snapshot())
+	})
+
+	t.Run("InboundReceiveAndAuthScriptIsolation", func(t *testing.T) {
+		recorder.reset()
+
+		reply, err := receiver.Receive(ctx, &integration.InboundRequest{
+			Protocol:     "http",
+			Method:       "POST",
+			Path:         "/integration/inbound/his-a/scriptlib.in",
+			SystemCode:   systemA.Code,
+			ContractCode: inContract.Code,
+			Body:         []byte(`{"sex":"1"}`),
+		})
+		require.NoError(t, err, "inbound receive should pass zero-IO script auth and run host script libs in adapter")
+
+		replyMap, ok := reply.(map[string]any)
+		require.True(t, ok, "inbound reply should export as a map")
+		assert.Equal(t, true, replyMap["accepted"], "business handler ack should reach the reply")
+		assert.Equal(t, "HIS-A:男", replyMap["extName"], "inbound adapter should see displayNames scoped to system A")
+		assert.Equal(t, "his-a", replyMap["probe"], "inbound adapter should see alphaProbe scoped to system A")
+		assert.Equal(t, inboundPayload{GenderName: "HIS-A:男性"}, seenInbound,
+			"inbound handler should receive display name resolved by host script lib")
+		assertSortedInstallOrder(t, systemA.Code, recorder.snapshot())
+
+		// An inbound script auth expecting host libs must fail verification because
+		// host libs are never installed into the zero-IO verification runtime.
+		_, err = receiver.Receive(ctx, &integration.InboundRequest{
+			Protocol:     "http",
+			Method:       "POST",
+			Path:         "/integration/inbound/his-auth-denied/scriptlib.in",
+			SystemCode:   systemAuthDenied.Code,
+			ContractCode: inContract.Code,
+			Body:         []byte(`{"sex":"1"}`),
+		})
+		require.ErrorIs(t, err, integration.ErrInboundAuthFailed,
+			"inbound script auth runtime must NOT see host script libs")
+	})
+
+	t.Run("InboundDryRunAndReplaySeeHostLibs", func(t *testing.T) {
+		recorder.reset()
+
+		dry := receiver.DryRun(ctx, inContract, systemA, inScript, &integration.InboundRequest{
+			Protocol:     "http",
+			Method:       "POST",
+			Path:         "/integration/inbound/his-a/scriptlib.in",
+			SystemCode:   systemA.Code,
+			ContractCode: inContract.Code,
+			Body:         []byte(`{"sex":"2"}`),
+		}, inboundAck{Accepted: true})
+		require.Empty(t, dry.Error, "inbound dry run should succeed with host script libs")
+		assert.Equal(t, map[string]any{"genderName": "HIS-A:女性"}, dry.DispatchedInput,
+			"inbound dry run should resolve host script lib lookups")
+		assert.Equal(t, map[string]any{"accepted": true, "extName": "HIS-A:男", "probe": "his-a"}, dry.Reply,
+			"inbound dry run reply should include host script lib results")
+		assertSortedInstallOrder(t, systemA.Code, recorder.snapshot())
+
+		logRow := latestLog(t, systemA.Code, inContract.Code, integration.DirectionInbound)
+		require.True(t, logRow.Replayable, "logged inbound run should be replayable")
+
+		recorder.reset()
+
+		replayRes, err := replayer.Replay(ctx, logRow.ID, "")
+		require.NoError(t, err, "inbound replay should succeed")
+		require.Empty(t, replayRes.Error, "inbound replay script should succeed with host script libs")
+		assert.JSONEq(t, `{"genderName":"HIS-A:男性"}`, string(replayRes.Input),
+			"inbound replay must see host script libs scoped to the logged system")
+		assertSortedInstallOrder(t, systemA.Code, recorder.snapshot())
+	})
+
+	t.Run("InstallFailureClassifiesConfigAndFunctionThrowClassifiesNormally", func(t *testing.T) {
+		_, err := invoker.Invoke(ctx, outContract.Code, nil, integration.WithSystem(systemInstallFail.Code))
+		require.ErrorIs(t, err, errHostInstallFailed, "outbound invoke should surface the host lib install error")
+
+		outLog := latestLog(t, systemInstallFail.Code, outContract.Code, integration.DirectionOutbound)
+		assert.Equal(t, integration.FailureConfig, outLog.FailureKind, "outbound Install failure must classify as config")
+
+		outDry := concreteInvoker.DryRun(ctx, outContract, systemInstallFail, `return 1`, nil)
+		assert.Equal(t, integration.FailureConfig, outDry.FailureKind, "outbound DryRun Install failure must classify as config")
+		assert.Contains(t, outDry.Error, "displayNames", "outbound DryRun error should name the failing lib")
+
+		_, err = receiver.Receive(ctx, &integration.InboundRequest{
+			Protocol:     "http",
+			Method:       "POST",
+			Path:         "/integration/inbound/sys-install-fail/scriptlib.in",
+			SystemCode:   systemInstallFail.Code,
+			ContractCode: inContract.Code,
+			Body:         []byte(`{"sex":"1"}`),
+		})
+		require.ErrorIs(t, err, errHostInstallFailed, "inbound receive should surface the host lib install error")
+
+		inLog := latestLog(t, systemInstallFail.Code, inContract.Code, integration.DirectionInbound)
+		assert.Equal(t, integration.FailureConfig, inLog.FailureKind, "inbound Install failure must classify as config")
+
+		inDry := receiver.DryRun(ctx, inContract, systemInstallFail, inScript, &integration.InboundRequest{
+			Protocol:     "http",
+			Method:       "POST",
+			Path:         "/integration/inbound/sys-install-fail/scriptlib.in",
+			SystemCode:   systemInstallFail.Code,
+			ContractCode: inContract.Code,
+			Body:         []byte(`{"sex":"1"}`),
+		}, inboundAck{Accepted: true})
+		assert.Equal(t, integration.FailureConfig, inDry.FailureKind, "inbound DryRun Install failure must classify as config")
+
+		_, err = invoker.Invoke(ctx, throwContract.Code, nil, integration.WithSystem(systemA.Code))
+		require.ErrorIs(t, err, integration.ErrScriptFailed(""),
+			"a host script lib function error during execution must classify through the normal script vocabulary")
+
+		throwLog := latestLog(t, systemA.Code, throwContract.Code, integration.DirectionOutbound)
+		assert.Equal(t, integration.FailureScript, throwLog.FailureKind,
+			"a host script lib function error should log as FailureScript, not FailureConfig")
+	})
+}
+
+// TestProvideIntegrationScriptLibBootValidation proves that registering a nil,
+// invalid, colliding, or duplicate ScriptLib through ProvideIntegrationScriptLib
+// fails fx boot and names the offending library.
+func TestProvideIntegrationScriptLibBootValidation(t *testing.T) {
+	boot := func(t *testing.T, extra ...fx.Option) error {
+		t.Helper()
+
+		engine, err := js.NewEngine(js.WithBaseLibs(jsconsole.New(nil), jscrypto.New()))
+		require.NoError(t, err, "test JS engine should construct cleanly")
+
+		opts := []fx.Option{
+			fx.NopLogger,
+			fx.Supply(engine, &config.IntegrationConfig{}, &config.DataSourcesConfig{}),
+			fx.Provide(
+				func() orm.DB { return nil },
+				func() datasource.Registry { return nil },
+				func() cron.Scheduler { return nil },
+			),
+			IntegrationModule,
+			fx.Invoke(func(integration.Invoker) {}),
+		}
+		opts = append(opts, extra...)
+
+		return fx.New(opts...).Err()
+	}
+
+	t.Run("NilLibFailsBoot", func(t *testing.T) {
+		err := boot(t, ProvideIntegrationScriptLib(func() integration.ScriptLib { return nil }))
+		require.ErrorIs(t, err, iexec.ErrNilScriptLib, "a nil host ScriptLib must fail boot")
+	})
+
+	t.Run("InvalidIdentifierFailsBoot", func(t *testing.T) {
+		for _, bad := range []string{"bad-name", "class"} {
+			err := boot(t, ProvideIntegrationScriptLib(func() integration.ScriptLib {
+				return &HostOrderProbeLib{name: bad}
+			}))
+			require.ErrorIs(t, err, iexec.ErrInvalidScriptLibName, "invalid name %q must fail boot", bad)
+			assert.Contains(t, err.Error(), bad, "boot error must name the invalid lib %q", bad)
+		}
+	})
+
+	t.Run("AdapterBindingCollisionFailsBoot", func(t *testing.T) {
+		for _, reserved := range []string{"codes", "http", "dispatch"} {
+			err := boot(t, ProvideIntegrationScriptLib(func() integration.ScriptLib {
+				return &HostOrderProbeLib{name: reserved}
+			}))
+			require.ErrorIs(t, err, iexec.ErrReservedScriptLibName, "adapter binding collision %q must fail boot", reserved)
+			assert.Contains(t, err.Error(), reserved, "boot error must name colliding binding %q", reserved)
+		}
+	})
+
+	t.Run("EngineBaselineCollisionFailsBoot", func(t *testing.T) {
+		for _, baseline := range []string{"dayjs", "console", "Object"} {
+			err := boot(t, ProvideIntegrationScriptLib(func() integration.ScriptLib {
+				return &HostOrderProbeLib{name: baseline}
+			}))
+			require.ErrorIs(t, err, iexec.ErrReservedScriptLibName, "baseline global collision %q must fail boot", baseline)
+			assert.Contains(t, err.Error(), baseline, "boot error must name colliding global %q", baseline)
+		}
+	})
+
+	t.Run("DuplicateNameFailsBoot", func(t *testing.T) {
+		err := boot(t,
+			ProvideIntegrationScriptLib(func() integration.ScriptLib { return &HostOrderProbeLib{name: "dupHelper"} }),
+			ProvideIntegrationScriptLib(func() integration.ScriptLib { return &HostOrderProbeLib{name: "dupHelper"} }),
+		)
+		require.ErrorIs(t, err, iexec.ErrDuplicateScriptLib, "duplicate host ScriptLib names must fail boot")
+		assert.Contains(t, err.Error(), "dupHelper", "boot error must name the duplicate lib")
 	})
 }
