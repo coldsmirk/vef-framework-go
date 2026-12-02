@@ -10,7 +10,6 @@ import (
 	"github.com/coldsmirk/vef-framework-go/api"
 	"github.com/coldsmirk/vef-framework-go/crud"
 	"github.com/coldsmirk/vef-framework-go/integration"
-	"github.com/coldsmirk/vef-framework-go/internal/integration/definition"
 	"github.com/coldsmirk/vef-framework-go/mold"
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
@@ -114,7 +113,7 @@ func sealCodeMap(ctx context.Context, inspector mold.CodeSetInspector, model *in
 		model.OnUnmapped = integration.UnmappedPolicyReject
 	}
 
-	if err := definition.ValidateCodeMap(model); err != nil {
+	if err := integration.ValidateCodeMap(model); err != nil {
 		return err
 	}
 

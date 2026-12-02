@@ -25,6 +25,7 @@ var Module = fx.Module(
 		fx.Annotate(auth.NewInboundRegistry, fx.ParamTags(``, ``, ``, `group:"vef:integration:inbound_auth_schemes"`)),
 		definition.NewSecretCodec,
 		exec.NewTableRouteResolver,
+		exec.NewTableCodeMapLoader,
 		fx.Annotate(
 			exec.NewInvoker,
 			fx.As(fx.Self()),

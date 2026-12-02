@@ -770,6 +770,22 @@ func ProvideIntegrationInboundHandler(constructor any, paramTags ...string) fx.O
 	)
 }
 
+// ProvideIntegrationCodeMapLoader replaces the framework's default
+// integration.CodeMapLoader (backed by itg_code_map) with a host implementation
+// when the application keeps its own translation tables (requires
+// IntegrationModule). The lookup engine — normalization, alias matching,
+// unmapped policies, per-execution memo, and content-hash index cache — stays
+// in the framework; only the source of code maps is replaced.
+//
+//	vef.ProvideIntegrationCodeMapLoader(func(db orm.DB) integration.CodeMapLoader {
+//	    return newMyCodeMapLoader(db)
+//	})
+//
+// constructor is an fx-style factory that returns integration.CodeMapLoader.
+func ProvideIntegrationCodeMapLoader(constructor any, paramTags ...string) fx.Option {
+	return fx.Decorate(fx.Annotate(constructor, fx.ParamTags(paramTags...)))
+}
+
 // ProvideCronJobHandler registers a durable cron job handler with the
 // schedule store (vef.cron.store). Exactly one handler per job name;
 // duplicates fail at start-up. Persisted schedules reference the handler by

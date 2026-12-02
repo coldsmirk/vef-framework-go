@@ -23,10 +23,11 @@ import (
 // validation, and outcome recording. It implements integration.Invoker and
 // integration.StatsInspector.
 type Invoker struct {
-	db       orm.DB
-	engine   *js.Engine
-	resolver integration.RouteResolver
-	cfg      *config.IntegrationConfig
+	db            orm.DB
+	engine        *js.Engine
+	resolver      integration.RouteResolver
+	codeMapLoader integration.CodeMapLoader
+	cfg           *config.IntegrationConfig
 
 	programs  *definition.ProgramCache
 	envelopes *envelopePrograms
@@ -48,25 +49,27 @@ func NewInvoker(
 	registry *auth.OutboundRegistry,
 	codec *definition.SecretCodec,
 	resolver integration.RouteResolver,
+	codeMapLoader integration.CodeMapLoader,
 	sources datasource.Registry,
 	cfg *config.IntegrationConfig,
 ) *Invoker {
 	return &Invoker{
-		db:        db,
-		engine:    engine,
-		resolver:  resolver,
-		cfg:       cfg,
-		programs:  definition.NewProgramCache(definition.CompileScript),
-		envelopes: newEnvelopePrograms(),
-		schemas:   newSchemaCache(),
-		codeMaps:  definition.NewCodeMapIndexCache(),
-		clients:   newClientFactory(registry, codec, cfg.EffectiveMaxResponseBody()),
-		databases: newSystemDatabases(sources, codec),
-		responses: newResponseCache(),
-		stats:     newStatsRecorder(),
-		recorder:  newLogRecorder(db, cfg),
-		capturer:  newCapturer(&cfg.Log),
-		codec:     codec,
+		db:            db,
+		engine:        engine,
+		resolver:      resolver,
+		codeMapLoader: codeMapLoader,
+		cfg:           cfg,
+		programs:      definition.NewProgramCache(definition.CompileScript),
+		envelopes:     newEnvelopePrograms(),
+		schemas:       newSchemaCache(),
+		codeMaps:      definition.NewCodeMapIndexCache(),
+		clients:       newClientFactory(registry, codec, cfg.EffectiveMaxResponseBody()),
+		databases:     newSystemDatabases(sources, codec),
+		responses:     newResponseCache(),
+		stats:         newStatsRecorder(),
+		recorder:      newLogRecorder(db, cfg),
+		capturer:      newCapturer(&cfg.Log),
+		codec:         codec,
 	}
 }
 
@@ -279,7 +282,7 @@ func (inv *Invoker) newRuntime(ctx context.Context, e *execution) (*js.Runtime, 
 	// The codes library is always on: code translation needs no transport of
 	// its own, and both flanks of an outbound run (building the request,
 	// interpreting the response) may translate values.
-	libs := []js.Lib{newErrorsLib(), newCodesLib(inv.db, e.system, inv.codeMaps)}
+	libs := []js.Lib{newErrorsLib(), newCodesLib(inv.codeMapLoader, e.system, inv.codeMaps)}
 
 	if e.system.BaseURL != "" {
 		client, err := inv.clients.ClientFor(e.system)

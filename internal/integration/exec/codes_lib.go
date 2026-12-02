@@ -1,13 +1,12 @@
 package exec
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/coldsmirk/vef-framework-go/integration"
+	"github.com/coldsmirk/vef-framework-go/internal/integration/codemap"
 	"github.com/coldsmirk/vef-framework-go/internal/integration/definition"
 	"github.com/coldsmirk/vef-framework-go/js"
-	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/result"
 )
 
@@ -25,16 +24,16 @@ const codesLibName = "codes"
 // lookup. Loaded maps are memoized per execution (one run sees one snapshot),
 // compiled lookup indexes are shared across executions by content hash.
 type codesLib struct {
-	db      orm.DB
+	loader  integration.CodeMapLoader
 	system  *integration.System
 	indexes *definition.CodeMapIndexCache
 	loaded  map[string]*definition.CodeMapIndex
 }
 
-// newCodesLib builds the codes library scoped to system, sharing the
-// invoker-wide compiled-index cache.
-func newCodesLib(db orm.DB, system *integration.System, indexes *definition.CodeMapIndexCache) js.Lib {
-	return &codesLib{db: db, system: system, indexes: indexes, loaded: map[string]*definition.CodeMapIndex{}}
+// newCodesLib builds the codes library scoped to system, reading maps through
+// loader and sharing the invoker-wide compiled-index cache.
+func newCodesLib(loader integration.CodeMapLoader, system *integration.System, indexes *definition.CodeMapIndexCache) js.Lib {
+	return &codesLib{loader: loader, system: system, indexes: indexes, loaded: map[string]*definition.CodeMapIndex{}}
 }
 
 func (*codesLib) Name() string {
@@ -78,7 +77,7 @@ func (l *codesLib) translate(rt *js.Runtime, codeSet string, value any, opts []m
 		return nil, err
 	}
 
-	key, err := definition.NormalizeCodeValue(value)
+	key, err := codemap.Normalize(value)
 	if err != nil {
 		return nil, fmt.Errorf("codes: %w", err)
 	}
@@ -100,31 +99,24 @@ func (l *codesLib) translate(rt *js.Runtime, codeSet string, value any, opts []m
 }
 
 // index resolves the code set's compiled lookup index: the per-execution memo
-// first, then the shared content-hash cache over a fresh row read — saves are
-// live on the next invocation while one run stays consistent.
+// first, then the shared content-hash cache over a fresh load from the
+// configured CodeMapLoader — saves are live on the next invocation while one
+// run stays consistent.
 func (l *codesLib) index(rt *js.Runtime, codeSet string) (*definition.CodeMapIndex, error) {
 	if idx, ok := l.loaded[codeSet]; ok {
 		return idx, nil
 	}
 
-	m := new(integration.CodeMap)
-
-	err := l.db.NewSelect().
-		Model(m).
-		Where(func(cb orm.ConditionBuilder) {
-			cb.Equals("system_id", l.system.ID).
-				Equals("code_set", codeSet)
-		}).
-		Scan(rt.Context())
+	m, err := l.loader.Load(rt.Context(), l.system, codeSet)
 	if err != nil {
-		if errors.Is(err, result.ErrRecordNotFound) {
-			return nil, &codeMapError{apiErr: integration.ErrMissingCodeMap(codeSet)}
+		if apiErr, ok := asCodeMapAPIError(err); ok {
+			return nil, &codeMapError{apiErr: apiErr}
 		}
 
 		return nil, err
 	}
 
-	if !m.IsEnabled {
+	if m == nil {
 		return nil, &codeMapError{apiErr: integration.ErrMissingCodeMap(codeSet)}
 	}
 
@@ -136,6 +128,24 @@ func (l *codesLib) index(rt *js.Runtime, codeSet string) (*definition.CodeMapInd
 	l.loaded[codeSet] = idx
 
 	return idx, nil
+}
+
+// asCodeMapAPIError extracts the code-map API errors a loader can report
+// (missing or invalid) by business code, so a custom loader's answer
+// classifies as a configuration fault while unrelated errors propagate
+// unchanged.
+func asCodeMapAPIError(err error) (result.Error, bool) {
+	apiErr, ok := result.AsErr(err)
+	if !ok {
+		return result.Error{}, false
+	}
+
+	switch apiErr.Code {
+	case integration.ErrCodeMissingCodeMap, integration.ErrCodeInvalidCodeMap:
+		return apiErr, true
+	default:
+		return result.Error{}, false
+	}
 }
 
 // unmappedOverride is a per-call unmapped policy override parsed from the

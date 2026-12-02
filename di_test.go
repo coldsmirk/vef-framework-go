@@ -2,15 +2,22 @@ package vef
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
 	"github.com/coldsmirk/vef-framework-go/app"
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/config"
+	"github.com/coldsmirk/vef-framework-go/integration"
 	iapp "github.com/coldsmirk/vef-framework-go/internal/app"
+	"github.com/coldsmirk/vef-framework-go/internal/apptest"
+	iexec "github.com/coldsmirk/vef-framework-go/internal/integration/exec"
+	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/security"
 )
 
@@ -168,4 +175,185 @@ func TestProvideApprovalResolversReachTheirGroups(t *testing.T) {
 	require.Len(t, collected.Initiators, 1, "A host initiator resolver must reach the group the composite assembles from")
 	require.Equal(t, approval.InitiatorKind("ward_supervisor"), collected.Initiators[0].Describe().Kind,
 		"The collected initiator resolver should be the one that was registered")
+}
+
+// HostCodeMapLoader is shaped like an application's own code-map loader,
+// serving translation tables outside itg_code_map and recording what the
+// framework asked it to load.
+type HostCodeMapLoader struct {
+	mu           sync.Mutex
+	maps         map[string]*integration.CodeMap
+	seenSystemID string
+	seenCodeSets []string
+}
+
+func (l *HostCodeMapLoader) Load(_ context.Context, system *integration.System, codeSet string) (*integration.CodeMap, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if system != nil {
+		l.seenSystemID = system.ID
+	}
+
+	l.seenCodeSets = append(l.seenCodeSets, codeSet)
+
+	if m, ok := l.maps[codeSet]; ok {
+		return m, nil
+	}
+
+	return nil, integration.ErrMissingCodeMap(codeSet)
+}
+
+func (l *HostCodeMapLoader) snapshot() (systemID string, codeSets []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	copied := make([]string, len(l.seenCodeSets))
+	copy(copied, l.seenCodeSets)
+
+	return l.seenSystemID, copied
+}
+
+// TestProvideIntegrationCodeMapLoader pins the end-to-end DI override chain:
+// replacing the default itg_code_map loader through the public helper must
+// reach the codes library in both outbound and inbound execution paths, winning
+// over any row present in itg_code_map.
+func TestProvideIntegrationCodeMapLoader(t *testing.T) {
+	type inboundPayload struct {
+		Gender string `json:"gender"`
+	}
+
+	type inboundAck struct {
+		Accepted bool `json:"accepted"`
+	}
+
+	loader := &HostCodeMapLoader{
+		maps: map[string]*integration.CodeMap{
+			"gender": {
+				CodeSet: "gender",
+				Entries: []integration.CodeMapEntry{
+					{Canonical: "1", External: "HOST_M", ExternalAliases: []any{"HOST_MALE"}},
+				},
+			},
+		},
+	}
+
+	var (
+		db              orm.DB
+		invoker         integration.Invoker
+		concreteInvoker *iexec.Invoker
+		receiver        *iexec.Receiver
+		seenGender      string
+	)
+
+	_, cleanup := apptest.NewTestApp(t,
+		fx.Replace(&config.IntegrationConfig{AutoMigrate: true}),
+		IntegrationModule,
+		ProvideIntegrationCodeMapLoader(func(injectedDB orm.DB) integration.CodeMapLoader {
+			require.NotNil(t, injectedDB, "a decorated CodeMapLoader constructor should receive graph dependencies")
+
+			return loader
+		}),
+		ProvideIntegrationInboundHandler(func() integration.InboundHandler {
+			return integration.NewInboundHandler("codes.override_in", func(_ context.Context, in inboundPayload) (inboundAck, error) {
+				seenGender = in.Gender
+
+				return inboundAck{Accepted: true}, nil
+			})
+		}),
+		fx.Populate(&db, &invoker, &concreteInvoker, &receiver),
+	)
+	t.Cleanup(cleanup)
+
+	ctx := t.Context()
+
+	system := &integration.System{
+		Code:        "his-override",
+		Name:        "HIS Override",
+		InboundAuth: &integration.InboundAuthConfig{Scheme: "none"},
+		IsEnabled:   true,
+	}
+	_, err := db.NewInsert().Model(system).Exec(ctx)
+	require.NoError(t, err, "system seed should insert")
+
+	// Seed a conflicting table row to prove the host loader replaced the
+	// default table loader rather than running only on table misses.
+	tableRow := &integration.CodeMap{
+		SystemID:  system.ID,
+		CodeSet:   "gender",
+		Name:      "Table Gender",
+		Entries:   []integration.CodeMapEntry{{Canonical: "1", External: "TABLE_M"}},
+		IsEnabled: true,
+	}
+	_, err = db.NewInsert().Model(tableRow).Exec(ctx)
+	require.NoError(t, err, "conflicting table code map seed should insert")
+
+	outContract := &integration.Contract{Code: "codes.override_out", Name: "Override Out", IsEnabled: true}
+	_, err = db.NewInsert().Model(outContract).Exec(ctx)
+	require.NoError(t, err, "outbound contract seed should insert")
+
+	outAdapter := &integration.Adapter{
+		SystemID:   system.ID,
+		ContractID: outContract.ID,
+		Direction:  integration.DirectionOutbound,
+		Script:     `return { out: codes.toExternal('gender', '1'), in: codes.toCanonical('gender', 'HOST_MALE') }`,
+		IsEnabled:  true,
+	}
+	_, err = db.NewInsert().Model(outAdapter).Exec(ctx)
+	require.NoError(t, err, "outbound adapter seed should insert")
+
+	inContract := &integration.Contract{Code: "codes.override_in", Name: "Override In", IsEnabled: true}
+	_, err = db.NewInsert().Model(inContract).Exec(ctx)
+	require.NoError(t, err, "inbound contract seed should insert")
+
+	inAdapter := &integration.Adapter{
+		SystemID:   system.ID,
+		ContractID: inContract.ID,
+		Direction:  integration.DirectionInbound,
+		Script: `
+const payload = JSON.parse(request.body)
+const ack = dispatch({ gender: codes.toCanonical('gender', payload.sex) })
+return { accepted: ack.accepted, sex: codes.toExternal('gender', '1') }`,
+		IsEnabled: true,
+	}
+	_, err = db.NewInsert().Model(inAdapter).Exec(ctx)
+	require.NoError(t, err, "inbound adapter seed should insert")
+
+	t.Run("OutboundInvokeUsesHostLoader", func(t *testing.T) {
+		res, err := invoker.Invoke(ctx, "codes.override_out", nil, integration.WithSystem(system.Code))
+		require.NoError(t, err, "outbound invoke should succeed using the host loader")
+
+		out, ok := res.Output().(map[string]any)
+		require.True(t, ok, "outbound output should be an object")
+		assert.Equal(t, "HOST_M", out["out"], "outbound toExternal must use the host loader instead of itg_code_map")
+		assert.Equal(t, "1", out["in"], "outbound toCanonical must honor aliases from the host loader")
+
+		seenSystemID, seenSets := loader.snapshot()
+		assert.Equal(t, system.ID, seenSystemID, "loader should receive the invoked system")
+		assert.Contains(t, seenSets, "gender", "loader should be queried for the requested code set")
+	})
+
+	t.Run("OutboundDryRunUsesHostLoader", func(t *testing.T) {
+		dry := concreteInvoker.DryRun(ctx, outContract, system, `return codes.toExternal('gender', '1')`, nil)
+		require.Empty(t, dry.Error, "outbound dry run should succeed using the host loader")
+		assert.Equal(t, "HOST_M", dry.Output, "outbound dry run must use the host loader")
+	})
+
+	t.Run("InboundReceiveUsesHostLoader", func(t *testing.T) {
+		reply, err := receiver.Receive(ctx, &integration.InboundRequest{
+			Protocol:     "http",
+			Method:       "POST",
+			Path:         "/integration/inbound/his-override/codes.override_in",
+			SystemCode:   system.Code,
+			ContractCode: inContract.Code,
+			Body:         []byte(`{"sex":"HOST_MALE"}`),
+		})
+		require.NoError(t, err, "inbound receive should succeed using the host loader")
+
+		replyMap, ok := reply.(map[string]any)
+		require.True(t, ok, "inbound reply should export as a map")
+		assert.Equal(t, true, replyMap["accepted"], "inbound handler acknowledgement should reach the reply")
+		assert.Equal(t, "HOST_M", replyMap["sex"], "inbound reply should translate through the host loader")
+		assert.Equal(t, "1", seenGender, "inbound handler should receive the canonical value translated by the host loader")
+	})
 }

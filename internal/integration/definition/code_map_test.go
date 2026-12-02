@@ -1,7 +1,6 @@
 package definition
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,7 +9,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/integration"
 )
 
-// validCodeMap builds a well-formed map the invalid cases mutate.
+// validCodeMap builds a well-formed map for index and cache tests.
 func validCodeMap() *integration.CodeMap {
 	return &integration.CodeMap{
 		SystemID: "sys-1",
@@ -21,156 +20,6 @@ func validCodeMap() *integration.CodeMap {
 			{Canonical: "2", External: "F"},
 			{Canonical: "0", External: "U", CanonicalAliases: []any{"9"}},
 		},
-	}
-}
-
-func TestNormalizeCodeValue(t *testing.T) {
-	tests := []struct {
-		name    string
-		value   any
-		want    string
-		wantErr bool
-	}{
-		{name: "String", value: "M", want: "M"},
-		{name: "EmptyStringRejected", value: "", wantErr: true},
-		{name: "BoolTrue", value: true, want: "true"},
-		{name: "BoolFalse", value: false, want: "false"},
-		{name: "IntegralFloat", value: float64(1), want: "1"},
-		{name: "FractionalFloat", value: 1.5, want: "1.5"},
-		{name: "Int64", value: int64(7), want: "7"},
-		{name: "NilRejected", value: nil, wantErr: true},
-		{name: "ObjectRejected", value: map[string]any{"a": 1}, wantErr: true},
-		{name: "ArrayRejected", value: []any{"a"}, wantErr: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := NormalizeCodeValue(tt.value)
-			if tt.wantErr {
-				require.Error(t, err, "normalization should reject the value")
-
-				return
-			}
-
-			require.NoError(t, err, "normalization should accept the value")
-			assert.Equal(t, tt.want, got, "normalized form should match")
-		})
-	}
-}
-
-func TestValidateCodeMap(t *testing.T) {
-	tests := []struct {
-		name    string
-		mutate  func(m *integration.CodeMap)
-		wantErr bool
-	}{
-		{name: "Valid", mutate: func(*integration.CodeMap) {}},
-		{name: "EmptyEntriesAllowed", mutate: func(m *integration.CodeMap) { m.Entries = nil }},
-		{name: "DottedAndDashedCodeSet", mutate: func(m *integration.CodeMap) { m.CodeSet = "his.gender-x_1" }},
-		{
-			name: "FallbackPolicyWithBothValues",
-			mutate: func(m *integration.CodeMap) {
-				m.OnUnmapped = integration.UnmappedPolicyFallback
-				m.FallbackCanonical = "0"
-				m.FallbackExternal = "U"
-			},
-		},
-		{name: "EmptyCodeSetRejected", mutate: func(m *integration.CodeMap) { m.CodeSet = "" }, wantErr: true},
-		{name: "EdgeDashCodeSetRejected", mutate: func(m *integration.CodeMap) { m.CodeSet = "gender-" }, wantErr: true},
-		{name: "WhitespaceCodeSetRejected", mutate: func(m *integration.CodeMap) { m.CodeSet = "gen der" }, wantErr: true},
-		{
-			name:    "OverlongCodeSetRejected",
-			mutate:  func(m *integration.CodeMap) { m.CodeSet = strings.Repeat("a", 129) },
-			wantErr: true,
-		},
-		{name: "UnknownPolicyRejected", mutate: func(m *integration.CodeMap) { m.OnUnmapped = "ignore" }, wantErr: true},
-		{
-			name: "FallbackPolicyMissingValueRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.OnUnmapped = integration.UnmappedPolicyFallback
-				m.FallbackCanonical = "0"
-			},
-			wantErr: true,
-		},
-		{
-			name: "FallbackValuesWithoutPolicyRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.OnUnmapped = integration.UnmappedPolicyReject
-				m.FallbackExternal = "U"
-			},
-			wantErr: true,
-		},
-		{
-			name: "NonScalarFallbackRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.OnUnmapped = integration.UnmappedPolicyFallback
-				m.FallbackCanonical = map[string]any{"v": 1}
-				m.FallbackExternal = "U"
-			},
-			wantErr: true,
-		},
-		{
-			name: "DuplicateCanonicalPrimaryRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.Entries = append(m.Entries, integration.CodeMapEntry{Canonical: "1", External: "X"})
-			},
-			wantErr: true,
-		},
-		{
-			name: "AliasCollidingWithPrimaryRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.Entries = append(m.Entries, integration.CodeMapEntry{
-					Canonical: "3", External: "X", CanonicalAliases: []any{"1"},
-				})
-			},
-			wantErr: true,
-		},
-		{
-			name: "CrossTypeCollisionRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.Entries = append(m.Entries, integration.CodeMapEntry{Canonical: float64(1), External: "X"})
-			},
-			wantErr: true,
-		},
-		{
-			name: "NilCanonicalRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.Entries = append(m.Entries, integration.CodeMapEntry{External: "X"})
-			},
-			wantErr: true,
-		},
-		{
-			name: "EmptyExternalRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.Entries = append(m.Entries, integration.CodeMapEntry{Canonical: "3", External: ""})
-			},
-			wantErr: true,
-		},
-		{
-			name: "NonScalarAliasRejected",
-			mutate: func(m *integration.CodeMap) {
-				m.Entries = append(m.Entries, integration.CodeMapEntry{
-					Canonical: "3", External: "X", ExternalAliases: []any{[]any{"nested"}},
-				})
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			m := validCodeMap()
-			tt.mutate(m)
-
-			err := ValidateCodeMap(m)
-			if tt.wantErr {
-				require.ErrorIs(t, err, integration.ErrInvalidCodeMap(""), "validation should reject with the invalid-code-map error")
-
-				return
-			}
-
-			require.NoError(t, err, "validation should accept the map")
-		})
 	}
 }
 

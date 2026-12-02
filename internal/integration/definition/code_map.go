@@ -2,98 +2,16 @@ package definition
 
 import (
 	"encoding/json"
-	"fmt"
-	"regexp"
-	"strconv"
 
 	"github.com/coldsmirk/vef-framework-go/hashx"
 	"github.com/coldsmirk/vef-framework-go/integration"
+	"github.com/coldsmirk/vef-framework-go/internal/integration/codemap"
 	"github.com/coldsmirk/vef-framework-go/internal/integration/lru"
 )
-
-// codeSetPattern bounds code set identifiers to a script- and tag-friendly
-// charset: alphanumeric edges with _.- in between.
-var codeSetPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$`)
-
-// maxCodeSetLength matches the code_set column width.
-const maxCodeSetLength = 128
 
 // codeMapCacheCapacity bounds the compiled lookup index cache; maps beyond it
 // evict least recently used and rebuild on next use.
 const codeMapCacheCapacity = 256
-
-// ValidateCodeMap rejects a code map whose identifier, unmapped policy, or
-// entries would make lookups fail or turn non-deterministic at runtime.
-// Building the lookup index is the entry validation: it normalizes every
-// value and rejects per-side collisions.
-func ValidateCodeMap(m *integration.CodeMap) error {
-	if len(m.CodeSet) > maxCodeSetLength || !codeSetPattern.MatchString(m.CodeSet) {
-		return integration.ErrInvalidCodeMap("code set must match ^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$ with at most 128 characters")
-	}
-
-	if !m.OnUnmapped.IsValid() {
-		return integration.ErrInvalidCodeMap(fmt.Sprintf("unknown unmapped policy %q", m.OnUnmapped))
-	}
-
-	if err := validateFallbacks(m); err != nil {
-		return err
-	}
-
-	if _, err := BuildCodeMapIndex(m); err != nil {
-		return integration.ErrInvalidCodeMap(err.Error())
-	}
-
-	return nil
-}
-
-// validateFallbacks ties the fallback values to the fallback policy: the
-// policy requires both sides (each direction needs a defined result), any
-// other policy must not carry them (they would be dead configuration).
-func validateFallbacks(m *integration.CodeMap) error {
-	if m.OnUnmapped == integration.UnmappedPolicyFallback {
-		if m.FallbackCanonical == nil || m.FallbackExternal == nil {
-			return integration.ErrInvalidCodeMap("the fallback policy requires both fallback values")
-		}
-
-		for _, fallback := range []any{m.FallbackCanonical, m.FallbackExternal} {
-			if _, err := NormalizeCodeValue(fallback); err != nil {
-				return integration.ErrInvalidCodeMap(fmt.Sprintf("fallback value: %v", err))
-			}
-		}
-
-		return nil
-	}
-
-	if m.FallbackCanonical != nil || m.FallbackExternal != nil {
-		return integration.ErrInvalidCodeMap("fallback values require the fallback policy")
-	}
-
-	return nil
-}
-
-// NormalizeCodeValue folds a JSON scalar into the canonical string form
-// lookups compare by, so 1 (number) and "1" (string) address the same entry
-// regardless of how the value arrived (jsonb, API JSON, or a script value —
-// goja exports integral numbers as int64).
-func NormalizeCodeValue(v any) (string, error) {
-	switch value := v.(type) {
-	case string:
-		if value == "" {
-			return "", ErrEmptyCodeValue
-		}
-
-		return value, nil
-
-	case bool:
-		return strconv.FormatBool(value), nil
-	case float64:
-		return strconv.FormatFloat(value, 'f', -1, 64), nil
-	case int64:
-		return strconv.FormatInt(value, 10), nil
-	default:
-		return "", fmt.Errorf("%w, got %T", ErrNonScalarCodeValue, v)
-	}
-}
 
 // CodeMapIndex is a code map compiled for constant-time bidirectional lookup:
 // each side's primary and aliases fold into one normalized-string key space
@@ -111,45 +29,23 @@ type CodeMapIndex struct {
 // rejecting non-scalar values and per-side collisions — a value reachable
 // through two entries would make lookups order-dependent.
 func BuildCodeMapIndex(m *integration.CodeMap) (*CodeMapIndex, error) {
-	idx := &CodeMapIndex{
+	builder := codemap.NewBuilder(len(m.Entries))
+	for i, entry := range m.Entries {
+		if err := builder.Add(i, entry.Canonical, entry.External, entry.CanonicalAliases, entry.ExternalAliases); err != nil {
+			return nil, err
+		}
+	}
+
+	external, canonical := builder.Tables()
+
+	return &CodeMapIndex{
 		entries:           m.Entries,
 		policy:            m.OnUnmapped,
 		fallbackCanonical: m.FallbackCanonical,
 		fallbackExternal:  m.FallbackExternal,
-		external:          make(map[string]any),
-		canonical:         make(map[string]any),
-	}
-
-	for i, entry := range m.Entries {
-		if err := indexSide(idx.external, entry.External, entry.Canonical, entry.CanonicalAliases); err != nil {
-			return nil, fmt.Errorf("entry %d canonical side: %w", i+1, err)
-		}
-
-		if err := indexSide(idx.canonical, entry.Canonical, entry.External, entry.ExternalAliases); err != nil {
-			return nil, fmt.Errorf("entry %d external side: %w", i+1, err)
-		}
-	}
-
-	return idx, nil
-}
-
-// indexSide folds one side's primary and aliases into the lookup table that
-// yields target for each of them.
-func indexSide(table map[string]any, target, primary any, aliases []any) error {
-	for _, value := range append([]any{primary}, aliases...) {
-		key, err := NormalizeCodeValue(value)
-		if err != nil {
-			return err
-		}
-
-		if _, exists := table[key]; exists {
-			return fmt.Errorf("%w: %q", ErrDuplicateCodeValue, key)
-		}
-
-		table[key] = target
-	}
-
-	return nil
+		external:          external,
+		canonical:         canonical,
+	}, nil
 }
 
 // ExternalFor returns the external primary value the normalized canonical-side
