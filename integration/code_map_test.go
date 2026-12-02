@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/coldsmirk/vef-framework-go/internal/integration/codemap"
 )
 
 // validCodeMap builds a well-formed bidirectional map the test cases mutate.
@@ -40,6 +42,18 @@ func TestCodeMapDirectionIsValid(t *testing.T) {
 	assert.False(t, CodeMapDirection("").IsValid(), "empty direction should be invalid")
 	assert.False(t, CodeMapDirection("toExternal").IsValid(), "JS spelling should not be a Go CodeMapDirection")
 	assert.False(t, CodeMapDirection("both").IsValid(), "unknown direction should be invalid")
+}
+
+// TestCodeMapVocabularyMatchesEngine pins the copy of the direction and policy
+// vocabulary the internal codemap engine keeps to break the import cycle: a
+// value added or renamed here without the engine would pass the public IsValid
+// checks yet fail every validation and lookup as unknown.
+func TestCodeMapVocabularyMatchesEngine(t *testing.T) {
+	assert.Equal(t, codemap.DirectionToExternal, string(CodeMapToExternal), "the engine should spell to_external like the public direction")
+	assert.Equal(t, codemap.DirectionToCanonical, string(CodeMapToCanonical), "the engine should spell to_canonical like the public direction")
+	assert.Equal(t, codemap.PolicyReject, string(UnmappedPolicyReject), "the engine should spell reject like the public policy")
+	assert.Equal(t, codemap.PolicyPassthrough, string(UnmappedPolicyPassthrough), "the engine should spell passthrough like the public policy")
+	assert.Equal(t, codemap.PolicyFallback, string(UnmappedPolicyFallback), "the engine should spell fallback like the public policy")
 }
 
 func TestValidateCodeMap(t *testing.T) {
