@@ -40,6 +40,10 @@ func (e *upstreamError) Error() string {
 // object, an empty object, several keys, a non-true flag, or an unknown key.
 var ErrInvalidCodesOption = errors.New("codes: invalid options")
 
+// ErrInvalidCodesDirection rejects a missing, non-string, or unknown direction
+// argument passed to codes.entries.
+var ErrInvalidCodesDirection = errors.New("codes: invalid direction")
+
 // codeMapError marks a code map fault raised by the codes library — a missing
 // or disabled map, an unmapped value under the reject policy, or a stored map
 // that no longer builds. It classifies as a configuration failure: the fix is

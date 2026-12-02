@@ -51,33 +51,38 @@ func TestTableCodeMapLoader(t *testing.T) {
 
 	loader := NewTableCodeMapLoader(db)
 
-	t.Run("EnabledMapLoads", func(t *testing.T) {
-		got, err := loader.Load(ctx, systemA, "gender")
-		require.NoError(t, err, "an enabled map should load")
-		assert.Equal(t, enabled.ID, got.ID, "the stored row should be returned")
-		assert.Equal(t, enabled.Entries, got.Entries, "entries should round-trip intact")
-		assert.Equal(t, integration.UnmappedPolicyFallback, got.OnUnmapped, "policy should round-trip intact")
-		assert.Equal(t, "0", got.FallbackCanonical, "canonical fallback should round-trip intact")
-		assert.Equal(t, "U", got.FallbackExternal, "external fallback should round-trip intact")
+	t.Run("EnabledMapLoadsForBothDirections", func(t *testing.T) {
+		for _, direction := range []integration.CodeMapDirection{
+			integration.CodeMapToExternal,
+			integration.CodeMapToCanonical,
+		} {
+			got, err := loader.Load(ctx, systemA, "gender", direction)
+			require.NoError(t, err, "an enabled map should load for %s", direction)
+			assert.Equal(t, enabled.ID, got.ID, "the stored row should be returned for %s", direction)
+			assert.Equal(t, enabled.Entries, got.Entries, "entries should round-trip intact")
+			assert.Equal(t, integration.UnmappedPolicyFallback, got.OnUnmapped, "policy should round-trip intact")
+			assert.Equal(t, "0", got.FallbackCanonical, "canonical fallback should round-trip intact")
+			assert.Equal(t, "U", got.FallbackExternal, "external fallback should round-trip intact")
+		}
 	})
 
 	t.Run("DisabledMapFailsAsMissing", func(t *testing.T) {
-		_, err := loader.Load(ctx, systemA, "marital")
+		_, err := loader.Load(ctx, systemA, "marital", integration.CodeMapToExternal)
 		require.ErrorIs(t, err, integration.ErrMissingCodeMap("marital"), "a disabled map must fail with ErrMissingCodeMap")
 	})
 
 	t.Run("AbsentMapFailsAsMissing", func(t *testing.T) {
-		_, err := loader.Load(ctx, systemA, "unknown")
+		_, err := loader.Load(ctx, systemA, "unknown", integration.CodeMapToCanonical)
 		require.ErrorIs(t, err, integration.ErrMissingCodeMap("unknown"), "an absent code set must fail with ErrMissingCodeMap")
 	})
 
 	t.Run("OtherSystemMapIsIsolated", func(t *testing.T) {
-		_, err := loader.Load(ctx, systemB, "gender")
+		_, err := loader.Load(ctx, systemB, "gender", integration.CodeMapToExternal)
 		require.ErrorIs(t, err, integration.ErrMissingCodeMap("gender"), "code maps must be scoped to the requested system")
 	})
 
 	t.Run("NilSystemFailsAsMissing", func(t *testing.T) {
-		_, err := loader.Load(ctx, nil, "gender")
+		_, err := loader.Load(ctx, nil, "gender", integration.CodeMapToCanonical)
 		require.ErrorIs(t, err, integration.ErrMissingCodeMap("gender"), "a nil system must fail with ErrMissingCodeMap")
 	})
 }

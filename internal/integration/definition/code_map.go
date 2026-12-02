@@ -13,53 +13,56 @@ import (
 // evict least recently used and rebuild on next use.
 const codeMapCacheCapacity = 256
 
-// CodeMapIndex is a code map compiled for constant-time bidirectional lookup:
-// each side's primary and aliases fold into one normalized-string key space
-// pointing at the opposite side's primary value.
+// CodeMapIndex is a single-direction code map compiled for constant-time
+// lookup: the matched side's primary and aliases fold into one
+// normalized-string key space pointing at the emitted side's primary value,
+// paired with that direction's unmapped policy and fallback.
 type CodeMapIndex struct {
-	entries           []integration.CodeMapEntry
-	policy            integration.UnmappedPolicy
-	fallbackCanonical any
-	fallbackExternal  any
-	external          map[string]any
-	canonical         map[string]any
+	entries  []integration.CodeMapEntry
+	policy   integration.UnmappedPolicy
+	fallback any
+	lookup   map[string]any
 }
 
-// BuildCodeMapIndex compiles m's entries into the bidirectional lookup index,
-// rejecting non-scalar values and per-side collisions — a value reachable
-// through two entries would make lookups order-dependent.
-func BuildCodeMapIndex(m *integration.CodeMap) (*CodeMapIndex, error) {
-	builder := codemap.NewBuilder(len(m.Entries))
+// BuildCodeMapIndex compiles m for direction through the same per-direction
+// content rules ValidateCodeMap enforces, skipping only the save-time code-set
+// identifier check.
+func BuildCodeMapIndex(m *integration.CodeMap, direction integration.CodeMapDirection) (*CodeMapIndex, error) {
+	if m == nil {
+		return nil, codemap.ErrNilCodeMap
+	}
+
+	builder, err := codemap.NewBuilder(codemap.Spec{
+		Direction:         string(direction),
+		OnUnmapped:        string(m.OnUnmapped),
+		FallbackCanonical: m.FallbackCanonical,
+		FallbackExternal:  m.FallbackExternal,
+		Capacity:          len(m.Entries),
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	for i, entry := range m.Entries {
 		if err := builder.Add(i, entry.Canonical, entry.External, entry.CanonicalAliases, entry.ExternalAliases); err != nil {
 			return nil, err
 		}
 	}
 
-	external, canonical := builder.Tables()
+	policy, fallback, lookup := builder.Result()
 
 	return &CodeMapIndex{
-		entries:           m.Entries,
-		policy:            m.OnUnmapped,
-		fallbackCanonical: m.FallbackCanonical,
-		fallbackExternal:  m.FallbackExternal,
-		external:          external,
-		canonical:         canonical,
+		entries:  m.Entries,
+		policy:   integration.UnmappedPolicy(policy),
+		fallback: fallback,
+		lookup:   lookup,
 	}, nil
 }
 
-// ExternalFor returns the external primary value the normalized canonical-side
-// key maps to.
-func (idx *CodeMapIndex) ExternalFor(key string) (any, bool) {
-	value, ok := idx.external[key]
-
-	return value, ok
-}
-
-// CanonicalFor returns the canonical primary value the normalized
-// external-side key maps to.
-func (idx *CodeMapIndex) CanonicalFor(key string) (any, bool) {
-	value, ok := idx.canonical[key]
+// Lookup returns the emitted primary value the normalized matched-side key maps
+// to.
+func (idx *CodeMapIndex) Lookup(key string) (any, bool) {
+	value, ok := idx.lookup[key]
 
 	return value, ok
 }
@@ -69,29 +72,20 @@ func (idx *CodeMapIndex) Entries() []integration.CodeMapEntry {
 	return idx.entries
 }
 
-// Policy returns the map's unmapped policy, an empty value resolved to reject
-// (fail closed).
+// Policy returns the map's resolved unmapped policy (an empty policy on the
+// source map resolves to reject at build time).
 func (idx *CodeMapIndex) Policy() integration.UnmappedPolicy {
-	if idx.policy == "" {
-		return integration.UnmappedPolicyReject
-	}
-
 	return idx.policy
 }
 
-// FallbackCanonical returns the fallback value for the canonical side.
-func (idx *CodeMapIndex) FallbackCanonical() any {
-	return idx.fallbackCanonical
+// Fallback returns the fallback value configured for this index's direction.
+func (idx *CodeMapIndex) Fallback() any {
+	return idx.fallback
 }
 
-// FallbackExternal returns the fallback value for the external side.
-func (idx *CodeMapIndex) FallbackExternal() any {
-	return idx.fallbackExternal
-}
-
-// CodeMapIndexCache caches compiled lookup indexes keyed by the content that
-// affects lookup semantics, so editing a code map invalidates its entry
-// implicitly and unchanged maps never rebuild.
+// CodeMapIndexCache caches compiled directional lookup indexes keyed by the
+// direction and the content that affects its lookup semantics, so editing a
+// code map invalidates its entry implicitly and unchanged maps never rebuild.
 type CodeMapIndexCache struct {
 	cache *lru.Synced[*CodeMapIndex]
 }
@@ -101,20 +95,35 @@ func NewCodeMapIndexCache() *CodeMapIndexCache {
 	return &CodeMapIndexCache{cache: lru.NewSynced[*CodeMapIndex](codeMapCacheCapacity)}
 }
 
-// Get returns the compiled index for m, building and caching it on first
-// sight.
-func (c *CodeMapIndexCache) Get(m *integration.CodeMap) (*CodeMapIndex, error) {
+// Get returns the compiled index for m in direction, building and caching it on
+// first sight.
+func (c *CodeMapIndexCache) Get(m *integration.CodeMap, direction integration.CodeMapDirection) (*CodeMapIndex, error) {
+	if m == nil {
+		return nil, codemap.ErrNilCodeMap
+	}
+
+	var fallback any
+
+	switch direction {
+	case integration.CodeMapToExternal:
+		fallback = m.FallbackExternal
+	case integration.CodeMapToCanonical:
+		fallback = m.FallbackCanonical
+	default:
+		return BuildCodeMapIndex(m, direction)
+	}
+
 	content, err := json.Marshal(struct {
-		Entries           []integration.CodeMapEntry `json:"entries"`
-		Policy            integration.UnmappedPolicy `json:"policy"`
-		FallbackCanonical any                        `json:"fallbackCanonical"`
-		FallbackExternal  any                        `json:"fallbackExternal"`
-	}{m.Entries, m.OnUnmapped, m.FallbackCanonical, m.FallbackExternal})
+		Direction integration.CodeMapDirection `json:"direction"`
+		Entries   []integration.CodeMapEntry   `json:"entries"`
+		Policy    integration.UnmappedPolicy   `json:"policy"`
+		Fallback  any                          `json:"fallback"`
+	}{direction, m.Entries, m.OnUnmapped, fallback})
 	if err != nil {
 		return nil, err
 	}
 
 	return c.cache.GetOrBuild(hashx.SHA256Bytes(content), func() (*CodeMapIndex, error) {
-		return BuildCodeMapIndex(m)
+		return BuildCodeMapIndex(m, direction)
 	})
 }

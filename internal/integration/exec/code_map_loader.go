@@ -9,8 +9,9 @@ import (
 )
 
 // tableCodeMapLoader is the default CodeMapLoader, backed by the itg_code_map
-// table. Only enabled rows are visible; a disabled row fails identically to an
-// absent one.
+// table. One bidirectional row answers both directions, so direction is
+// ignored; only enabled rows are visible, and a disabled row fails identically
+// to an absent one.
 type tableCodeMapLoader struct {
 	db orm.DB
 }
@@ -22,7 +23,7 @@ func NewTableCodeMapLoader(db orm.DB) integration.CodeMapLoader {
 	return &tableCodeMapLoader{db: db}
 }
 
-func (l *tableCodeMapLoader) Load(ctx context.Context, system *integration.System, codeSet string) (*integration.CodeMap, error) {
+func (l *tableCodeMapLoader) Load(ctx context.Context, system *integration.System, codeSet string, _ integration.CodeMapDirection) (*integration.CodeMap, error) {
 	if system == nil {
 		return nil, integration.ErrMissingCodeMap(codeSet)
 	}

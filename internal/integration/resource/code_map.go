@@ -106,15 +106,21 @@ func NewCodeMapResource(loader mold.CodeSetLoader, resolver mold.CodeSetResolver
 
 // sealCodeMap normalizes and validates a code map before persistence: an
 // omitted unmapped policy defaults to reject (fail closed), and the entries
-// must build a collision-free lookup index. An enumerable host catalog also
-// constrains the identifier to one of its registered code sets.
+// must build collision-free lookup indexes in both directions because one
+// itg_code_map row serves both toExternal and toCanonical. An enumerable host
+// catalog also constrains the identifier to one of its registered code sets.
 func sealCodeMap(ctx context.Context, inspector mold.CodeSetInspector, model *integration.CodeMap) error {
 	if model.OnUnmapped == "" {
 		model.OnUnmapped = integration.UnmappedPolicyReject
 	}
 
-	if err := integration.ValidateCodeMap(model); err != nil {
-		return err
+	for _, direction := range []integration.CodeMapDirection{
+		integration.CodeMapToExternal,
+		integration.CodeMapToCanonical,
+	} {
+		if err := integration.ValidateCodeMap(model, direction); err != nil {
+			return err
+		}
 	}
 
 	if inspector == nil {

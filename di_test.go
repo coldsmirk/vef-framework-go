@@ -177,50 +177,75 @@ func TestProvideApprovalResolversReachTheirGroups(t *testing.T) {
 		"The collected initiator resolver should be the one that was registered")
 }
 
-// HostCodeMapLoader is shaped like an application's own code-map loader,
-// serving translation tables outside itg_code_map and recording what the
-// framework asked it to load.
-type HostCodeMapLoader struct {
-	mu           sync.Mutex
-	maps         map[string]*integration.CodeMap
-	seenSystemID string
-	seenCodeSets []string
+// HostCodeMapKey addresses a host-stored code map by code set and direction.
+type HostCodeMapKey struct {
+	CodeSet   string
+	Direction integration.CodeMapDirection
 }
 
-func (l *HostCodeMapLoader) Load(_ context.Context, system *integration.System, codeSet string) (*integration.CodeMap, error) {
+// HostCodeMapCall records one invocation of HostCodeMapLoader.Load.
+type HostCodeMapCall struct {
+	SystemID  string
+	CodeSet   string
+	Direction integration.CodeMapDirection
+}
+
+// HostCodeMapLoader is shaped like an application's own per-direction code-map
+// loader, serving separate translation tables outside itg_code_map and
+// recording every (system, codeSet, direction) lookup the framework issues.
+type HostCodeMapLoader struct {
+	mu    sync.Mutex
+	maps  map[HostCodeMapKey]*integration.CodeMap
+	calls []HostCodeMapCall
+}
+
+func (l *HostCodeMapLoader) Load(_ context.Context, system *integration.System, codeSet string, direction integration.CodeMapDirection) (*integration.CodeMap, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	var systemID string
 	if system != nil {
-		l.seenSystemID = system.ID
+		systemID = system.ID
 	}
 
-	l.seenCodeSets = append(l.seenCodeSets, codeSet)
+	l.calls = append(l.calls, HostCodeMapCall{
+		SystemID:  systemID,
+		CodeSet:   codeSet,
+		Direction: direction,
+	})
 
-	if m, ok := l.maps[codeSet]; ok {
+	if m, ok := l.maps[HostCodeMapKey{CodeSet: codeSet, Direction: direction}]; ok {
 		return m, nil
 	}
 
 	return nil, integration.ErrMissingCodeMap(codeSet)
 }
 
-func (l *HostCodeMapLoader) snapshot() (systemID string, codeSets []string) {
+func (l *HostCodeMapLoader) reset() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	copied := make([]string, len(l.seenCodeSets))
-	copy(copied, l.seenCodeSets)
+	l.calls = nil
+}
 
-	return l.seenSystemID, copied
+func (l *HostCodeMapLoader) snapshot() []HostCodeMapCall {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	copied := make([]HostCodeMapCall, len(l.calls))
+	copy(copied, l.calls)
+
+	return copied
 }
 
 // TestProvideIntegrationCodeMapLoader pins the end-to-end DI override chain:
 // replacing the default itg_code_map loader through the public helper must
-// reach the codes library in both outbound and inbound execution paths, winning
-// over any row present in itg_code_map.
+// reach the codes library in both outbound and inbound execution paths with
+// the matching direction, winning over any row present in itg_code_map.
 func TestProvideIntegrationCodeMapLoader(t *testing.T) {
 	type inboundPayload struct {
-		Gender string `json:"gender"`
+		Gender     string `json:"gender"`
+		PaymentWay string `json:"paymentWay"`
 	}
 
 	type inboundAck struct {
@@ -228,11 +253,39 @@ func TestProvideIntegrationCodeMapLoader(t *testing.T) {
 	}
 
 	loader := &HostCodeMapLoader{
-		maps: map[string]*integration.CodeMap{
-			"gender": {
-				CodeSet: "gender",
+		maps: map[HostCodeMapKey]*integration.CodeMap{
+			{CodeSet: "common.gender", Direction: integration.CodeMapToCanonical}: {
+				CodeSet: "common.gender",
 				Entries: []integration.CodeMapEntry{
-					{Canonical: "1", External: "HOST_M", ExternalAliases: []any{"HOST_MALE"}},
+					{External: "1", Canonical: "M"},
+					{External: "2", Canonical: "F"},
+					{External: "3", Canonical: "U"},
+					{External: "9", Canonical: "U"},
+				},
+			},
+			{CodeSet: "common.gender", Direction: integration.CodeMapToExternal}: {
+				CodeSet: "common.gender",
+				Entries: []integration.CodeMapEntry{
+					{Canonical: "M", External: "1"},
+					{Canonical: "F", External: "2"},
+					{Canonical: "U", External: "3"},
+				},
+			},
+			{CodeSet: "mms.pat.payment_way", Direction: integration.CodeMapToCanonical}: {
+				CodeSet: "mms.pat.payment_way",
+				Entries: []integration.CodeMapEntry{
+					{External: "1", Canonical: "1.1"},
+					{External: "2", Canonical: "2.1"},
+					{External: "3", Canonical: "9"},
+					{External: "4", Canonical: "4"},
+					{External: "9", Canonical: "9"},
+				},
+			},
+			{CodeSet: "mms.pat.payment_way", Direction: integration.CodeMapToExternal}: {
+				CodeSet: "mms.pat.payment_way",
+				Entries: []integration.CodeMapEntry{
+					{Canonical: "4", External: "4"},
+					{Canonical: "9", External: "9"},
 				},
 			},
 		},
@@ -243,7 +296,7 @@ func TestProvideIntegrationCodeMapLoader(t *testing.T) {
 		invoker         integration.Invoker
 		concreteInvoker *iexec.Invoker
 		receiver        *iexec.Receiver
-		seenGender      string
+		seenInbound     inboundPayload
 	)
 
 	_, cleanup := apptest.NewTestApp(t,
@@ -256,7 +309,7 @@ func TestProvideIntegrationCodeMapLoader(t *testing.T) {
 		}),
 		ProvideIntegrationInboundHandler(func() integration.InboundHandler {
 			return integration.NewInboundHandler("codes.override_in", func(_ context.Context, in inboundPayload) (inboundAck, error) {
-				seenGender = in.Gender
+				seenInbound = in
 
 				return inboundAck{Accepted: true}, nil
 			})
@@ -280,9 +333,9 @@ func TestProvideIntegrationCodeMapLoader(t *testing.T) {
 	// default table loader rather than running only on table misses.
 	tableRow := &integration.CodeMap{
 		SystemID:  system.ID,
-		CodeSet:   "gender",
+		CodeSet:   "common.gender",
 		Name:      "Table Gender",
-		Entries:   []integration.CodeMapEntry{{Canonical: "1", External: "TABLE_M"}},
+		Entries:   []integration.CodeMapEntry{{Canonical: "U", External: "TABLE_U"}},
 		IsEnabled: true,
 	}
 	_, err = db.NewInsert().Model(tableRow).Exec(ctx)
@@ -296,11 +349,25 @@ func TestProvideIntegrationCodeMapLoader(t *testing.T) {
 		SystemID:   system.ID,
 		ContractID: outContract.ID,
 		Direction:  integration.DirectionOutbound,
-		Script:     `return { out: codes.toExternal('gender', '1'), in: codes.toCanonical('gender', 'HOST_MALE') }`,
+		Script:     `return { outGender: codes.toExternal('common.gender', 'U'), outPay: codes.toExternal('mms.pat.payment_way', '4'), inPay: codes.toCanonical('mms.pat.payment_way', '1') }`,
 		IsEnabled:  true,
 	}
 	_, err = db.NewInsert().Model(outAdapter).Exec(ctx)
 	require.NoError(t, err, "outbound adapter seed should insert")
+
+	oneWayContract := &integration.Contract{Code: "codes.override_oneway", Name: "Override One Way", IsEnabled: true}
+	_, err = db.NewInsert().Model(oneWayContract).Exec(ctx)
+	require.NoError(t, err, "one-way contract seed should insert")
+
+	oneWayAdapter := &integration.Adapter{
+		SystemID:   system.ID,
+		ContractID: oneWayContract.ID,
+		Direction:  integration.DirectionOutbound,
+		Script:     `return codes.toExternal('mms.pat.payment_way', '1.1')`,
+		IsEnabled:  true,
+	}
+	_, err = db.NewInsert().Model(oneWayAdapter).Exec(ctx)
+	require.NoError(t, err, "one-way adapter seed should insert")
 
 	inContract := &integration.Contract{Code: "codes.override_in", Name: "Override In", IsEnabled: true}
 	_, err = db.NewInsert().Model(inContract).Exec(ctx)
@@ -312,48 +379,72 @@ func TestProvideIntegrationCodeMapLoader(t *testing.T) {
 		Direction:  integration.DirectionInbound,
 		Script: `
 const payload = JSON.parse(request.body)
-const ack = dispatch({ gender: codes.toCanonical('gender', payload.sex) })
-return { accepted: ack.accepted, sex: codes.toExternal('gender', '1') }`,
+const ack = dispatch({
+	gender: codes.toCanonical('common.gender', payload.sex),
+	paymentWay: codes.toCanonical('mms.pat.payment_way', payload.pay),
+})
+return { accepted: ack.accepted, sex: codes.toExternal('common.gender', 'U') }`,
 		IsEnabled: true,
 	}
 	_, err = db.NewInsert().Model(inAdapter).Exec(ctx)
 	require.NoError(t, err, "inbound adapter seed should insert")
 
-	t.Run("OutboundInvokeUsesHostLoader", func(t *testing.T) {
+	t.Run("OutboundInvokeUsesDirectionalHostLoader", func(t *testing.T) {
+		loader.reset()
+
 		res, err := invoker.Invoke(ctx, "codes.override_out", nil, integration.WithSystem(system.Code))
-		require.NoError(t, err, "outbound invoke should succeed using the host loader")
+		require.NoError(t, err, "outbound invoke should succeed using the directional host loader")
 
 		out, ok := res.Output().(map[string]any)
 		require.True(t, ok, "outbound output should be an object")
-		assert.Equal(t, "HOST_M", out["out"], "outbound toExternal must use the host loader instead of itg_code_map")
-		assert.Equal(t, "1", out["in"], "outbound toCanonical must honor aliases from the host loader")
+		assert.Equal(t, "3", out["outGender"], "outbound toExternal must use the to_external host map instead of itg_code_map")
+		assert.Equal(t, "4", out["outPay"], "outbound toExternal must translate from the to_external payment map")
+		assert.Equal(t, "1.1", out["inPay"], "outbound toCanonical must translate from the to_canonical payment map")
 
-		seenSystemID, seenSets := loader.snapshot()
-		assert.Equal(t, system.ID, seenSystemID, "loader should receive the invoked system")
-		assert.Contains(t, seenSets, "gender", "loader should be queried for the requested code set")
+		assert.Equal(t, []HostCodeMapCall{
+			{SystemID: system.ID, CodeSet: "common.gender", Direction: integration.CodeMapToExternal},
+			{SystemID: system.ID, CodeSet: "mms.pat.payment_way", Direction: integration.CodeMapToExternal},
+			{SystemID: system.ID, CodeSet: "mms.pat.payment_way", Direction: integration.CodeMapToCanonical},
+		}, loader.snapshot(), "outbound calls must pass the matching direction for each lookup")
+
+		_, err = invoker.Invoke(ctx, "codes.override_oneway", nil, integration.WithSystem(system.Code))
+		require.ErrorIs(t, err, integration.ErrUnmappedValue("mms.pat.payment_way", "1.1"), "a SYNC-only entry must reject on outbound toExternal")
 	})
 
-	t.Run("OutboundDryRunUsesHostLoader", func(t *testing.T) {
-		dry := concreteInvoker.DryRun(ctx, outContract, system, `return codes.toExternal('gender', '1')`, nil)
+	t.Run("OutboundDryRunUsesDirectionalHostLoader", func(t *testing.T) {
+		loader.reset()
+
+		dry := concreteInvoker.DryRun(ctx, outContract, system, `return codes.toExternal('common.gender', 'M')`, nil)
 		require.Empty(t, dry.Error, "outbound dry run should succeed using the host loader")
-		assert.Equal(t, "HOST_M", dry.Output, "outbound dry run must use the host loader")
+		assert.Equal(t, "1", dry.Output, "outbound dry run must use the to_external host map")
+		assert.Equal(t, []HostCodeMapCall{
+			{SystemID: system.ID, CodeSet: "common.gender", Direction: integration.CodeMapToExternal},
+		}, loader.snapshot(), "outbound dry run must pass to_external")
 	})
 
-	t.Run("InboundReceiveUsesHostLoader", func(t *testing.T) {
+	t.Run("InboundReceiveUsesDirectionalHostLoader", func(t *testing.T) {
+		loader.reset()
+
 		reply, err := receiver.Receive(ctx, &integration.InboundRequest{
 			Protocol:     "http",
 			Method:       "POST",
 			Path:         "/integration/inbound/his-override/codes.override_in",
 			SystemCode:   system.Code,
 			ContractCode: inContract.Code,
-			Body:         []byte(`{"sex":"HOST_MALE"}`),
+			Body:         []byte(`{"sex":"9","pay":"2"}`),
 		})
-		require.NoError(t, err, "inbound receive should succeed using the host loader")
+		require.NoError(t, err, "inbound receive should succeed using the directional host loader")
 
 		replyMap, ok := reply.(map[string]any)
 		require.True(t, ok, "inbound reply should export as a map")
 		assert.Equal(t, true, replyMap["accepted"], "inbound handler acknowledgement should reach the reply")
-		assert.Equal(t, "HOST_M", replyMap["sex"], "inbound reply should translate through the host loader")
-		assert.Equal(t, "1", seenGender, "inbound handler should receive the canonical value translated by the host loader")
+		assert.Equal(t, "3", replyMap["sex"], "inbound reply toExternal should use the WRITEBACK map (U -> 3)")
+		assert.Equal(t, inboundPayload{Gender: "U", PaymentWay: "2.1"}, seenInbound,
+			"inbound handler should receive canonical values translated by the SYNC maps (9 -> U, 2 -> 2.1)")
+		assert.Equal(t, []HostCodeMapCall{
+			{SystemID: system.ID, CodeSet: "common.gender", Direction: integration.CodeMapToCanonical},
+			{SystemID: system.ID, CodeSet: "mms.pat.payment_way", Direction: integration.CodeMapToCanonical},
+			{SystemID: system.ID, CodeSet: "common.gender", Direction: integration.CodeMapToExternal},
+		}, loader.snapshot(), "inbound toCanonical must pass to_canonical and reply toExternal must pass to_external")
 	})
 }

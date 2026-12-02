@@ -57,4 +57,34 @@ func TestSealCodeMap(t *testing.T) {
 			"A catalog enumeration failure should classify as a catalog fault, not a raw host error or a verdict on the definition")
 		assert.Contains(t, err.Error(), errCatalogUnavailable.Error(), "The underlying catalog fault should stay visible in the detail")
 	})
+
+	t.Run("EnforcesBothDirectionsOnSingleTableRow", func(t *testing.T) {
+		// One itg_code_map row serves both directions, so sealCodeMap must
+		// reject maps that are valid in only one direction.
+		orgWriteback := &integration.CodeMap{
+			CodeSet: "sys.organization",
+			Entries: []integration.CodeMapEntry{
+				{Canonical: "org-1", External: "ORG002"},
+				{Canonical: "org-2", External: "ORG002"},
+			},
+		}
+		err := sealCodeMap(t.Context(), nil, orgWriteback)
+		require.ErrorIs(t, err, integration.ErrInvalidCodeMap(""), "a writeback-only many-to-one map must be rejected for itg_code_map")
+
+		oneSidedFallback := &integration.CodeMap{
+			CodeSet:          "gender",
+			OnUnmapped:       integration.UnmappedPolicyFallback,
+			FallbackExternal: "U",
+		}
+		err = sealCodeMap(t.Context(), nil, oneSidedFallback)
+		require.ErrorIs(t, err, integration.ErrInvalidCodeMap(""), "fallback policy on itg_code_map must require both fallbacks")
+
+		strayFallback := &integration.CodeMap{
+			CodeSet:           "gender",
+			OnUnmapped:        integration.UnmappedPolicyReject,
+			FallbackCanonical: "0",
+		}
+		err = sealCodeMap(t.Context(), nil, strayFallback)
+		require.ErrorIs(t, err, integration.ErrInvalidCodeMap(""), "reject policy on itg_code_map must forbid fallback values on either side")
+	})
 }

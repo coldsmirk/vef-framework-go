@@ -7,7 +7,23 @@ import (
 	"strconv"
 )
 
+// Direction and policy constants mirror integration.CodeMapDirection and
+// integration.UnmappedPolicy so integration and internal/integration/definition
+// share one validation and compilation engine without an import cycle.
+const (
+	DirectionToExternal  = "to_external"
+	DirectionToCanonical = "to_canonical"
+
+	PolicyReject      = "reject"
+	PolicyPassthrough = "passthrough"
+	PolicyFallback    = "fallback"
+)
+
 var (
+	// ErrNilCodeMap rejects a nil *CodeMap passed to save-time validation or
+	// runtime index compilation.
+	ErrNilCodeMap = errors.New("code map must not be nil")
+
 	// ErrEmptyValue rejects an empty-string value in a code map entry or fallback.
 	ErrEmptyValue = errors.New("code value must not be empty")
 
@@ -18,6 +34,22 @@ var (
 	// ErrDuplicateValue rejects a code map side reaching the same lookup value
 	// through two entries — lookups would turn order-dependent.
 	ErrDuplicateValue = errors.New("duplicate code value")
+
+	// ErrInvalidDirection rejects a code map direction outside to_external and
+	// to_canonical.
+	ErrInvalidDirection = errors.New("unknown code map direction")
+
+	// ErrInvalidPolicy rejects an unmapped policy outside reject, passthrough,
+	// fallback, and empty (which resolves to reject).
+	ErrInvalidPolicy = errors.New("unknown unmapped policy")
+
+	// ErrFallbackRequired rejects the fallback policy when the direction's
+	// fallback value is nil.
+	ErrFallbackRequired = errors.New("the fallback policy requires a fallback value")
+
+	// ErrFallbackUnexpected rejects a direction's fallback value under a
+	// non-fallback policy.
+	ErrFallbackUnexpected = errors.New("fallback values require the fallback policy")
 )
 
 // Normalize folds a scalar into the canonical string form lookups compare by,
@@ -52,55 +84,160 @@ func Normalize(v any) (string, error) {
 	}
 }
 
-// Builder accumulates normalized bidirectional lookup tables for a code map
-// while rejecting non-scalar, empty, or colliding values on either side.
+// Spec carries the map-level inputs NewBuilder validates for one direction.
+type Spec struct {
+	Direction         string
+	OnUnmapped        string
+	FallbackCanonical any
+	FallbackExternal  any
+	Capacity          int
+}
+
+// Builder validates a single direction of a code map — direction, unmapped
+// policy, that direction's fallback, and each entry's matched and emitted
+// values — while accumulating its normalized lookup table.
 type Builder struct {
-	external  map[string]any
-	canonical map[string]any
+	toExternal bool
+	policy     string
+	fallback   any
+	lookup     map[string]any
 }
 
-// NewBuilder creates an empty lookup-table builder sized for capacity entries.
-func NewBuilder(capacity int) *Builder {
+// NewBuilder validates direction, policy, and the direction's fallback value,
+// returning a builder ready to index entries for that direction.
+func NewBuilder(spec Spec) (*Builder, error) {
+	var (
+		toExternal bool
+		fallback   any
+	)
+
+	switch spec.Direction {
+	case DirectionToExternal:
+		toExternal = true
+		fallback = spec.FallbackExternal
+	case DirectionToCanonical:
+		toExternal = false
+		fallback = spec.FallbackCanonical
+	default:
+		return nil, fmt.Errorf("%w %q", ErrInvalidDirection, spec.Direction)
+	}
+
+	policy, err := resolvePolicy(spec.OnUnmapped)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := validateFallback(spec.Direction, policy, fallback); err != nil {
+		return nil, err
+	}
+
 	return &Builder{
-		external:  make(map[string]any, capacity),
-		canonical: make(map[string]any, capacity),
-	}
+		toExternal: toExternal,
+		policy:     policy,
+		fallback:   fallback,
+		lookup:     make(map[string]any, max(spec.Capacity, 0)),
+	}, nil
 }
 
-// Add validates and indexes one mapping entry at zero-based position index.
+// Add validates and indexes one mapping entry at zero-based position index for
+// the builder's direction: the matched side's primary and aliases must be
+// non-empty JSON scalars with no duplicates, and the emitted side's primary
+// must be a non-empty JSON scalar (duplicates across entries are legal and
+// emitted-side aliases are not examined).
 func (b *Builder) Add(index int, canonical, external any, canonicalAliases, externalAliases []any) error {
-	if err := indexSide(b.external, external, canonical, canonicalAliases); err != nil {
-		return fmt.Errorf("entry %d canonical side: %w", index+1, err)
+	var (
+		matchedSide    string
+		emittedSide    string
+		matchedPrimary any
+		matchedAliases []any
+		emittedPrimary any
+	)
+
+	if b.toExternal {
+		matchedSide, emittedSide = "canonical", "external"
+		matchedPrimary, matchedAliases = canonical, canonicalAliases
+		emittedPrimary = external
+	} else {
+		matchedSide, emittedSide = "external", "canonical"
+		matchedPrimary, matchedAliases = external, externalAliases
+		emittedPrimary = canonical
 	}
 
-	if err := indexSide(b.canonical, canonical, external, externalAliases); err != nil {
-		return fmt.Errorf("entry %d external side: %w", index+1, err)
+	if _, err := Normalize(emittedPrimary); err != nil {
+		return fmt.Errorf("entry %d %s side: %w", index+1, emittedSide, err)
+	}
+
+	if err := indexSide(b.lookup, emittedPrimary, matchedPrimary, matchedAliases); err != nil {
+		return fmt.Errorf("entry %d %s side: %w", index+1, matchedSide, err)
 	}
 
 	return nil
 }
 
-// Tables returns the compiled canonical-to-external and external-to-canonical
-// lookup tables.
-func (b *Builder) Tables() (external, canonical map[string]any) {
-	return b.external, b.canonical
+// Result returns the resolved policy (empty normalized to reject), the
+// direction's fallback value, and the compiled matched-to-emitted lookup table.
+func (b *Builder) Result() (policy string, fallback any, lookup map[string]any) {
+	return b.policy, b.fallback, b.lookup
 }
 
-// indexSide folds one side's primary and aliases into the lookup table that
-// yields target for each of them.
+func resolvePolicy(policy string) (string, error) {
+	switch policy {
+	case "", PolicyReject:
+		return PolicyReject, nil
+	case PolicyPassthrough, PolicyFallback:
+		return policy, nil
+	default:
+		return "", fmt.Errorf("%w %q", ErrInvalidPolicy, policy)
+	}
+}
+
+func validateFallback(direction, policy string, fallback any) error {
+	if policy == PolicyFallback {
+		if fallback == nil {
+			return fmt.Errorf("%w for %s", ErrFallbackRequired, direction)
+		}
+
+		if _, err := Normalize(fallback); err != nil {
+			return fmt.Errorf("fallback value (%s): %w", direction, err)
+		}
+
+		return nil
+	}
+
+	if fallback != nil {
+		return fmt.Errorf("%w (%s)", ErrFallbackUnexpected, direction)
+	}
+
+	return nil
+}
+
+// indexSide folds the matched side's primary and aliases into the lookup table
+// that yields target for each of them.
 func indexSide(table map[string]any, target, primary any, aliases []any) error {
-	for _, value := range append([]any{primary}, aliases...) {
-		key, err := Normalize(value)
-		if err != nil {
+	if err := addKey(table, target, primary); err != nil {
+		return err
+	}
+
+	for _, alias := range aliases {
+		if err := addKey(table, target, alias); err != nil {
 			return err
 		}
-
-		if _, exists := table[key]; exists {
-			return fmt.Errorf("%w: %q", ErrDuplicateValue, key)
-		}
-
-		table[key] = target
 	}
+
+	return nil
+}
+
+func addKey(table map[string]any, target, value any) error {
+	key, err := Normalize(value)
+	if err != nil {
+		return err
+	}
+
+	if _, exists := table[key]; exists {
+		return fmt.Errorf("%w: %q", ErrDuplicateValue, key)
+	}
+
+	table[key] = target
 
 	return nil
 }

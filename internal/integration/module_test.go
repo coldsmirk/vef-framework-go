@@ -1016,13 +1016,21 @@ return { fb: codes.toExternal('gender', 'X', { fallback: 'U' }), pt: codes.toExt
 
 	s.Run("EntriesAccessor", func() {
 		res, err := run("codes.entries", `
-const e = codes.entries('gender')
-return { n: e.length, first: e[0].external }`)
-		s.Require().NoError(err, "The entries accessor should succeed")
+const outEntries = codes.entries('gender', 'toExternal')
+const inEntries = codes.entries('gender', 'toCanonical')
+return { nOut: outEntries.length, nIn: inEntries.length, first: outEntries[0].external }`)
+		s.Require().NoError(err, "The entries accessor should succeed with an explicit direction")
 
 		out := output(res)
-		s.Equal(float64(3), out["n"], "All entries should be visible")
+		s.Equal(float64(3), out["nOut"], "All entries should be visible for toExternal")
+		s.Equal(float64(3), out["nIn"], "All entries should be visible for toCanonical")
 		s.Equal("M", out["first"], "Entries should surface the raw pair values")
+
+		_, err = run("codes.entries_missing_dir", `return codes.entries('gender')`)
+		s.Require().ErrorIs(err, integration.ErrScriptFailed(""), "Omitting the direction must fail as a script error")
+
+		_, err = run("codes.entries_bad_dir", `return codes.entries('gender', 'to_external')`)
+		s.Require().ErrorIs(err, integration.ErrScriptFailed(""), "An unknown direction must fail as a script error")
 	})
 
 	s.Run("InvalidOptionRejectedEagerly", func() {

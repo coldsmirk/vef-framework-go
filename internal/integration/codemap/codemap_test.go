@@ -57,35 +57,105 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestBuilder(t *testing.T) {
-	t.Run("ValidEntriesPopulateBothTables", func(t *testing.T) {
-		builder := NewBuilder(2)
-		require.NoError(t, builder.Add(0, "1", "M", []any{"male"}, []any{"Male", "m"}), "first entry should index cleanly")
-		require.NoError(t, builder.Add(1, float64(2), "F", nil, nil), "second entry should index cleanly")
+	t.Run("ToExternalIndexesCanonicalAndAllowsManyToOne", func(t *testing.T) {
+		builder, err := NewBuilder(Spec{
+			Direction:         DirectionToExternal,
+			OnUnmapped:        PolicyFallback,
+			FallbackExternal:  "ORG999",
+			FallbackCanonical: map[string]any{"ignored": true},
+			Capacity:          3,
+		})
+		require.NoError(t, err, "valid to_external spec should build")
 
-		external, canonical := builder.Tables()
-		assert.Equal(t, "M", external["1"], "canonical primary should map to external primary")
-		assert.Equal(t, "M", external["male"], "canonical alias should map to external primary")
-		assert.Equal(t, "F", external["2"], "numeric canonical should normalize to string key")
-		assert.Equal(t, "1", canonical["M"], "external primary should map to canonical primary")
-		assert.Equal(t, "1", canonical["Male"], "external alias should map to canonical primary")
-		assert.Equal(t, float64(2), canonical["F"], "external primary should preserve numeric canonical type")
+		require.NoError(t, builder.Add(0, "org-1", "ORG002", []any{"primary-org"}, []any{[]any{"ignored-alias"}}), "first entry should index cleanly")
+		require.NoError(t, builder.Add(1, float64(2), "ORG002", nil, nil), "duplicate emitted external primary should be allowed")
+
+		policy, fallback, lookup := builder.Result()
+		assert.Equal(t, PolicyFallback, policy, "explicit fallback policy should be preserved")
+		assert.Equal(t, "ORG999", fallback, "to_external should select the external fallback")
+		assert.Equal(t, "ORG002", lookup["org-1"], "canonical primary should map to external primary")
+		assert.Equal(t, "ORG002", lookup["primary-org"], "canonical alias should map to external primary")
+		assert.Equal(t, "ORG002", lookup["2"], "numeric canonical should normalize to string key")
 	})
 
-	t.Run("DuplicateCanonicalRejected", func(t *testing.T) {
-		builder := NewBuilder(2)
+	t.Run("ToCanonicalIndexesExternalAndAllowsManyToOne", func(t *testing.T) {
+		builder, err := NewBuilder(Spec{
+			Direction:         DirectionToCanonical,
+			OnUnmapped:        "",
+			FallbackCanonical: nil,
+			FallbackExternal:  "ignored",
+			Capacity:          4,
+		})
+		require.NoError(t, err, "valid to_canonical spec should build")
+
+		require.NoError(t, builder.Add(0, "M", "1", []any{map[string]any{"ignored": 1}}, []any{"Male"}), "first entry should index cleanly")
+		require.NoError(t, builder.Add(1, "U", "3", nil, nil), "second entry should index cleanly")
+		require.NoError(t, builder.Add(2, "U", float64(9), nil, nil), "duplicate emitted canonical primary should be allowed")
+
+		policy, fallback, lookup := builder.Result()
+		assert.Equal(t, PolicyReject, policy, "empty policy should resolve to reject")
+		assert.Nil(t, fallback, "reject policy should carry no fallback")
+		assert.Equal(t, "M", lookup["1"], "external primary should map to canonical primary")
+		assert.Equal(t, "M", lookup["Male"], "external alias should map to canonical primary")
+		assert.Equal(t, "U", lookup["3"], "third entry should map to U")
+		assert.Equal(t, "U", lookup["9"], "numeric external should normalize and map to U")
+	})
+
+	t.Run("DuplicateMatchedKeyRejected", func(t *testing.T) {
+		builder, err := NewBuilder(Spec{Direction: DirectionToExternal, Capacity: 2})
+		require.NoError(t, err, "builder construction should succeed")
 		require.NoError(t, builder.Add(0, "1", "M", nil, nil), "first entry should index cleanly")
 
-		err := builder.Add(1, int64(1), "X", nil, nil)
+		err = builder.Add(1, int64(1), "X", nil, nil)
 		require.ErrorIs(t, err, ErrDuplicateValue, "cross-type canonical collision should be rejected")
 		assert.Contains(t, err.Error(), "entry 2 canonical side", "error should report the colliding entry and side")
 	})
 
-	t.Run("DuplicateExternalAliasRejected", func(t *testing.T) {
-		builder := NewBuilder(2)
+	t.Run("DuplicateExternalAliasRejectedForToCanonical", func(t *testing.T) {
+		builder, err := NewBuilder(Spec{Direction: DirectionToCanonical, Capacity: 2})
+		require.NoError(t, err, "builder construction should succeed")
 		require.NoError(t, builder.Add(0, "1", "M", nil, []any{"Male"}), "first entry should index cleanly")
 
-		err := builder.Add(1, "2", "F", nil, []any{"Male"})
+		err = builder.Add(1, "2", "F", nil, []any{"Male"})
 		require.ErrorIs(t, err, ErrDuplicateValue, "colliding external alias should be rejected")
 		assert.Contains(t, err.Error(), "entry 2 external side", "error should report the colliding entry and side")
+	})
+
+	t.Run("InvalidEmittedPrimaryRejected", func(t *testing.T) {
+		builder, err := NewBuilder(Spec{Direction: DirectionToExternal, Capacity: 1})
+		require.NoError(t, err, "builder construction should succeed")
+
+		err = builder.Add(0, "1", "", nil, nil)
+		require.ErrorIs(t, err, ErrEmptyValue, "empty emitted primary should be rejected")
+		assert.Contains(t, err.Error(), "entry 1 external side", "error should name the emitted side")
+	})
+
+	t.Run("SpecValidationErrors", func(t *testing.T) {
+		_, err := NewBuilder(Spec{Direction: "both"})
+		require.ErrorIs(t, err, ErrInvalidDirection, "unknown direction should fail with ErrInvalidDirection")
+
+		_, err = NewBuilder(Spec{Direction: DirectionToExternal, OnUnmapped: "ignore"})
+		require.ErrorIs(t, err, ErrInvalidPolicy, "unknown policy should fail with ErrInvalidPolicy")
+
+		_, err = NewBuilder(Spec{
+			Direction:         DirectionToExternal,
+			OnUnmapped:        PolicyFallback,
+			FallbackCanonical: "U",
+		})
+		require.ErrorIs(t, err, ErrFallbackRequired, "fallback policy without the direction's fallback should fail")
+
+		_, err = NewBuilder(Spec{
+			Direction:        DirectionToExternal,
+			OnUnmapped:       PolicyFallback,
+			FallbackExternal: "",
+		})
+		require.ErrorIs(t, err, ErrEmptyValue, "empty fallback value should fail")
+
+		_, err = NewBuilder(Spec{
+			Direction:         DirectionToCanonical,
+			OnUnmapped:        PolicyReject,
+			FallbackCanonical: "U",
+		})
+		require.ErrorIs(t, err, ErrFallbackUnexpected, "fallback value under reject policy should fail")
 	})
 }
