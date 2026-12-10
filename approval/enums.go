@@ -39,11 +39,12 @@ type StorageMode string
 const (
 	// StorageJSON stores form data in the apv_instance.form_data JSONB column.
 	StorageJSON StorageMode = "json"
-	// StorageTable stores form data in dedicated physical tables generated per
-	// published version: one main projection table plus one child table per
-	// detail-table field. The apv_instance.form_data JSONB column is still
-	// populated so existing read paths keep working; the physical tables are
-	// the structured, queryable projection.
+	// StorageTable additionally projects form data into the flow's own
+	// physical tables (see FormStorage): one main table plus one child table
+	// per detail-table field, adjusted in place as versions change. The
+	// apv_instance.form_data JSONB column stays the source of truth every read
+	// path uses; the tables are the structured, queryable projection.
+	// Publishing a JSON-storage version drops a flow's tables.
 	StorageTable StorageMode = "table"
 )
 

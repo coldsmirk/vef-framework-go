@@ -65,7 +65,7 @@ func (s *DeployFlowTestSuite) SetupSuite() {
 	s.Require().NoError(err, "Should insert test flow")
 
 	s.flowID = flow.ID
-	s.handler = command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{}))
+	s.handler = command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{}), nil)
 }
 
 func (s *DeployFlowTestSuite) TearDownTest() {
@@ -595,7 +595,7 @@ func (s *DeployFlowTestSuite) TestDeployParserErrorAbortsDeploy() {
 // form-design sentinel so it surfaces as an invalid-form-design outcome rather
 // than a raw 500.
 func (s *DeployFlowTestSuite) TestDeployHostParserBareErrorWrapsAsInvalidFormDesign() {
-	handler := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), new(BoomFormParser), nil)
+	handler := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), new(BoomFormParser), nil, nil)
 
 	_, err := handler.Handle(s.ctx, command.DeployFlowCmd{
 		FlowID:         s.flowID,
@@ -676,7 +676,7 @@ func (s *DeployFlowTestSuite) TestDeployNumbersAfterEveryVersion() {
 	s.Assert().Equal(1, first.Version, "The first deploy should be version 1")
 	s.Assert().Equal(2, second.Version, "A second deploy before publishing must not reuse the draft's number")
 
-	_, err = command.NewPublishVersionHandler(s.db, nil, nil).Handle(s.ctx, command.PublishVersionCmd{
+	_, err = command.NewPublishVersionHandler(s.db, nil).Handle(s.ctx, command.PublishVersionCmd{
 		VersionID:  first.ID,
 		OperatorID: "admin",
 	})
@@ -687,7 +687,7 @@ func (s *DeployFlowTestSuite) TestDeployNumbersAfterEveryVersion() {
 
 func (s *DeployFlowTestSuite) TestBusinessCatalog() {
 	descriptor := approval.BusinessKindDescriptor{Kind: "order", Label: "Order", FormFields: []approval.FormFieldDefinition{{Key: "reason", Kind: approval.FieldInput, Label: "Reason"}}}
-	h := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{descriptor: descriptor}))
+	h := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{descriptor: descriptor}), nil)
 	flow := &approval.Flow{ID: s.flowID, BusinessKind: &descriptor.Kind, InstanceTitleTemplate: "{{.formData.reason}}"}
 	_, err := s.db.NewUpdate().Model(flow).Select("business_kind", "instance_title_template").WherePK().Exec(s.ctx)
 

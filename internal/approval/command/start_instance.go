@@ -34,13 +34,13 @@ type StartInstanceHandler struct {
 	validationSvc       *service.ValidationService
 	businessRegistry    *business.Registry
 	bindingProjector    *binding.Projector
-	formStorage         *storage.Dispatcher
+	formStorage         *storage.Projector
 }
 
 // NewStartInstanceHandler creates a new StartInstanceHandler. formStorage
-// projects the submitted form data into the version's physical table when its
-// StorageMode is StorageTable; it may be nil in test fixtures that do not
-// exercise table-mode storage.
+// projects the submitted form data into the flow's projection tables when it
+// has them; it may be nil in test fixtures that do not exercise table-mode
+// storage.
 func NewStartInstanceHandler(
 	db orm.DB,
 	engine *engine.FlowEngine,
@@ -48,7 +48,7 @@ func NewStartInstanceHandler(
 	validationSvc *service.ValidationService,
 	businessRegistry *business.Registry,
 	bindingProjector *binding.Projector,
-	formStorage *storage.Dispatcher,
+	formStorage *storage.Projector,
 ) *StartInstanceHandler {
 	return &StartInstanceHandler{
 		db:                  db,
@@ -217,10 +217,10 @@ func (h *StartInstanceHandler) Handle(ctx context.Context, cmd StartInstanceCmd)
 		}
 	}
 
-	// Project the form data into the version's physical table when the version
-	// uses StorageTable. The instance row (with form_data) is already persisted,
-	// so JSON mode is a no-op; table mode inserts the structured projection row
-	// inside this same transaction, so a projection failure rolls the start back.
+	// Project the form data into the flow's projection tables when it has them.
+	// The instance row (with form_data) is already persisted, so a flow without
+	// tables is a no-op; otherwise the rows are written inside this same
+	// transaction, so a projection failure rolls the start back.
 	if h.formStorage != nil {
 		if err := h.formStorage.SyncInstanceProjection(ctx, db, instance); err != nil {
 			return nil, fmt.Errorf("sync form projection: %w", err)

@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_version (
     published_by VARCHAR(32) COMMENT 'Publisher',
     business_kind VARCHAR(64) COMMENT 'Business Kind',
     business_binding JSON COMMENT 'Business Binding Snapshot',
+    form_migration JSON COMMENT 'Form Migration',
     -- Generated flag for partial unique semantics: at most one published version per flow
     is_published_flag TINYINT AS (CASE WHEN status = 'published' THEN 1 ELSE NULL END) STORED,
     CONSTRAINT pk_apv_flow_version PRIMARY KEY (id),
@@ -526,38 +527,26 @@ CREATE TABLE IF NOT EXISTS apv_urge_record (
 ) COMMENT 'Urge';
 
 -- --------------------------------------------------------------------------------
--- Table-Storage Metadata (StorageTable mode)
+-- Table-Storage State (StorageTable mode)
 -- --------------------------------------------------------------------------------
 
--- Form table: one physical form table per published version
-CREATE TABLE IF NOT EXISTS apv_form_table (
+-- Form storage: a flow's projection table name and the version its tables mirror
+CREATE TABLE IF NOT EXISTS apv_form_storage (
     id VARCHAR(32) NOT NULL COMMENT 'ID',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Created',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Updated',
     created_by VARCHAR(32) NOT NULL DEFAULT 'system' COMMENT 'Creator',
+    updated_by VARCHAR(32) NOT NULL DEFAULT 'system' COMMENT 'Updater',
     flow_id VARCHAR(32) NOT NULL COMMENT 'Flow',
-    version_id VARCHAR(32) NOT NULL COMMENT 'Version',
-    physical_table_name VARCHAR(64) NOT NULL COMMENT 'Physical Table Name',
-    source_field_key VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'Source Field',
-    CONSTRAINT pk_apv_form_table PRIMARY KEY (id),
-    CONSTRAINT fk_apv_form_table__version_id FOREIGN KEY (version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE,
-    UNIQUE INDEX uk_apv_form_table__version_id_source_field_key (version_id, source_field_key)
-) COMMENT 'Form Table';
-
--- Form table column: column definitions projected from the form schema
-CREATE TABLE IF NOT EXISTS apv_form_table_column (
-    id VARCHAR(32) NOT NULL COMMENT 'ID',
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Created',
-    created_by VARCHAR(32) NOT NULL DEFAULT 'system' COMMENT 'Creator',
-    form_table_id VARCHAR(32) NOT NULL COMMENT 'Form Table',
-    column_name VARCHAR(64) NOT NULL COMMENT 'Column Name',
-    column_type VARCHAR(32) NOT NULL COMMENT 'Column Type',
-    is_nullable BOOLEAN NOT NULL DEFAULT true COMMENT 'Nullable',
-    source_field_key VARCHAR(64) COMMENT 'Source Field Key',
-    sort_order INTEGER NOT NULL DEFAULT 0 COMMENT 'Sort',
-    CONSTRAINT pk_apv_form_table_column PRIMARY KEY (id),
-    CONSTRAINT fk_apv_form_table_column__form_table_id FOREIGN KEY (form_table_id) REFERENCES apv_form_table(id) ON DELETE CASCADE ON UPDATE CASCADE,
-    INDEX idx_apv_form_table_column__form_table_id (form_table_id)
-) COMMENT 'Form Table Column';
+    table_name VARCHAR(32) NOT NULL COMMENT 'Table Name',
+    version_id VARCHAR(32) COMMENT 'Mirrored Version',
+    is_stale BOOLEAN NOT NULL DEFAULT false COMMENT 'Stale',
+    CONSTRAINT pk_apv_form_storage PRIMARY KEY (id),
+    CONSTRAINT uk_apv_form_storage__flow_id UNIQUE (flow_id),
+    CONSTRAINT uk_apv_form_storage__table_name UNIQUE (table_name),
+    CONSTRAINT fk_apv_form_storage__flow_id FOREIGN KEY (flow_id) REFERENCES apv_flow(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_apv_form_storage__version_id FOREIGN KEY (version_id) REFERENCES apv_flow_version(id) ON DELETE RESTRICT ON UPDATE CASCADE
+) COMMENT 'Form Storage';
 
 -- Annotations and applicant responses
 CREATE TABLE IF NOT EXISTS apv_annotation (

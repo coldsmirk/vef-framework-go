@@ -33,6 +33,7 @@ var Module = fx.Module(
 		NewListKindOptionsHandler,
 		NewPlanVoidHandler,
 		NewGetMetricsHandler,
+		NewPreviewFormMigrationHandler,
 	),
 
 	fx.Invoke(registerHandlers),
@@ -62,6 +63,7 @@ func registerHandlers(
 	listKindOptions *ListKindOptionsHandler,
 	planVoid *PlanVoidHandler,
 	getMetrics *GetMetricsHandler,
+	previewFormMigration *PreviewFormMigrationHandler,
 ) {
 	cqrs.Register(bus, getFlowGraph)
 	cqrs.Register(bus, findMyInitiated)
@@ -84,4 +86,5 @@ func registerHandlers(
 	cqrs.Register(bus, listKindOptions)
 	cqrs.Register(bus, planVoid)
 	cqrs.Register(bus, getMetrics)
+	cqrs.Register(bus, previewFormMigration)
 }

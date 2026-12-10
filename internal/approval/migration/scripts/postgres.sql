@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_version (
     published_by VARCHAR(32),
     business_kind VARCHAR(64),
     business_binding JSONB,
+    form_migration JSONB,
     CONSTRAINT uk_apv_flow_version__flow_id_version UNIQUE (flow_id, version),
     CONSTRAINT fk_apv_flow_version__flow_id FOREIGN KEY (flow_id) REFERENCES apv_flow(id) ON DELETE RESTRICT ON UPDATE CASCADE
 );
@@ -158,6 +159,7 @@ COMMENT ON COLUMN apv_flow_version.form_schema IS 'Form Schema (host designer do
 COMMENT ON COLUMN apv_flow_version.form_fields IS 'Form Fields (derived at deploy)';
 COMMENT ON COLUMN apv_flow_version.business_kind IS 'Business Kind';
 COMMENT ON COLUMN apv_flow_version.business_binding IS 'Business Binding Snapshot';
+COMMENT ON COLUMN apv_flow_version.form_migration IS 'Form Migration';
 COMMENT ON COLUMN apv_flow_version.published_at IS 'Published';
 COMMENT ON COLUMN apv_flow_version.published_by IS 'Publisher';
 
@@ -802,59 +804,38 @@ CREATE INDEX IF NOT EXISTS idx_apv_urge_record__task_id_urger_id_created_at ON a
 CREATE INDEX IF NOT EXISTS idx_apv_urge_record__instance_id ON apv_urge_record(instance_id);
 
 --------------------------------------------------------------------------------
--- Table-Storage Metadata (StorageTable mode)
+-- Table-Storage State (StorageTable mode)
 --------------------------------------------------------------------------------
 
--- Form table: one physical form table per published version
-CREATE TABLE IF NOT EXISTS apv_form_table (
-    id VARCHAR(32) CONSTRAINT pk_apv_form_table PRIMARY KEY,
+-- Form storage: a flow's projection table name and the version its tables mirror
+CREATE TABLE IF NOT EXISTS apv_form_storage (
+    id VARCHAR(32) CONSTRAINT pk_apv_form_storage PRIMARY KEY,
     created_at TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
     created_by VARCHAR(32) NOT NULL DEFAULT 'system',
+    updated_by VARCHAR(32) NOT NULL DEFAULT 'system',
     flow_id VARCHAR(32) NOT NULL,
-    version_id VARCHAR(32) NOT NULL,
-    physical_table_name VARCHAR(64) NOT NULL,
-    -- Detail-table field this child table projects; '' = the main table
-    source_field_key VARCHAR(64) NOT NULL DEFAULT '',
-    CONSTRAINT fk_apv_form_table__version_id FOREIGN KEY (version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE
+    table_name VARCHAR(32) NOT NULL,
+    -- Version whose structure the tables mirror; NULL = no table exists
+    version_id VARCHAR(32),
+    -- Structure already mirrors version_id, existing rows not all reprojected yet
+    is_stale BOOLEAN NOT NULL DEFAULT false,
+    CONSTRAINT uk_apv_form_storage__flow_id UNIQUE (flow_id),
+    CONSTRAINT uk_apv_form_storage__table_name UNIQUE (table_name),
+    CONSTRAINT fk_apv_form_storage__flow_id FOREIGN KEY (flow_id) REFERENCES apv_flow(id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_apv_form_storage__version_id FOREIGN KEY (version_id) REFERENCES apv_flow_version(id) ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
-COMMENT ON TABLE apv_form_table IS 'Form Table';
-COMMENT ON COLUMN apv_form_table.id IS 'ID';
-COMMENT ON COLUMN apv_form_table.created_at IS 'Created';
-COMMENT ON COLUMN apv_form_table.created_by IS 'Creator';
-COMMENT ON COLUMN apv_form_table.flow_id IS 'Flow';
-COMMENT ON COLUMN apv_form_table.version_id IS 'Version';
-COMMENT ON COLUMN apv_form_table.physical_table_name IS 'Physical Table Name';
-COMMENT ON COLUMN apv_form_table.source_field_key IS 'Source Field';
-
-CREATE UNIQUE INDEX IF NOT EXISTS uk_apv_form_table__version_id_source_field_key ON apv_form_table(version_id, source_field_key);
-
--- Form table column: column definitions projected from the form schema
-CREATE TABLE IF NOT EXISTS apv_form_table_column (
-    id VARCHAR(32) CONSTRAINT pk_apv_form_table_column PRIMARY KEY,
-    created_at TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
-    created_by VARCHAR(32) NOT NULL DEFAULT 'system',
-    form_table_id VARCHAR(32) NOT NULL,
-    column_name VARCHAR(64) NOT NULL,
-    column_type VARCHAR(32) NOT NULL,
-    is_nullable BOOLEAN NOT NULL DEFAULT true,
-    source_field_key VARCHAR(64),
-    sort_order INTEGER NOT NULL DEFAULT 0,
-    CONSTRAINT fk_apv_form_table_column__form_table_id FOREIGN KEY (form_table_id) REFERENCES apv_form_table(id) ON DELETE CASCADE ON UPDATE CASCADE
-);
-
-COMMENT ON TABLE apv_form_table_column IS 'Form Table Column';
-COMMENT ON COLUMN apv_form_table_column.id IS 'ID';
-COMMENT ON COLUMN apv_form_table_column.created_at IS 'Created';
-COMMENT ON COLUMN apv_form_table_column.created_by IS 'Creator';
-COMMENT ON COLUMN apv_form_table_column.form_table_id IS 'Form Table';
-COMMENT ON COLUMN apv_form_table_column.column_name IS 'Column Name';
-COMMENT ON COLUMN apv_form_table_column.column_type IS 'Column Type';
-COMMENT ON COLUMN apv_form_table_column.is_nullable IS 'Nullable';
-COMMENT ON COLUMN apv_form_table_column.source_field_key IS 'Source Field Key';
-COMMENT ON COLUMN apv_form_table_column.sort_order IS 'Sort';
-
-CREATE INDEX IF NOT EXISTS idx_apv_form_table_column__form_table_id ON apv_form_table_column(form_table_id);
+COMMENT ON TABLE apv_form_storage IS 'Form Storage';
+COMMENT ON COLUMN apv_form_storage.id IS 'ID';
+COMMENT ON COLUMN apv_form_storage.created_at IS 'Created';
+COMMENT ON COLUMN apv_form_storage.updated_at IS 'Updated';
+COMMENT ON COLUMN apv_form_storage.created_by IS 'Creator';
+COMMENT ON COLUMN apv_form_storage.updated_by IS 'Updater';
+COMMENT ON COLUMN apv_form_storage.flow_id IS 'Flow';
+COMMENT ON COLUMN apv_form_storage.table_name IS 'Table Name';
+COMMENT ON COLUMN apv_form_storage.version_id IS 'Mirrored Version';
+COMMENT ON COLUMN apv_form_storage.is_stale IS 'Stale';
 
 -- Annotations and applicant responses
 CREATE TABLE IF NOT EXISTS apv_annotation (

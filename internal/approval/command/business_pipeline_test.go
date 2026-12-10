@@ -85,10 +85,10 @@ func (s *StartInstanceTestSuite) TestBusinessPipeline() {
 		approval.EdgeDefinition{ID: "review", Source: "condition", Target: "approval-1", SourceHandle: new("review")},
 		approval.EdgeDefinition{ID: "skip", Source: "condition", Target: "end-1", SourceHandle: new("skip")},
 	)
-	deploy := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), reg)
+	deploy := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), reg, nil)
 	version, err := deploy.Handle(s.ctx, command.DeployFlowCmd{FlowID: flow.ID, FlowDefinition: def})
 	s.Require().NoError(err, "Should validate field and scalar references against the business flow")
-	_, err = command.NewPublishVersionHandler(s.db, nil, nil).Handle(s.ctx, command.PublishVersionCmd{VersionID: version.ID, OperatorID: "admin"})
+	_, err = command.NewPublishVersionHandler(s.db, nil).Handle(s.ctx, command.PublishVersionCmd{VersionID: version.ID, OperatorID: "admin"})
 	s.Require().NoError(err, "Should publish the business version")
 
 	start := func(reg *business.Registry, eng *engine.FlowEngine, data map[string]any) (*approval.Instance, error) {

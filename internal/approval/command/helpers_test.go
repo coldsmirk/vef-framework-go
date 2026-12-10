@@ -526,14 +526,14 @@ func deployAndPublishFlowIn(
 	_, err = db.NewInsert().Model(flow).Exec(ctx)
 	require.NoError(t, err, "Should insert test flow")
 
-	deployHandler := command.NewDeployFlowHandler(db, service.NewFlowDefinitionService(), formeditor.NewParser(), nil)
+	deployHandler := command.NewDeployFlowHandler(db, service.NewFlowDefinitionService(), formeditor.NewParser(), nil, nil)
 	version, err := deployHandler.Handle(ctx, command.DeployFlowCmd{
 		FlowID:         flow.ID,
 		FlowDefinition: def,
 	})
 	require.NoError(t, err, "Should deploy flow")
 
-	publishHandler := command.NewPublishVersionHandler(db, nil, nil)
+	publishHandler := command.NewPublishVersionHandler(db, nil)
 	_, err = publishHandler.Handle(ctx, command.PublishVersionCmd{
 		VersionID:  version.ID,
 		OperatorID: "admin",
@@ -593,6 +593,7 @@ func cleanRuntimeData(ctx context.Context, db orm.DB) {
 func cleanAllApprovalData(ctx context.Context, db orm.DB) {
 	cleanRuntimeData(ctx, db)
 	deleteAll(ctx, db,
+		(*approval.FormStorage)(nil),
 		(*approval.FlowEdge)(nil),
 		(*approval.FlowNodeCC)(nil),
 		(*approval.FlowNodeAssignee)(nil),

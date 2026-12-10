@@ -106,42 +106,29 @@ type FlowVersion struct {
 	// version is deployed. Runtime instances never read the mutable Flow copy.
 	BusinessBinding *BusinessBindingConfig `json:"businessBinding,omitempty" bun:"business_binding,type:jsonb,nullzero"`
 	BusinessKind    *BusinessKind          `json:"businessKind,omitempty" bun:"business_kind,nullzero"`
+	// FormMigration is how a table-storage version's data derives from its
+	// base version's, captured at deploy. Nil for JSON-storage versions.
+	FormMigration *FormMigration `json:"formMigration,omitempty" bun:"form_migration,type:jsonb,nullzero"`
 }
 
-// FormTable records the dedicated physical table generated for a published
-// version whose StorageMode is StorageTable. It is the single source of truth
-// for what DDL the framework generated: the publish path consults it so a
-// republish never re-records a version's metadata (the DDL itself is
-// idempotent via CREATE TABLE IF NOT EXISTS), and operators can map a version
-// to its projection table through it. One row per physical table: the main
-// projection table plus one child table per detail-table field, disambiguated
-// by SourceFieldKey ((version_id, source_field_key) is unique).
-type FormTable struct {
-	orm.BaseModel `bun:"table:apv_form_table,alias:aft"`
-	orm.CreationAuditedModel
+// FormStorage is a flow's table-storage state. Its projection tables are
+// named after TableName — apv_form_<TableName> for the main table and
+// apv_form_<TableName>__<field> for each detail-table field — and always hold
+// every instance of the flow projected into the structure of VersionID.
+type FormStorage struct {
+	orm.BaseModel `bun:"table:apv_form_storage,alias:afst"`
+	orm.FullAuditedModel
 
-	FlowID            string `json:"flowId" bun:"flow_id"`
-	VersionID         string `json:"versionId" bun:"version_id"`
-	PhysicalTableName string `json:"physicalTableName" bun:"physical_table_name"`
-	// SourceFieldKey names the detail-table field this child table projects;
-	// empty for the version's main projection table.
-	SourceFieldKey string `json:"sourceFieldKey" bun:"source_field_key"`
-}
-
-// FormTableColumn records a single generated column of a FormTable. It mirrors
-// the physical column produced from one form field (or the built-in id /
-// instance_id / created_at columns), so the generated schema can be inspected
-// without reflecting on the database catalog.
-type FormTableColumn struct {
-	orm.BaseModel `bun:"table:apv_form_table_column,alias:aftc"`
-	orm.CreationAuditedModel
-
-	FormTableID    string  `json:"formTableId" bun:"form_table_id"`
-	ColumnName     string  `json:"columnName" bun:"column_name"`
-	ColumnType     string  `json:"columnType" bun:"column_type"`
-	IsNullable     bool    `json:"isNullable" bun:"is_nullable"`
-	SourceFieldKey *string `json:"sourceFieldKey" bun:"source_field_key,nullzero"`
-	SortOrder      int     `json:"sortOrder" bun:"sort_order"`
+	FlowID string `json:"flowId" bun:"flow_id"`
+	// TableName is the name the projection tables derive from. It is fixed
+	// once the tables exist.
+	TableName string `json:"tableName" bun:"table_name"`
+	// VersionID is the version whose structure the tables mirror; nil while
+	// no table exists.
+	VersionID *string `json:"versionId" bun:"version_id,nullzero"`
+	// IsStale reports that the tables already have VersionID's structure but
+	// not every existing instance has been projected into it yet.
+	IsStale bool `json:"isStale" bun:"is_stale"`
 }
 
 // FlowNode represents a node within a flow version.

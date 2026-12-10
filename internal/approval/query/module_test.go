@@ -11,6 +11,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/approval/admin"
 	"github.com/coldsmirk/vef-framework-go/approval/my"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/page"
 )
@@ -50,6 +51,7 @@ func TestRegisterHandlers(t *testing.T) {
 		new(ListBusinessKindsHandler),
 		new(ListKindOptionsHandler),
 		new(PlanVoidHandler), new(GetMetricsHandler),
+		new(PreviewFormMigrationHandler),
 	)
 
 	// For each expected query type, send a zero-value query and confirm the bus
@@ -198,6 +200,13 @@ func TestRegisterHandlers(t *testing.T) {
 			defer recoverDispatch(&err)
 
 			_, err = cqrs.Send[GetMetricsQuery, *admin.Metrics](context.Background(), bus, GetMetricsQuery{})
+
+			return err
+		}},
+		{"PreviewFormMigration", func() (err error) {
+			defer recoverDispatch(&err)
+
+			_, err = cqrs.Send[PreviewFormMigrationQuery, *storage.Preview](context.Background(), bus, PreviewFormMigrationQuery{})
 
 			return err
 		}},

@@ -11,6 +11,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/approval/binding"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
@@ -42,6 +43,9 @@ type CreateFlowCmd struct {
 	VoidPolicy             approval.VoidPolicy
 	VoidFlowCode           *string
 	InitiationWindow       *calendar.WindowRule
+	// FormTableName is the name the flow's projection tables derive from under
+	// table storage; empty when none is set. It is fixed once the tables exist.
+	FormTableName string
 }
 
 // CreateFlowHandler handles the CreateFlowCmd command.
@@ -54,14 +58,22 @@ type CreateFlowHandler struct {
 	// so a host kind registered through vef.ProvideApprovalInitiatorResolver
 	// becomes configurable with no framework change.
 	initiatorKinds map[approval.InitiatorKind]approval.SelectionMode
+	projector      *storage.Projector
 }
 
 // NewCreateFlowHandler creates a new CreateFlowHandler.
-func NewCreateFlowHandler(db orm.DB, bindingValidator *binding.ConfigValidator, initiators *strategy.CompositeInitiatorResolver, registry *business.Registry) *CreateFlowHandler {
+func NewCreateFlowHandler(
+	db orm.DB,
+	bindingValidator *binding.ConfigValidator,
+	initiators *strategy.CompositeInitiatorResolver,
+	registry *business.Registry,
+	projector *storage.Projector,
+) *CreateFlowHandler {
 	return &CreateFlowHandler{
 		db: db, business: registry,
 		bindingValidator: bindingValidator,
 		initiatorKinds:   shared.SelectionIndex(initiators.Descriptors()),
+		projector:        projector,
 	}
 }
 
@@ -155,6 +167,10 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 		Model(&flow).
 		Exec(ctx); err != nil {
 		return nil, fmt.Errorf("insert flow: %w", err)
+	}
+
+	if err := h.projector.SaveTableName(ctx, db, flow.ID, cmd.FormTableName); err != nil {
+		return nil, err
 	}
 
 	if len(cmd.Initiators) > 0 {

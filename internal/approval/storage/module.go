@@ -4,28 +4,19 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/coldsmirk/vef-framework-go/config"
+	"github.com/coldsmirk/vef-framework-go/expression"
+	"github.com/coldsmirk/vef-framework-go/lock"
+	"github.com/coldsmirk/vef-framework-go/orm"
 )
 
-// Module provides the form-data storage strategies and their Dispatcher. The
-// TableStorage strategy is bound to the primary data source's dialect — the
-// same dialect the approval migration module targets — so its generated DDL
-// matches the schema the rest of the module migrates into.
+// Module provides the Projector, bound to the primary data source's dialect —
+// the dialect the approval migrations target.
 var Module = fx.Module(
 	"vef:approval:storage",
 
-	fx.Provide(
-		fx.Private,
-		NewJSONStorage,
-		newTableStorage,
-	),
-
-	fx.Provide(
-		NewDispatcher,
-	),
+	fx.Provide(newProjector),
 )
 
-// newTableStorage adapts NewTableStorage to FX by resolving the dialect from
-// the primary data source configuration.
-func newTableStorage(dataSources *config.DataSourcesConfig) *TableStorage {
-	return NewTableStorage(dataSources.Primary().Kind)
+func newProjector(db orm.DB, dataSources *config.DataSourcesConfig, engine expression.Engine, locker lock.Locker) *Projector {
+	return NewProjector(db, dataSources.Primary().Kind, engine, locker)
 }

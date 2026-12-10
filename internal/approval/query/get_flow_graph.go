@@ -7,6 +7,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/contextx"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/result"
@@ -107,10 +108,16 @@ func (h *GetFlowGraphHandler) Handle(ctx context.Context, query GetFlowGraphQuer
 		return nil, fmt.Errorf("query edges: %w", err)
 	}
 
+	formStorage, err := storage.LoadStorage(ctx, db, flow.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	return &shared.FlowGraph{
-		Flow:    &flow,
-		Version: &version,
-		Nodes:   nodes,
-		Edges:   edges,
+		Flow:        &flow,
+		Version:     &version,
+		Nodes:       nodes,
+		Edges:       edges,
+		FormStorage: formStorage,
 	}, nil
 }

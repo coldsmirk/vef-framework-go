@@ -26,8 +26,8 @@ func TestMigrationScripts(t *testing.T) {
 			require.NoErrorf(t, err, "Should load %s migration SQL", kind)
 
 			for _, table := range expectedTables {
-				// Trailing \b is a word boundary so apv_form_table does not
-				// satisfy the assertion for apv_form_table_column (its prefix).
+				// Trailing \b is a word boundary so one table name cannot
+				// satisfy the assertion for another it prefixes.
 				pattern := regexp.MustCompile("CREATE TABLE IF NOT EXISTS " + regexp.QuoteMeta(table) + "\\b")
 				assert.Regexpf(t, pattern, sql, "%s script should create table %s", kind, table)
 			}

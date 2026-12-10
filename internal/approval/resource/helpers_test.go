@@ -186,6 +186,7 @@ func cleanRuntimeData(ctx context.Context, db orm.DB) {
 func cleanAllApprovalData(ctx context.Context, db orm.DB) {
 	cleanRuntimeData(ctx, db)
 	deleteAll(ctx, db,
+		(*approval.FormStorage)(nil),
 		(*approval.FlowEdge)(nil),
 		(*approval.FlowNodeCC)(nil),
 		(*approval.FlowNodeAssignee)(nil),

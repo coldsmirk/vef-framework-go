@@ -79,6 +79,7 @@ func (s *FlowResourceTestSuite) TearDownSuite() {
 func (s *FlowResourceTestSuite) TearDownTest() {
 	// Clean flow data but keep the shared category
 	deleteAll(s.ctx, s.db,
+		(*approval.FormStorage)(nil),
 		(*approval.FlowEdge)(nil),
 		(*approval.FlowNodeCC)(nil),
 		(*approval.FlowNodeAssignee)(nil),
@@ -277,6 +278,83 @@ func (s *FlowResourceTestSuite) TestGetGraph() {
 	data := s.ReadDataAsMap(res.Data)
 	s.Assert().NotNil(data["nodes"], "Graph should contain nodes")
 	s.Assert().NotNil(data["edges"], "Graph should contain edges")
+}
+
+// rpc sends one approval/flow operation and returns its data.
+func (s *FlowResourceTestSuite) rpc(action string, params map[string]any) result.Result {
+	resp := s.MakeRPCRequestWithToken(api.Request{Resource: "approval/flow", Action: action, Version: "v1", Params: params}, s.token)
+	s.Require().Equal(http.StatusOK, resp.StatusCode, "%s should return HTTP 200", action)
+
+	return s.ReadResult(resp)
+}
+
+// TestTableStorageLifecycle drives table storage through the HTTP surface:
+// the table name on create, a table deploy and publish, the storage state on
+// the graph, a migration preview and a rebuild.
+func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
+	defer func() {
+		_, _ = s.db.NewRaw("DROP TABLE IF EXISTS apv_form_resource_leave").Exec(s.ctx)
+	}()
+
+	schema := func(widget string) json.RawMessage {
+		return json.RawMessage(`{"version":2,"presentations":{"pc":{"children":[` +
+			`{"id":"F1","type":"` + widget + `","key":"due","label":"Due"}]}}}`)
+	}
+
+	res := s.rpc("create", map[string]any{
+		"tenantId":               "default",
+		"code":                   "test-flow-table",
+		"name":                   "Table Storage",
+		"categoryId":             s.categoryID,
+		"isAllInitiationAllowed": true,
+		"instanceTitleTemplate":  "Table {{.instanceNo}}",
+		"formTableName":          "resource_leave",
+	})
+	s.Require().True(res.IsOk(), "Should create a flow with a table name: %s", res.Message)
+	flowID := s.ReadDataAsMap(res.Data)["id"]
+
+	res = s.rpc("deploy", map[string]any{
+		"flowId":         flowID,
+		"storageMode":    "table",
+		"flowDefinition": toMap(simpleFlowDef()),
+		"formSchema":     schema("textarea"),
+	})
+	s.Require().True(res.IsOk(), "Should deploy a table version: %s", res.Message)
+	versionID := s.ReadDataAsMap(res.Data)["id"]
+
+	res = s.rpc("publish_version", map[string]any{"versionId": versionID})
+	s.Require().True(res.IsOk(), "Should publish the table version: %s", res.Message)
+
+	res = s.rpc("get_graph", map[string]any{"flowId": flowID})
+	s.Require().True(res.IsOk(), "Should load the graph")
+	formStorage := s.ReadDataAsMap(s.ReadDataAsMap(res.Data)["formStorage"])
+	s.Equal("resource_leave", formStorage["tableName"], "The graph names the storage table")
+	s.Equal(versionID, formStorage["versionId"], "The graph names the mirrored version")
+	s.Equal(false, formStorage["isStale"], "Nothing is left to reproject")
+
+	res = s.rpc("preview_form_migration", map[string]any{"flowId": flowID, "formSchema": schema("date")})
+	s.Require().True(res.IsOk(), "Should preview a retype: %s", res.Message)
+	preview := s.ReadDataAsMap(res.Data)
+	s.Equal(versionID, preview["baseVersionId"], "The preview is against the published version")
+	changes, ok := preview["changes"].([]any)
+	s.Require().True(ok, "The preview lists its changes")
+	s.Require().Len(changes, 1, "Retyping one field is one change")
+	change := s.ReadDataAsMap(changes[0])
+	s.Equal("retyped", change["change"], "The change is a retype")
+	s.Equal(true, change["isRuleRequired"], "Text to date needs a rule")
+
+	res = s.rpc("deploy", map[string]any{
+		"flowId":         flowID,
+		"storageMode":    "table",
+		"flowDefinition": toMap(simpleFlowDef()),
+		"formSchema":     schema("date"),
+	})
+	s.False(res.IsOk(), "Deploying the retype without a rule fails")
+	s.Equal(approval.ErrCodeFormMigrationRuleRequired, res.Code, "The failure asks for the rule")
+
+	res = s.rpc("rebuild_form_table", map[string]any{"flowId": flowID})
+	s.Require().True(res.IsOk(), "Should rebuild: %s", res.Message)
+	s.EqualValues(0, s.ReadDataAsMap(res.Data)["instanceCount"], "A flow without instances rebuilds empty tables")
 }
 
 // TestDeployPreservesLargeIntegerInFormSchema is the end-to-end proof of the

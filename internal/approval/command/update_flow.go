@@ -12,6 +12,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/approval/binding"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
@@ -36,6 +37,9 @@ type UpdateFlowCmd struct {
 	VoidPolicy             approval.VoidPolicy
 	VoidFlowCode           *string
 	InitiationWindow       *calendar.WindowRule
+	// FormTableName is the name the flow's projection tables derive from under
+	// table storage; empty when none is set. It is fixed once the tables exist.
+	FormTableName string
 }
 
 // UpdateFlowHandler handles the UpdateFlowCmd command.
@@ -48,14 +52,22 @@ type UpdateFlowHandler struct {
 	// so a host kind registered through vef.ProvideApprovalInitiatorResolver
 	// becomes configurable with no framework change.
 	initiatorKinds map[approval.InitiatorKind]approval.SelectionMode
+	projector      *storage.Projector
 }
 
 // NewUpdateFlowHandler creates a new UpdateFlowHandler.
-func NewUpdateFlowHandler(db orm.DB, bindingValidator *binding.ConfigValidator, initiators *strategy.CompositeInitiatorResolver, registry *business.Registry) *UpdateFlowHandler {
+func NewUpdateFlowHandler(
+	db orm.DB,
+	bindingValidator *binding.ConfigValidator,
+	initiators *strategy.CompositeInitiatorResolver,
+	registry *business.Registry,
+	projector *storage.Projector,
+) *UpdateFlowHandler {
 	return &UpdateFlowHandler{
 		db: db, business: registry,
 		bindingValidator: bindingValidator,
 		initiatorKinds:   shared.SelectionIndex(initiators.Descriptors()),
+		projector:        projector,
 	}
 }
 
@@ -143,6 +155,10 @@ func (h *UpdateFlowHandler) Handle(ctx context.Context, cmd UpdateFlowCmd) (*app
 		WherePK().
 		Exec(ctx); err != nil {
 		return nil, fmt.Errorf("update flow: %w", err)
+	}
+
+	if err := h.projector.SaveTableName(ctx, db, flow.ID, cmd.FormTableName); err != nil {
+		return nil, err
 	}
 
 	if _, err := db.NewDelete().

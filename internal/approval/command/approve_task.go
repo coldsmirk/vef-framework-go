@@ -25,7 +25,7 @@ type ApproveTaskHandler struct {
 	taskSvc       *service.TaskService
 	nodeSvc       *service.NodeService
 	validationSvc *service.ValidationService
-	formStorage   *storage.Dispatcher
+	formStorage   *storage.Projector
 }
 
 // NewApproveTaskHandler creates a new ApproveTaskHandler. formStorage refreshes
@@ -36,7 +36,7 @@ func NewApproveTaskHandler(
 	taskSvc *service.TaskService,
 	nodeSvc *service.NodeService,
 	validSvc *service.ValidationService,
-	formStorage *storage.Dispatcher,
+	formStorage *storage.Projector,
 ) *ApproveTaskHandler {
 	return &ApproveTaskHandler{
 		db:            db,

@@ -30,6 +30,9 @@ type DeployFlowCmd struct {
 	StorageMode    approval.StorageMode
 	FlowDefinition approval.FlowDefinition
 	FormSchema     json.RawMessage
+	// FormMigration is how a table-storage version's data derives from the
+	// published version's; see approval.FormMigration.
+	FormMigration []approval.FieldMigration
 }
 
 // assigneeProvider is the interface for accessing assignees from typed node data.
@@ -50,30 +53,19 @@ type DeployFlowHandler struct {
 	db         orm.DB
 	flowDefSvc *service.FlowDefinitionService
 	formParser approval.FormSchemaParser
+	projector  *storage.Projector
 }
 
-// NewDeployFlowHandler creates a new DeployFlowHandler.
-func NewDeployFlowHandler(db orm.DB, flowDefSvc *service.FlowDefinitionService, formParser approval.FormSchemaParser, registry *business.Registry) *DeployFlowHandler {
-	return &DeployFlowHandler{business: registry, db: db, flowDefSvc: flowDefSvc, formParser: formParser}
-}
-
-// deriveFormFields runs the injected parser over the host schema and normalizes
-// its failure into a form-design outcome. The built-in parser's faults already
-// carry a result.Error (with approval.ErrCodeInvalidFormDesign), so a plain
-// context wrap keeps that specific message first for the API caller. A host
-// parser may return a bare error with no result.Error; wrap it in the form-design
-// sentinel so it still surfaces as an invalid-form-design outcome, not a raw 500.
-func (h *DeployFlowHandler) deriveFormFields(ctx context.Context, schema json.RawMessage) ([]approval.FormFieldDefinition, error) {
-	fields, err := h.formParser.ParseFormFields(ctx, schema)
-	if err != nil {
-		if _, ok := result.AsErr(err); ok {
-			return nil, fmt.Errorf("parse form schema: %w", err)
-		}
-
-		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFormDesign, err)
-	}
-
-	return fields, nil
+// NewDeployFlowHandler creates a new DeployFlowHandler. projector checks a
+// table-storage version's conversion rules against the published version.
+func NewDeployFlowHandler(
+	db orm.DB,
+	flowDefSvc *service.FlowDefinitionService,
+	formParser approval.FormSchemaParser,
+	registry *business.Registry,
+	projector *storage.Projector,
+) *DeployFlowHandler {
+	return &DeployFlowHandler{business: registry, db: db, flowDefSvc: flowDefSvc, formParser: formParser, projector: projector}
 }
 
 // loadDeployFlow loads the flow a deploy targets, locking its row for the rest
@@ -176,7 +168,7 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 			return nil, approval.ErrBusinessKindRequired
 		}
 
-		fields, err = h.deriveFormFields(ctx, cmd.FormSchema)
+		fields, err = service.DeriveFormFields(ctx, h.formParser, cmd.FormSchema)
 		if err != nil {
 			return nil, err
 		}
@@ -228,6 +220,36 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 	return &deployment{nodeData: parsedNodeData, fields: fields, storageMode: storageMode}, nil
 }
 
+// formMigration checks a table-storage version's conversion rules against the
+// published version and returns what the version records; the flow must have
+// a storage table name. A JSON-storage version takes no rules.
+func (h *DeployFlowHandler) formMigration(
+	ctx context.Context,
+	db orm.DB,
+	flowID string,
+	planned *deployment,
+	rules []approval.FieldMigration,
+) (*approval.FormMigration, error) {
+	if planned.storageMode != approval.StorageTable {
+		if len(rules) > 0 {
+			return nil, fmt.Errorf("%w: conversion rules apply to table storage only", approval.ErrFormMigrationInvalid)
+		}
+
+		return nil, nil
+	}
+
+	formStorage, err := storage.LoadStorage(ctx, db, flowID)
+	if err != nil {
+		return nil, err
+	}
+
+	if formStorage == nil {
+		return nil, approval.ErrFormTableNameRequired
+	}
+
+	return h.projector.ValidateMigration(ctx, db, flowID, planned.fields, rules)
+}
+
 func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*approval.FlowVersion, error) {
 	db := contextx.DB(ctx, h.db)
 
@@ -242,6 +264,11 @@ func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*app
 	}
 
 	parsedNodeData, fields := planned.nodeData, planned.fields
+
+	migration, err := h.formMigration(ctx, db, flow.ID, planned, cmd.FormMigration)
+	if err != nil {
+		return nil, err
+	}
 
 	versionNumber, err := nextVersionNumber(ctx, db, flow.ID)
 	if err != nil {
@@ -259,6 +286,7 @@ func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*app
 		FormFields:      fields,
 		BusinessBinding: businessBinding,
 		BusinessKind:    flow.BusinessKind,
+		FormMigration:   migration,
 	}
 	if _, err := db.NewInsert().
 		Model(&version).

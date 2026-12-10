@@ -35,8 +35,7 @@ var expectedTables = []string{
 	"apv_urge_record",
 	"apv_annotation",
 	"apv_void_record",
-	"apv_form_table",
-	"apv_form_table_column",
+	"apv_form_storage",
 }
 
 // obsoleteTables lists tables that earlier versions of the approval
@@ -67,6 +66,13 @@ var addedColumns = []sqlmigration.AddedColumn{
 	{Table: "apv_task", Name: "predecessor_department_id", Definition: "VARCHAR(32)", Comment: "Predecessor Dept"},
 	{Table: "apv_task", Name: "predecessor_department_name", Definition: "VARCHAR(128)", Comment: "Predecessor Dept Name"},
 	{Table: "apv_task", Name: "handover_reason", Definition: "VARCHAR(64)", Comment: "Handover Reason"},
+	{
+		Table:              "apv_flow_version",
+		Name:               "form_migration",
+		Definition:         "TEXT",
+		DialectDefinitions: map[config.DBKind]string{config.Postgres: "JSONB", config.MySQL: "JSON"},
+		Comment:            "Form Migration",
+	},
 }
 
 // Migrate runs the approval module's DDL migration for the given

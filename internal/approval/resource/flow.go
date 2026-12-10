@@ -1,7 +1,9 @@
 package resource
 
 import (
+	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -11,25 +13,32 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/approval/command"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/query"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/page"
 	"github.com/coldsmirk/vef-framework-go/result"
 	"github.com/coldsmirk/vef-framework-go/security"
 )
 
+// formTableTimeout bounds the operations that may rewrite every instance of a
+// flow into its projection tables.
+const formTableTimeout = 10 * time.Minute
+
 // FlowResource handles flow definition management.
 type FlowResource struct {
 	api.Resource
 
-	bus cqrs.Bus
+	bus       cqrs.Bus
+	projector *storage.Projector
 }
 
 // NewFlowResource creates a new flow resource. Flow definitions are managed
 // across tenants: each operation is gated by its permission, and a flow's tenant
 // is whatever the request names.
-func NewFlowResource(bus cqrs.Bus) api.Resource {
+func NewFlowResource(bus cqrs.Bus, projector *storage.Projector) api.Resource {
 	return &FlowResource{
-		bus: bus,
+		bus:       bus,
+		projector: projector,
 		Resource: api.NewRPCResource(
 			"approval/flow",
 			api.WithOperations(
@@ -37,7 +46,19 @@ func NewFlowResource(bus cqrs.Bus) api.Resource {
 				// framework-level audit beyond business events.
 				api.OperationSpec{Action: "create", RequiredPermission: "approval.flow.create", EnableAudit: true},
 				api.OperationSpec{Action: "deploy", RequiredPermission: "approval.flow.deploy", EnableAudit: true},
-				api.OperationSpec{Action: "publish_version", RequiredPermission: "approval.flow.publish", EnableAudit: true},
+				api.OperationSpec{
+					Action:             "publish_version",
+					RequiredPermission: "approval.flow.publish",
+					EnableAudit:        true,
+					Timeout:            formTableTimeout,
+				},
+				api.OperationSpec{
+					Action:             "rebuild_form_table",
+					RequiredPermission: "approval.flow.publish",
+					EnableAudit:        true,
+					Timeout:            formTableTimeout,
+				},
+				api.OperationSpec{Action: "preview_form_migration", RequiredPermission: "approval.flow.deploy", ReadOnly: true},
 				api.OperationSpec{Action: "update", RequiredPermission: "approval.flow.update", EnableAudit: true},
 				api.OperationSpec{Action: "toggle_active", RequiredPermission: "approval.flow.update", EnableAudit: true},
 				api.OperationSpec{Action: "get_graph", RequiredPermission: "approval.flow.query"},
@@ -75,6 +96,8 @@ type CreateFlowParams struct {
 	VoidPolicy             approval.VoidPolicy             `json:"voidPolicy"`
 	VoidFlowCode           *string                         `json:"voidFlowCode"`
 	InitiationWindow       *calendar.WindowRule            `json:"initiationWindow"`
+	// FormTableName names the flow's projection tables under table storage.
+	FormTableName string `json:"formTableName"`
 }
 
 // CreateInitiatorParams contains the parameters for a flow initiator.
@@ -113,6 +136,7 @@ func (r *FlowResource) Create(ctx fiber.Ctx, params CreateFlowParams) error {
 			Initiators:             initiators,
 			VoidPolicy:             params.VoidPolicy, VoidFlowCode: params.VoidFlowCode,
 			InitiationWindow: params.InitiationWindow,
+			FormTableName:    params.FormTableName,
 		},
 	)
 	if err != nil {
@@ -120,6 +144,20 @@ func (r *FlowResource) Create(ctx fiber.Ctx, params CreateFlowParams) error {
 	}
 
 	return result.Ok(flow).Response(ctx)
+}
+
+// FormMigrationParams carries a table-storage design's conversion rules; the
+// version they read is always the published one, resolved by the server.
+type FormMigrationParams struct {
+	Fields []approval.FieldMigration `json:"fields"`
+}
+
+func (p *FormMigrationParams) fields() []approval.FieldMigration {
+	if p == nil {
+		return nil
+	}
+
+	return p.Fields
 }
 
 // DeployFlowParams contains the parameters for deploying a flow definition.
@@ -133,6 +171,7 @@ type DeployFlowParams struct {
 	StorageMode    approval.StorageMode    `json:"storageMode"`
 	FlowDefinition approval.FlowDefinition `json:"flowDefinition" validate:"required"`
 	FormSchema     json.RawMessage         `json:"formSchema"`
+	FormMigration  *FormMigrationParams    `json:"formMigration"`
 }
 
 // Deploy deploys a flow definition.
@@ -146,6 +185,7 @@ func (r *FlowResource) Deploy(ctx fiber.Ctx, params DeployFlowParams) error {
 			StorageMode:    params.StorageMode,
 			FlowDefinition: params.FlowDefinition,
 			FormSchema:     params.FormSchema,
+			FormMigration:  params.FormMigration.fields(),
 		},
 	)
 	if err != nil {
@@ -155,6 +195,35 @@ func (r *FlowResource) Deploy(ctx fiber.Ctx, params DeployFlowParams) error {
 	return result.Ok(version).Response(ctx)
 }
 
+// PreviewFormMigrationParams contains the parameters for previewing what
+// deploying a table-storage design would do to the flow's projection tables.
+type PreviewFormMigrationParams struct {
+	api.P
+
+	FlowID        string               `json:"flowId" validate:"required"`
+	FormSchema    json.RawMessage      `json:"formSchema"`
+	FormMigration *FormMigrationParams `json:"formMigration"`
+}
+
+// PreviewFormMigration reports the structural changes a design makes against
+// the published version and the existing values its rules fail to convert.
+func (r *FlowResource) PreviewFormMigration(ctx fiber.Ctx, params PreviewFormMigrationParams) error {
+	preview, err := cqrs.Send[query.PreviewFormMigrationQuery, *storage.Preview](
+		ctx.Context(),
+		r.bus,
+		query.PreviewFormMigrationQuery{
+			FlowID:        params.FlowID,
+			FormSchema:    params.FormSchema,
+			FormMigration: params.FormMigration.fields(),
+		},
+	)
+	if err != nil {
+		return err
+	}
+
+	return result.Ok(preview).Response(ctx)
+}
+
 // PublishVersionParams contains the parameters for publishing a version.
 type PublishVersionParams struct {
 	api.P
@@ -162,20 +231,45 @@ type PublishVersionParams struct {
 	VersionID string `json:"versionId" validate:"required"`
 }
 
-// PublishVersion publishes a flow version.
+// PublishVersion publishes a flow version. The flow's projection tables are
+// aligned with the version first, outside the publish transaction.
 func (r *FlowResource) PublishVersion(ctx fiber.Ctx, principal *security.Principal, params PublishVersionParams) error {
-	if _, err := cqrs.Send[command.PublishVersionCmd, cqrs.Unit](
-		ctx.Context(),
-		r.bus,
-		command.PublishVersionCmd{
-			VersionID:  params.VersionID,
-			OperatorID: principal.ID,
-		},
-	); err != nil {
+	if err := r.projector.Publish(ctx.Context(), params.VersionID, func(ctx context.Context) error {
+		_, err := cqrs.Send[command.PublishVersionCmd, cqrs.Unit](
+			ctx,
+			r.bus,
+			command.PublishVersionCmd{
+				VersionID:  params.VersionID,
+				OperatorID: principal.ID,
+			},
+		)
+
+		return err
+	}); err != nil {
 		return err
 	}
 
 	return result.Ok().Response(ctx)
+}
+
+// RebuildFormTableParams contains the parameters for rebuilding a flow's
+// projection tables.
+type RebuildFormTableParams struct {
+	api.P
+
+	FlowID string `json:"flowId" validate:"required"`
+}
+
+// RebuildFormTable drops a flow's projection tables and builds them again
+// from every instance, answering how many it wrote and which values did not
+// fit.
+func (r *FlowResource) RebuildFormTable(ctx fiber.Ctx, params RebuildFormTableParams) error {
+	report, err := r.projector.Rebuild(ctx.Context(), params.FlowID)
+	if err != nil {
+		return err
+	}
+
+	return result.Ok(report).Response(ctx)
 }
 
 // GetGraphParams contains the parameters for getting a flow graph.
@@ -277,6 +371,9 @@ type UpdateFlowParams struct {
 	VoidPolicy             approval.VoidPolicy             `json:"voidPolicy"`
 	VoidFlowCode           *string                         `json:"voidFlowCode"`
 	InitiationWindow       *calendar.WindowRule            `json:"initiationWindow"`
+	// FormTableName names the flow's projection tables under table storage;
+	// it is fixed once they exist.
+	FormTableName string `json:"formTableName"`
 }
 
 // Update updates an existing flow.
@@ -306,6 +403,7 @@ func (r *FlowResource) Update(ctx fiber.Ctx, params UpdateFlowParams) error {
 			Initiators:             initiators,
 			VoidPolicy:             params.VoidPolicy, VoidFlowCode: params.VoidFlowCode,
 			InitiationWindow: params.InitiationWindow,
+			FormTableName:    params.FormTableName,
 		},
 	)
 	if err != nil {

@@ -103,7 +103,7 @@ func (s *SharedFlowTestSuite) SetupSuite() {
 		command.NewStartInstanceHandler(s.db, eng, s.numbering, validSvc, nil, nil, nil))
 	s.approve = wrapWithBusAndDB(s.db, eventtest.NewFakeBus(),
 		command.NewApproveTaskHandler(s.db, taskSvc, nodeSvc, validSvc, nil))
-	s.deploy = command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), nil)
+	s.deploy = command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), nil, nil)
 	s.reassign = wrapWithBusAndDB(s.db, eventtest.NewFakeBus(), command.NewReassignTaskHandler(s.db, taskSvc, nil, nil))
 }
 

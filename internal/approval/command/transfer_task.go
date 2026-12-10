@@ -29,7 +29,7 @@ type TransferTaskHandler struct {
 	taskSvc       *service.TaskService
 	validationSvc *service.ValidationService
 	userResolver  approval.UserInfoResolver
-	formStorage   *storage.Dispatcher
+	formStorage   *storage.Projector
 }
 
 // NewTransferTaskHandler creates a new TransferTaskHandler. formStorage refreshes
@@ -40,7 +40,7 @@ func NewTransferTaskHandler(
 	taskSvc *service.TaskService,
 	validationSvc *service.ValidationService,
 	userResolver approval.UserInfoResolver,
-	formStorage *storage.Dispatcher, handovers approval.HandoverResolver,
+	formStorage *storage.Projector, handovers approval.HandoverResolver,
 ) *TransferTaskHandler {
 	return &TransferTaskHandler{
 		handovers:     handovers,

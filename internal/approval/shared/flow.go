@@ -11,6 +11,9 @@ type FlowGraph struct {
 	Version *approval.FlowVersion `json:"version"`
 	Nodes   []approval.FlowNode   `json:"nodes"`
 	Edges   []approval.FlowEdge   `json:"edges"`
+	// FormStorage is the flow's table-storage state; nil while the flow has
+	// no storage table name.
+	FormStorage *approval.FormStorage `json:"formStorage,omitempty"`
 }
 
 // FlowVersionSummary is the version-list projection of a FlowVersion:

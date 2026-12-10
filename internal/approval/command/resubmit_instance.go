@@ -32,19 +32,19 @@ type ResubmitInstanceHandler struct {
 	engine        *engine.FlowEngine
 	validationSvc *service.ValidationService
 	instanceSvc   *service.InstanceService
-	formStorage   *storage.Dispatcher
+	formStorage   *storage.Projector
 }
 
 // NewResubmitInstanceHandler creates a new ResubmitInstanceHandler. formStorage refreshes the
-// version's physical projection row — replacing the instance's prior row, never
-// appending — when its StorageMode is StorageTable; it may be nil in test
-// fixtures that do not exercise table-mode storage.
+// instance's rows in the flow's projection tables — replacing the prior rows,
+// never appending — when the flow has them; it may be nil in test fixtures
+// that do not exercise table-mode storage.
 func NewResubmitInstanceHandler(
 	db orm.DB,
 	eng *engine.FlowEngine,
 	validationSvc *service.ValidationService,
 	instanceSvc *service.InstanceService,
-	formStorage *storage.Dispatcher, registry *business.Registry,
+	formStorage *storage.Projector, registry *business.Registry,
 ) *ResubmitInstanceHandler {
 	return &ResubmitInstanceHandler{business: registry, db: db, engine: eng, validationSvc: validationSvc, instanceSvc: instanceSvc, formStorage: formStorage}
 }
@@ -177,11 +177,11 @@ func (h *ResubmitInstanceHandler) Handle(ctx context.Context, cmd ResubmitInstan
 		return cqrs.Unit{}, err
 	}
 
-	// Refresh the table-mode projection so the physical table reflects the
+	// Refresh the table-mode projection so the flow's tables reflect the
 	// resubmitted form data. SyncInstanceProjection replaces the instance's
-	// existing row (idempotent per instance), so a resubmit refreshes rather
-	// than duplicates; the merged form_data is already persisted above, so JSON
-	// mode is a no-op.
+	// existing rows (idempotent per instance), so a resubmit refreshes rather
+	// than duplicates; the merged form_data is already persisted above, so a
+	// flow without tables is a no-op.
 	if h.formStorage != nil {
 		if err := h.formStorage.SyncInstanceProjection(ctx, db, instance); err != nil {
 			return cqrs.Unit{}, fmt.Errorf("sync form projection on resubmit: %w", err)

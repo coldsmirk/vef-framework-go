@@ -29,7 +29,7 @@ type RollbackTaskHandler struct {
 	instanceSvc   *service.InstanceService
 	validationSvc *service.ValidationService
 	engine        *engine.FlowEngine
-	formStorage   *storage.Dispatcher
+	formStorage   *storage.Projector
 }
 
 // NewRollbackTaskHandler creates a new RollbackTaskHandler. formStorage refreshes
@@ -41,7 +41,7 @@ func NewRollbackTaskHandler(
 	instanceSvc *service.InstanceService,
 	validationSvc *service.ValidationService,
 	eng *engine.FlowEngine,
-	formStorage *storage.Dispatcher,
+	formStorage *storage.Projector,
 ) *RollbackTaskHandler {
 	return &RollbackTaskHandler{
 		db:            db,

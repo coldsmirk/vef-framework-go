@@ -18,21 +18,23 @@ func TestManagementResourceRequiredPermissions(t *testing.T) {
 	}
 
 	t.Run("FlowResource", func(t *testing.T) {
-		resource := iresource.NewFlowResource(nil)
+		resource := iresource.NewFlowResource(nil, nil)
 		specs := collectSpecs(resource, collectors...)
 
 		expected := map[string]string{
-			"create":              "approval.flow.create",
-			"deploy":              "approval.flow.deploy",
-			"publish_version":     "approval.flow.publish",
-			"get_graph":           "approval.flow.query",
-			"find_flows":          "approval.flow.query",
-			"update":              "approval.flow.update",
-			"toggle_active":       "approval.flow.update",
-			"find_versions":       "approval.flow.query",
-			"find_initiators":     "approval.flow.query",
-			"list_business_kinds": "approval.flow.query",
-			"list_kind_options":   "approval.flow.query",
+			"create":                 "approval.flow.create",
+			"deploy":                 "approval.flow.deploy",
+			"publish_version":        "approval.flow.publish",
+			"rebuild_form_table":     "approval.flow.publish",
+			"preview_form_migration": "approval.flow.deploy",
+			"get_graph":              "approval.flow.query",
+			"find_flows":             "approval.flow.query",
+			"update":                 "approval.flow.update",
+			"toggle_active":          "approval.flow.update",
+			"find_versions":          "approval.flow.query",
+			"find_initiators":        "approval.flow.query",
+			"list_business_kinds":    "approval.flow.query",
+			"list_kind_options":      "approval.flow.query",
 		}
 
 		assertRequiredPermissions(t, specs, expected)

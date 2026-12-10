@@ -25,7 +25,7 @@ type RejectTaskHandler struct {
 	taskSvc       *service.TaskService
 	nodeSvc       *service.NodeService
 	validationSvc *service.ValidationService
-	formStorage   *storage.Dispatcher
+	formStorage   *storage.Projector
 }
 
 // NewRejectTaskHandler creates a new RejectTaskHandler. formStorage refreshes
@@ -36,7 +36,7 @@ func NewRejectTaskHandler(
 	taskSvc *service.TaskService,
 	nodeSvc *service.NodeService,
 	validationSvc *service.ValidationService,
-	formStorage *storage.Dispatcher,
+	formStorage *storage.Projector,
 ) *RejectTaskHandler {
 	return &RejectTaskHandler{
 		db:            db,
