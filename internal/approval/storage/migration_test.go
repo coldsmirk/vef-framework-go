@@ -86,8 +86,8 @@ func TestPlanDesign(t *testing.T) {
 		plan, err := planDesign(engine, baseVersion(textField("reason")), []approval.FormFieldDefinition{textField("purpose")},
 			[]approval.FieldMigration{{Key: "purpose", From: "reason"}})
 		require.NoError(t, err, "A rename reads an existing source")
-		assert.Equal(t, []Change{{Key: "purpose", Kind: ChangeRenamed, From: "reason"}}, plan.changes,
-			"The source is consumed, so it is not reported removed")
+		assert.Equal(t, []Change{{Key: "purpose", Kind: ChangeRenamed, From: "reason", After: &textShape}}, plan.changes,
+			"The source is consumed, so it is not reported removed; the target shape is reported without a before")
 	})
 
 	t.Run("RenameWithRetype", func(t *testing.T) {
@@ -107,7 +107,7 @@ func TestPlanDesign(t *testing.T) {
 		require.NoError(t, err, "Table and column renames read existing sources")
 		assert.Equal(t, []Change{
 			{Key: "items", Kind: ChangeRenamed, From: "lines"},
-			{Key: "items.title", Kind: ChangeRenamed, From: "name"},
+			{Key: "items.title", Kind: ChangeRenamed, From: "name", After: &textShape},
 			{Key: "items.when", Kind: ChangeAdded, After: &dateShape},
 			{Key: "items.gone", Kind: ChangeRemoved},
 		}, plan.changes, "The table is renamed and its columns diffed")

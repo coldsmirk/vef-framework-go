@@ -31,9 +31,12 @@ type Change struct {
 	Key  string     `json:"key"`
 	Kind ChangeKind `json:"change"`
 	// From is the source a renamed field reads.
-	From   string       `json:"from,omitempty"`
+	From string `json:"from,omitempty"`
+	// Before is the source column's shape, set when the shape moved.
 	Before *ColumnShape `json:"before,omitempty"`
-	After  *ColumnShape `json:"after,omitempty"`
+	// After is the target column's shape, set for every scalar field and
+	// column the design keeps or adds; a detail table has none.
+	After *ColumnShape `json:"after,omitempty"`
 	// IsRuleRequired reports that the column type changed incompatibly, so
 	// the design must say how existing values convert.
 	IsRuleRequired bool `json:"isRuleRequired"`
@@ -344,7 +347,7 @@ func (d *differ) table(field, src approval.FormFieldDefinition, hasSource bool) 
 // needs a conversion rule.
 func (d *differ) compare(key, source, targetKey string, before, after ColumnShape) {
 	required := !after.accepts(before)
-	change := Change{Key: key, IsRuleRequired: required}
+	change := Change{Key: key, After: &after, IsRuleRequired: required}
 
 	switch {
 	case source != targetKey:
@@ -357,7 +360,7 @@ func (d *differ) compare(key, source, targetKey string, before, after ColumnShap
 	}
 
 	if before != after {
-		change.Before, change.After = &before, &after
+		change.Before = &before
 	}
 
 	d.changes = append(d.changes, change)

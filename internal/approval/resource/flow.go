@@ -20,8 +20,8 @@ import (
 	"github.com/coldsmirk/vef-framework-go/security"
 )
 
-// formTableTimeout bounds the operations that may rewrite every instance of a
-// flow into its projection tables.
+// formTableTimeout bounds the operations that may convert every instance of a
+// flow into its projection tables, writing or only previewing.
 const formTableTimeout = 10 * time.Minute
 
 // FlowResource handles flow definition management.
@@ -58,7 +58,12 @@ func NewFlowResource(bus cqrs.Bus, projector *storage.Projector) api.Resource {
 					EnableAudit:        true,
 					Timeout:            formTableTimeout,
 				},
-				api.OperationSpec{Action: "preview_form_migration", RequiredPermission: "approval.flow.deploy", ReadOnly: true},
+				api.OperationSpec{
+					Action:             "preview_form_migration",
+					RequiredPermission: "approval.flow.deploy",
+					ReadOnly:           true,
+					Timeout:            formTableTimeout,
+				},
 				api.OperationSpec{Action: "update", RequiredPermission: "approval.flow.update", EnableAudit: true},
 				api.OperationSpec{Action: "toggle_active", RequiredPermission: "approval.flow.update", EnableAudit: true},
 				api.OperationSpec{Action: "get_graph", RequiredPermission: "approval.flow.query"},
