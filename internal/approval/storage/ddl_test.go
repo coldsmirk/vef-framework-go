@@ -8,6 +8,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/config"
+	"github.com/coldsmirk/vef-framework-go/i18n"
 )
 
 func ddlTables(t *testing.T) (main, child tableSpec) {
@@ -37,8 +38,12 @@ func TestCreateTableStatements(t *testing.T) {
 				"    projected_at TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP\n" +
 				")",
 			"COMMENT ON TABLE apv_form_leave IS 'Leave''s form'",
+			"COMMENT ON COLUMN apv_form_leave.id IS '" + i18n.T("approval_form_table_column_id") + "'",
+			"COMMENT ON COLUMN apv_form_leave.instance_id IS '" + i18n.T("approval_form_table_column_instance_id") + "'",
+			"COMMENT ON COLUMN apv_form_leave.flow_version_id IS '" + i18n.T("approval_form_table_column_flow_version_id") + "'",
 			"COMMENT ON COLUMN apv_form_leave.reason IS 'Reason'",
-		}, createTableStatements(config.Postgres, main), "The main table is created unnamed-constrained, with comments after")
+			"COMMENT ON COLUMN apv_form_leave.projected_at IS '" + i18n.T("approval_form_table_column_projected_at") + "'",
+		}, createTableStatements(config.Postgres, main), "The main table is created unnamed-constrained, with every column commented after")
 
 		statements := createTableStatements(config.Postgres, child)
 		assert.Contains(t, statements[0], "instance_id VARCHAR(32) NOT NULL,", "A child table holds many rows per instance")
@@ -52,6 +57,8 @@ func TestCreateTableStatements(t *testing.T) {
 		statements := createTableStatements(config.MySQL, child)
 		require.Len(t, statements, 1, "MySQL declares the index and comments inline")
 		assert.Contains(t, statements[0], "qty BIGINT COMMENT 'Qty'", "Column comments are inline")
+		assert.Contains(t, statements[0], "row_index BIGINT NOT NULL COMMENT '"+i18n.T("approval_form_table_column_row_index")+"'",
+			"Built-in columns are commented inline too")
 		assert.Contains(t, statements[0], "    INDEX (instance_id)\n)", "The instance index is declared inline and unnamed")
 		assert.Contains(t, statements[0], ") COMMENT 'Leave''s form - Items'", "The table comment is inline")
 		assert.Contains(t, statements[0], "projected_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP", "projected_at defaults to now")
@@ -98,8 +105,10 @@ func TestCommentStatements(t *testing.T) {
 	assert.False(t, ok, "SQLite has no table comments")
 
 	id, _ := main.column("id")
-	_, ok = columnCommentStatement(config.Postgres, main, id)
-	assert.False(t, ok, "A built-in column has no label to comment")
+	stmt, ok = columnCommentStatement(config.Postgres, main, id)
+	assert.True(t, ok, "A built-in column is commented")
+	assert.Equal(t, "COMMENT ON COLUMN apv_form_leave.id IS '"+i18n.T("approval_form_table_column_id")+"'", stmt,
+		"The built-in comment is the configured language's")
 }
 
 func TestQuoteComment(t *testing.T) {

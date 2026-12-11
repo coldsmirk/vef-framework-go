@@ -128,9 +128,10 @@ func tableCommentStatement(kind config.DBKind, table tableSpec) (string, bool) {
 	}
 }
 
-// columnCommentStatement renders setting a column's comment. MySQL restates
-// the column definition, which for a data column is its type alone; SQLite
-// has no comments.
+// columnCommentStatement renders setting a column's comment; SQLite has none.
+// MySQL restates the column definition, so there it serves data columns
+// alone, whose definition is their type: a built-in column's carries its key,
+// and MySQL comments it inline when its table is created.
 func columnCommentStatement(kind config.DBKind, table tableSpec, column columnSpec) (string, bool) {
 	if column.Label == "" {
 		return "", false

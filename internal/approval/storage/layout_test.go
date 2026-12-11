@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/i18n"
 )
 
 func columnNames(table tableSpec) []string {
@@ -106,6 +107,17 @@ func TestBuildTables(t *testing.T) {
 		require.True(t, ok, "The sanitized column should be found")
 		assert.Equal(t, "Start Date", column.SourceKey, "A column reads its original key")
 		assert.Equal(t, "Start Date", column.Label, "A field without a label is labeled by its key")
+
+		for name, message := range map[string]string{
+			"id":              "approval_form_table_column_id",
+			"instance_id":     "approval_form_table_column_instance_id",
+			"flow_version_id": "approval_form_table_column_flow_version_id",
+			"projected_at":    "approval_form_table_column_projected_at",
+		} {
+			builtin, ok := main.column(name)
+			require.True(t, ok, "The built-in column %s should be found", name)
+			assert.Equal(t, i18n.T(message), builtin.Label, "The built-in column %s is commented in the configured language", name)
+		}
 	})
 
 	t.Run("ChildTable", func(t *testing.T) {
@@ -125,6 +137,9 @@ func TestBuildTables(t *testing.T) {
 			"Child tables carry row_index instead of flow_version_id")
 		assert.Equal(t, []string{"id", "instance_id", "flow_version_id", "projected_at"}, columnNames(tables[0]),
 			"A detail field adds no main table column")
+
+		rowIndex, _ := child.column("row_index")
+		assert.Equal(t, i18n.T("approval_form_table_column_row_index"), rowIndex.Label, "The row index is commented too")
 	})
 
 	t.Run("ChildLabelWithoutFlowName", func(t *testing.T) {
@@ -148,8 +163,17 @@ func TestBuildTables(t *testing.T) {
 
 		value, _ := child.column("checkitem_value")
 		assert.Equal(t, "checkItem.value", value.SourceKey, "A cell column reads a dotted key")
-		assert.Equal(t, "Item (value)", value.Label, "The item cell is labeled by its title")
+		assert.Equal(t, i18n.T("approval_form_table_column_cell_value", map[string]any{"label": "Item"}), value.Label,
+			"The item cell is labeled by its title")
 		assert.Equal(t, ColumnShape{Type: approval.ColumnText}, value.Shape, "Cell columns are text")
+
+		label, _ := child.column("checkitem_label")
+		assert.Equal(t, i18n.T("approval_form_table_column_cell_label", map[string]any{"label": "Item"}), label.Label,
+			"The item's label cell is told from its value cell")
+
+		group, _ := child.column("checkgroup_value")
+		assert.Equal(t, i18n.T("approval_form_table_column_cell_value", map[string]any{"label": i18n.T("approval_form_table_column_group")}),
+			group.Label, "The group cell, which has no title, is labeled as the group rather than by its key")
 	})
 
 	t.Run("RejectsInvalidFields", func(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/i18n"
 )
 
 // legacyNumberScale is the scale a number field without an explicit column
@@ -171,13 +172,9 @@ func buildTables(tableName, flowName string, fields []approval.FormFieldDefiniti
 	}
 
 	main := tableSpec{
-		Name:  MainTableName(tableName),
-		Label: flowName,
-		Columns: []columnSpec{
-			{Name: columnID, Role: roleID},
-			{Name: columnInstanceID, Role: roleInstanceID},
-			{Name: columnFlowVersionID, Role: roleFlowVersionID},
-		},
+		Name:    MainTableName(tableName),
+		Label:   flowName,
+		Columns: []columnSpec{builtinColumn(roleID), builtinColumn(roleInstanceID), builtinColumn(roleFlowVersionID)},
 	}
 	tables := []tableSpec{main}
 
@@ -191,7 +188,7 @@ func buildTables(tableName, flowName string, fields []approval.FormFieldDefiniti
 		tables[0].Columns = append(tables[0].Columns, dataColumn(field))
 	}
 
-	tables[0].Columns = append(tables[0].Columns, columnSpec{Name: columnProjectedAt, Role: roleProjectedAt})
+	tables[0].Columns = append(tables[0].Columns, builtinColumn(roleProjectedAt))
 
 	return tables, nil
 }
@@ -202,11 +199,7 @@ func buildChildTable(tableName, flowName string, field approval.FormFieldDefinit
 		Name:     childTableName(tableName, field.Key),
 		FieldKey: field.Key,
 		Label:    label,
-		Columns: []columnSpec{
-			{Name: columnID, Role: roleID},
-			{Name: columnInstanceID, Role: roleInstanceID},
-			{Name: columnRowIndex, Role: roleRowIndex},
-		},
+		Columns:  []columnSpec{builtinColumn(roleID), builtinColumn(roleInstanceID), builtinColumn(roleRowIndex)},
 	}
 
 	if flowName != "" {
@@ -215,7 +208,7 @@ func buildChildTable(tableName, flowName string, field approval.FormFieldDefinit
 
 	if rows := field.FixedRows; rows != nil {
 		if rows.Grouped != nil {
-			child.Columns = append(child.Columns, cellColumns(rows.Grouped.Key, rows.Grouped.Key)...)
+			child.Columns = append(child.Columns, cellColumns(rows.Grouped.Key, i18n.T("approval_form_table_column_group"))...)
 		}
 
 		child.Columns = append(child.Columns, cellColumns(rows.ItemKey, cmp.Or(rows.ItemTitle, rows.ItemKey))...)
@@ -225,9 +218,27 @@ func buildChildTable(tableName, flowName string, field approval.FormFieldDefinit
 		child.Columns = append(child.Columns, dataColumn(column))
 	}
 
-	child.Columns = append(child.Columns, columnSpec{Name: columnProjectedAt, Role: roleProjectedAt})
+	child.Columns = append(child.Columns, builtinColumn(roleProjectedAt))
 
 	return child
+}
+
+// builtinColumns names each column the projection maintains itself and the
+// message commenting it.
+var builtinColumns = map[columnRole]struct{ name, message string }{
+	roleID:            {columnID, "approval_form_table_column_id"},
+	roleInstanceID:    {columnInstanceID, "approval_form_table_column_instance_id"},
+	roleFlowVersionID: {columnFlowVersionID, "approval_form_table_column_flow_version_id"},
+	roleRowIndex:      {columnRowIndex, "approval_form_table_column_row_index"},
+	roleProjectedAt:   {columnProjectedAt, "approval_form_table_column_projected_at"},
+}
+
+// builtinColumn is a built-in column, commented in the configured language so
+// a report author reading the tables needs no key.
+func builtinColumn(role columnRole) columnSpec {
+	column := builtinColumns[role]
+
+	return columnSpec{Name: column.name, Role: role, Label: i18n.T(column.message)}
 }
 
 func dataColumn(field approval.FormFieldDefinition) columnSpec {
@@ -242,10 +253,11 @@ func dataColumn(field approval.FormFieldDefinition) columnSpec {
 func cellColumns(cellKey, label string) []columnSpec {
 	valueCol, labelCol := fixedRowColumnNames(cellKey)
 	text := ColumnShape{Type: approval.ColumnText}
+	data := map[string]any{"label": label}
 
 	return []columnSpec{
-		{Name: valueCol, Shape: text, SourceKey: cellKey + ".value", Label: label + " (value)"},
-		{Name: labelCol, Shape: text, SourceKey: cellKey + ".label", Label: label + " (label)"},
+		{Name: valueCol, Shape: text, SourceKey: cellKey + ".value", Label: i18n.T("approval_form_table_column_cell_value", data)},
+		{Name: labelCol, Shape: text, SourceKey: cellKey + ".label", Label: i18n.T("approval_form_table_column_cell_label", data)},
 	}
 }
 

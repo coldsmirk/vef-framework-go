@@ -9,6 +9,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/config"
+	"github.com/coldsmirk/vef-framework-go/i18n"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/binding"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/command"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/formeditor"
@@ -16,6 +17,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
 	"github.com/coldsmirk/vef-framework-go/internal/eventtest"
 	"github.com/coldsmirk/vef-framework-go/internal/expression/exprlang"
+	ischema "github.com/coldsmirk/vef-framework-go/internal/schema"
 	"github.com/coldsmirk/vef-framework-go/internal/sqlmigration"
 	"github.com/coldsmirk/vef-framework-go/internal/testx"
 	"github.com/coldsmirk/vef-framework-go/lock"
@@ -202,6 +204,25 @@ func (s *StorageTableTestSuite) columns(table string) []string {
 	return names
 }
 
+// comments reads a table's comment and its columns' comments back from the
+// catalog.
+func (s *StorageTableTestSuite) comments(table string) (string, map[string]string) {
+	inspector, err := ischema.NewService(s.env.RawDB, &config.DataSourcesConfig{
+		Map: map[string]config.DataSourceConfig{"primary": *s.env.DS},
+	})
+	s.Require().NoError(err, "Should open the schema service")
+
+	inspected, err := inspector.GetTableSchema(s.ctx, table)
+	s.Require().NoError(err, "Should inspect %s", table)
+
+	columns := make(map[string]string, len(inspected.Columns))
+	for _, column := range inspected.Columns {
+		columns[column.Name] = column.Comment
+	}
+
+	return inspected.Comment, columns
+}
+
 // text reads one text column of an instance's main-table row.
 func (s *StorageTableTestSuite) text(table, column, instanceID string) *string {
 	var value *string
@@ -291,6 +312,46 @@ func (s *StorageTableTestSuite) TestFirstPublishCreatesTables() {
 	s.Equal(new("trip"), s.text("apv_form_first", "reason", instance.ID), "Starting projects the main row")
 	s.Equal(new(versionID), s.text("apv_form_first", "flow_version_id", instance.ID), "The row records the instance's version")
 	s.Equal(2, s.count("apv_form_first__items", instance.ID), "Each detail line projects a child row")
+}
+
+func (s *StorageTableTestSuite) TestTablesCarryComments() {
+	if s.kind == config.SQLite {
+		s.T().Skip("SQLite keeps no table or column comments")
+	}
+
+	schema := formEditorSchemaJSON(s.T(),
+		formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
+		formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
+			{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
+		}},
+	)
+	flow := s.mustCreateFlow("tbl-comment", "commented")
+	s.release(flow.ID, approval.StorageTable, schema)
+
+	table, columns := s.comments("apv_form_commented")
+	s.Equal(flow.Name, table, "The main table is commented with the flow name")
+	s.Equal(map[string]string{
+		"id":              i18n.T("approval_form_table_column_id"),
+		"instance_id":     i18n.T("approval_form_table_column_instance_id"),
+		"flow_version_id": i18n.T("approval_form_table_column_flow_version_id"),
+		"reason":          "Reason",
+		"projected_at":    i18n.T("approval_form_table_column_projected_at"),
+	}, columns, "Every main-table column carries a comment: built-in ones in the configured language, data ones their field's label")
+
+	table, columns = s.comments("apv_form_commented__items")
+	s.Equal(flow.Name+" - Items", table, "A child table is commented with the flow and its field")
+	s.Equal(i18n.T("approval_form_table_column_row_index"), columns["row_index"], "The row index is commented")
+	s.Equal("Name", columns["name"], "A detail column carries its label")
+
+	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+		formEditorWidget{Type: "textarea", Key: "reason", Label: "Cause"},
+		formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
+			{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
+		}},
+	))
+
+	_, columns = s.comments("apv_form_commented")
+	s.Equal("Cause", columns["reason"], "Relabeling a field updates its column comment in place")
 }
 
 func (s *StorageTableTestSuite) TestTableNameLockedOnceTablesExist() {
