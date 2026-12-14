@@ -7,9 +7,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 
-	"github.com/coldsmirk/vef-framework-go/api"
 	"github.com/coldsmirk/vef-framework-go/config"
-	"github.com/coldsmirk/vef-framework-go/internal/api/shared"
 	"github.com/coldsmirk/vef-framework-go/result"
 )
 
@@ -32,57 +30,6 @@ func TestBuildLoggerName(t *testing.T) {
 			assert.Equal(t, tt.expected, result, "Should build correct logger name")
 		})
 	}
-}
-
-// TestRequiredPermissionFromOperation tests the requiredPermissionFromOperation helper function.
-func TestRequiredPermissionFromOperation(t *testing.T) {
-	t.Run("WithRequiredPermission", func(t *testing.T) {
-		op := &api.Operation{
-			Auth: &api.AuthConfig{
-				Options: map[string]any{
-					shared.AuthOptionRequiredPermission: "sys.user.read",
-				},
-			},
-		}
-
-		token := requiredPermissionFromOperation(op)
-		assert.Equal(t, "sys.user.read", token, "Should extract required permission")
-	})
-
-	t.Run("WithoutRequiredPermission", func(t *testing.T) {
-		op := &api.Operation{
-			Auth: &api.AuthConfig{
-				Options: map[string]any{},
-			},
-		}
-
-		token := requiredPermissionFromOperation(op)
-		assert.Empty(t, token, "Should return empty when no required permission")
-	})
-
-	t.Run("NilOptions", func(t *testing.T) {
-		op := &api.Operation{
-			Auth: &api.AuthConfig{
-				Options: nil,
-			},
-		}
-
-		token := requiredPermissionFromOperation(op)
-		assert.Empty(t, token, "Should return empty when options is nil")
-	})
-
-	t.Run("WrongType", func(t *testing.T) {
-		op := &api.Operation{
-			Auth: &api.AuthConfig{
-				Options: map[string]any{
-					shared.AuthOptionRequiredPermission: 123,
-				},
-			},
-		}
-
-		token := requiredPermissionFromOperation(op)
-		assert.Empty(t, token, "Should return empty when required permission is not a string")
-	})
 }
 
 // TestExtractErrorInfo tests the extractErrorInfo helper function.

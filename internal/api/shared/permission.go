@@ -1,6 +1,10 @@
 package shared
 
-import "regexp"
+import (
+	"regexp"
+
+	"github.com/coldsmirk/vef-framework-go/api"
+)
 
 // permissionTokenPattern enforces the dot-separator convention; case is left
 // unconstrained. A token is an opaque key that must match the one a
@@ -12,4 +16,16 @@ var permissionTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)
 // framework's dot-separated naming convention.
 func IsValidPermissionToken(token string) bool {
 	return permissionTokenPattern.MatchString(token)
+}
+
+// RequiredPermission returns the permission token the engine folded into an
+// operation's auth options, or "" when the operation declares none.
+func RequiredPermission(op *api.Operation) string {
+	if op.Auth == nil {
+		return ""
+	}
+
+	token, _ := op.Auth.Options[AuthOptionRequiredPermission].(string)
+
+	return token
 }

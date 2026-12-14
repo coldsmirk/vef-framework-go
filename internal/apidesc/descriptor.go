@@ -82,7 +82,7 @@ func Describe(operations []*api.Operation) *Catalog {
 			Identifier: op.Identifier,
 			Kind:       resourceKind(op),
 			Auth:       authStrategy(op),
-			Permission: requiredPermission(op),
+			Permission: shared.RequiredPermission(op),
 			Audit:      op.EnableAudit,
 			ReadOnly:   op.ReadOnly,
 			TimeoutMs:  op.Timeout.Milliseconds(),
@@ -258,16 +258,4 @@ func authStrategy(op *api.Operation) string {
 	}
 
 	return op.Auth.Strategy
-}
-
-// requiredPermission reads the permission the engine folded into the auth
-// options while building the operation.
-func requiredPermission(op *api.Operation) string {
-	if op.Auth == nil {
-		return ""
-	}
-
-	permission, _ := op.Auth.Options[shared.AuthOptionRequiredPermission].(string)
-
-	return permission
 }

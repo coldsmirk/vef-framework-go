@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/coldsmirk/vef-framework-go/api"
 )
 
 func TestIsValidPermissionToken(t *testing.T) {
@@ -35,6 +37,27 @@ func TestIsValidPermissionToken(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.valid, IsValidPermissionToken(tt.token),
 				"Permission token validity should match the expectation")
+		})
+	}
+}
+
+func TestRequiredPermission(t *testing.T) {
+	tests := []struct {
+		name string
+		auth *api.AuthConfig
+		want string
+	}{
+		{"Declared", &api.AuthConfig{Options: map[string]any{AuthOptionRequiredPermission: "sys.user.read"}}, "sys.user.read"},
+		{"NotDeclared", &api.AuthConfig{Options: map[string]any{}}, ""},
+		{"NilOptions", &api.AuthConfig{}, ""},
+		{"NilAuth", nil, ""},
+		{"WrongType", &api.AuthConfig{Options: map[string]any{AuthOptionRequiredPermission: 123}}, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, RequiredPermission(&api.Operation{Auth: tt.auth}),
+				"RequiredPermission should return the declared string token or empty")
 		})
 	}
 }

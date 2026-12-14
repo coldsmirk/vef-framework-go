@@ -83,7 +83,7 @@ func (m *Auth) Process(ctx fiber.Ctx) error {
 	contextx.SetPrincipal(ctx, principal)
 	ctx.SetContext(contextx.SetPrincipal(ctx.Context(), principal))
 
-	if permission := requiredPermissionFromOperation(op); permission != "" {
+	if permission := shared.RequiredPermission(op); permission != "" {
 		if err := m.checkPermission(ctx.Context(), principal, permission); err != nil {
 			return err
 		}
@@ -116,13 +116,4 @@ func (m *Auth) checkPermission(ctx context.Context, principal *security.Principa
 	}
 
 	return nil
-}
-
-// requiredPermissionFromOperation extracts the required permission token from an operation's auth options.
-func requiredPermissionFromOperation(op *api.Operation) string {
-	if token, ok := op.Auth.Options[shared.AuthOptionRequiredPermission].(string); ok {
-		return token
-	}
-
-	return ""
 }
