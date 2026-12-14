@@ -13,6 +13,8 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/internal/apptest"
+	ilicense "github.com/coldsmirk/vef-framework-go/internal/license"
+	"github.com/coldsmirk/vef-framework-go/license"
 	"github.com/coldsmirk/vef-framework-go/security"
 )
 
@@ -86,6 +88,9 @@ func approvalHostDependencies() fx.Option {
 // fx.ValidateApp builds and resolves the graph without invoking constructors or
 // running lifecycle hooks, so this needs no config file and no database.
 func TestBootOptionsGraphResolves(t *testing.T) {
+	product, _ := testLicenseProduct(t)
+	licensed := &LicenseGate{boot: ilicense.Unrestricted(&product)}
+
 	cases := []struct {
 		name    string
 		options []fx.Option
@@ -106,6 +111,15 @@ func TestBootOptionsGraphResolves(t *testing.T) {
 		},
 		{name: "Integration", options: []fx.Option{IntegrationModule}},
 		{name: "FormAPI", options: []fx.Option{FormAPIModule}},
+		{
+			name: "License",
+			options: []fx.Option{
+				licensed.Module(),
+				// license.Service is what hosts inject to filter menus, so it must
+				// reach the root scope like approval.Service.
+				fx.Invoke(func(license.Service) {}),
+			},
+		},
 		{
 			name:    "AllModules",
 			options: []fx.Option{ApprovalModule, IntegrationModule, FormAPIModule, approvalHostDependencies()},

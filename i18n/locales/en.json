@@ -355,5 +355,14 @@
   "form_api_default_value_kind_invalid": "Invalid default value kind for parameter {{.name}}: {{.kind}}",
   "form_api_default_value_reference_invalid": "Invalid default value reference path for parameter {{.name}}: {{.path}} (must start with $user, $applicant, $globals, or $node)",
   "form_api_default_value_expression_empty": "Default value expression for parameter {{.name}} cannot be empty",
-  "form_api_mapping_key_not_found": "Option mapping {{.field}} references unknown record field {{.key}}"
+  "form_api_mapping_key_not_found": "Option mapping {{.field}} references unknown record field {{.key}}",
+  "license_file_invalid": "Invalid license file: malformed or signature verification failed",
+  "license_product_mismatch": "The license file was issued for another product",
+  "license_deployment_mismatch": "The license file is bound to another deployment",
+  "license_expired": "The license file has expired",
+  "license_outdated": "The license file was issued before the current license",
+  "license_maintenance_expired": "The license's maintenance ended before this version was built",
+  "license_not_licensed": "This feature is not licensed or its license has expired",
+  "license_not_available": "No usable license; ask an administrator to import a valid license file",
+  "license_content": "License file"
 }

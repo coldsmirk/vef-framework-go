@@ -1,0 +1,236 @@
+package license
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/coldsmirk/vef-framework-go/config"
+	"github.com/coldsmirk/vef-framework-go/internal/logx"
+	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/orm"
+)
+
+var logger = logx.Named("license")
+
+// Boot is the license decision taken before the application graph is built:
+// the evaluation the gates read, and the set of catalog items the process
+// therefore assembles. The runtime half starts from it.
+type Boot struct {
+	product        *license.Product
+	catalog        *catalog
+	deploymentCode string
+	snapshot       *snapshot
+	assembled      map[string]bool
+}
+
+// Load evaluates the product's license against the primary database: it
+// provisions and verifies sys_license, creates the deployment's row on first
+// boot, imports a newer license file when one sits at the configured path, and
+// advances the clock watermark. Database and schema failures are returned; a
+// missing or unusable license is not an error, it yields a Boot that assembles
+// nothing gated.
+func Load(
+	ctx context.Context,
+	db orm.DB,
+	kind config.DBKind,
+	product *license.Product,
+	cfg *config.LicenseConfig,
+	now time.Time,
+) (*Boot, error) {
+	if cfg.AutoMigrate {
+		if err := Migrate(ctx, db, kind); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := Verify(ctx, db, kind); err != nil {
+		return nil, err
+	}
+
+	st := &store{db: db, product: product.Code}
+
+	rec, err := st.ensure(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+
+	deploymentCode, err := resolveDeploymentCode(ctx, db, product, rec.DeploymentID)
+	if err != nil {
+		return nil, err
+	}
+
+	cat := newCatalog(product.Catalog)
+
+	imported, err := importFile(ctx, st, product, deploymentCode, cfg.EffectiveFile(), evaluate(product, cat, deploymentCode, rec.stored(), now), now)
+	if err != nil {
+		return nil, err
+	}
+
+	if imported {
+		if rec, err = st.load(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	snap := evaluate(product, cat, deploymentCode, rec.stored(), now)
+	if err := st.observe(ctx, now); err != nil {
+		return nil, err
+	}
+
+	boot := &Boot{
+		product:        product,
+		catalog:        cat,
+		deploymentCode: deploymentCode,
+		snapshot:       snap,
+		assembled:      snap.granted(now),
+	}
+	boot.report(now)
+
+	return boot, nil
+}
+
+// Unrestricted returns a Boot that assembles every catalog item without
+// touching a database. It serves API manifest export, where the graph is built
+// but never started and the manifest must describe the whole product.
+func Unrestricted(product *license.Product) *Boot {
+	cat := newCatalog(product.Catalog)
+
+	assembled := make(map[string]bool, len(cat.parents))
+	for code := range cat.parents {
+		assembled[code] = true
+	}
+
+	return &Boot{
+		product:   product,
+		catalog:   cat,
+		snapshot:  evaluate(product, cat, "", stored{}, time.Now()),
+		assembled: assembled,
+	}
+}
+
+// Assembles reports whether the gate for code assembles its options. A code
+// the catalog does not declare is an error, since a gate that can never open
+// is a typo rather than a decision.
+func (b *Boot) Assembles(code string) (bool, error) {
+	if !b.catalog.has(code) {
+		return false, fmt.Errorf("%w: %q", ErrUnknownEntitlement, code)
+	}
+
+	if !b.assembled[code] {
+		logger.Infof("Feature %q (%s) is not licensed; its modules are not assembled", code, b.catalog.names[code])
+
+		return false, nil
+	}
+
+	return true, nil
+}
+
+func (b *Boot) report(now time.Time) {
+	status := b.snapshot.status(now, b.assembled)
+	if !status.State.Usable() {
+		logger.Warnf(
+			"License for %s is %s (%s); only unlicensed features are available. Deployment code: %s",
+			b.product.Code, status.State, status.Reason, b.deploymentCode,
+		)
+
+		return
+	}
+
+	logger.Infof(
+		"License %s for %s is %s, issued to %s; %d of %d catalog items licensed. Deployment code: %s",
+		status.License.ID, b.product.Code, status.State, status.License.Licensee,
+		len(b.assembled), len(b.catalog.parents), b.deploymentCode,
+	)
+}
+
+func resolveDeploymentCode(ctx context.Context, db orm.DB, product *license.Product, deploymentID string) (string, error) {
+	if product.DeploymentCode == nil {
+		return deploymentID, nil
+	}
+
+	code, err := product.DeploymentCode(ctx, db, deploymentID)
+	if err != nil {
+		return "", fmt.Errorf("derive deployment code: %w", err)
+	}
+
+	return code, nil
+}
+
+// importFile stores the license file at path when it is admissible and differs
+// from the stored license, reporting whether it did. A file that cannot be
+// admitted is logged, not returned: a stale or wrong file beside the
+// configuration must not keep a deployment from starting on the license it
+// already has.
+func importFile(ctx context.Context, st *store, product *license.Product, deploymentCode, path string, current *snapshot, now time.Time) (bool, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // operator-configured path
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		logger.Warnf("License file %s cannot be read: %v", path, err)
+
+		return false, nil
+	}
+
+	content := strings.TrimSpace(string(data))
+	if content == strings.TrimSpace(current.raw) {
+		return false, nil
+	}
+
+	lic, err := admit(product, deploymentCode, current, content, now)
+	if errors.Is(err, license.ErrOutdated) {
+		logger.Infof("License file %s was issued before the stored license and is ignored", path)
+
+		return false, nil
+	}
+
+	if err != nil {
+		logger.Warnf("License file %s is not imported: %v", path, err)
+
+		return false, nil
+	}
+
+	if err := st.saveContent(ctx, content, orm.OperatorSystem, now); err != nil {
+		return false, err
+	}
+
+	logger.Infof("Imported license %s from %s", lic.ID, path)
+
+	return true, nil
+}
+
+// admit decides whether content may replace the license current holds,
+// returning the API error an import reports when it may not.
+func admit(product *license.Product, deploymentCode string, current *snapshot, content string, now time.Time) (*license.License, error) {
+	lic, err := license.Parse(content, product.Verifier)
+	if err != nil {
+		logger.Warnf("Rejected a license: %v", err)
+
+		return nil, license.ErrFileInvalid
+	}
+
+	switch state, _ := applicability(product, deploymentCode, lic); state {
+	case license.StateProductMismatch:
+		return nil, license.ErrProductMismatch
+	case license.StateDeploymentMismatch:
+		return nil, license.ErrDeploymentMismatch
+	case license.StateMaintenanceExpired:
+		return nil, license.ErrMaintenanceExpired
+	}
+
+	if current.phase(lic.ExpiresAt, now) == license.StateExpired {
+		return nil, license.ErrExpired
+	}
+
+	if replaced := current.replaceable(); replaced != nil && lic.IssuedAt.Before(replaced.IssuedAt) {
+		return nil, license.ErrOutdated
+	}
+
+	return lic, nil
+}

@@ -7,10 +7,10 @@ import (
 var Module = fx.Module(
 	"vef:config",
 	fx.Provide(
-		newConfig,
+		Load,
 		newAppConfig,
 		newAPIConfig,
-		newDataSourcesConfig,
+		NewDataSourcesConfig,
 		newCORSConfig,
 		newSecurityConfig,
 		newRedisConfig,

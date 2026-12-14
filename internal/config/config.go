@@ -26,7 +26,10 @@ func (v *ViperConfig) Unmarshal(key string, target any) error {
 	return v.v.UnmarshalKey(key, target, decodeUsingConfigTagOption)
 }
 
-func newConfig() (config.Config, error) {
+// Load reads application.toml from the framework's search path. The fx module
+// provides it, and vef.LoadLicense calls it directly because the license is
+// decided before the application graph is built.
+func Load() (config.Config, error) {
 	v := viper.NewWithOptions(
 		viper.KeyDelimiter("."),
 		viper.WithLogger(ilogx.NewSLogger("config", 3, logx.LevelWarn)),

@@ -20,7 +20,7 @@ import (
 // NopConfig implements config.Config for testing without file dependencies.
 // It returns nil for every Unmarshal call except vef.data_sources, where it
 // injects a default in-memory SQLite primary so the framework's
-// newDataSourcesConfig (which requires a primary entry) can boot. Tests that
+// NewDataSourcesConfig (which requires a primary entry) can boot. Tests that
 // need a different primary or extra sources override the result via
 // fx.Replace(&config.DataSourcesConfig{...}).
 type NopConfig struct{}

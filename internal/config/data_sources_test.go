@@ -41,7 +41,7 @@ func (c *DataSourcesTestConfig) Unmarshal(key string, target any) error {
 
 func TestNewDataSourcesConfig(t *testing.T) {
 	t.Run("LoadsPrimaryAndSecondary", func(t *testing.T) {
-		cfg, err := newDataSourcesConfig(&DataSourcesTestConfig{
+		cfg, err := NewDataSourcesConfig(&DataSourcesTestConfig{
 			values: map[string]any{
 				"vef.data_sources": map[string]pkgconfig.DataSourceConfig{
 					"primary": {Kind: pkgconfig.Postgres},
@@ -58,14 +58,14 @@ func TestNewDataSourcesConfig(t *testing.T) {
 	t.Run("UnmarshalFailureFails", func(t *testing.T) {
 		expectedErr := errors.New("decode failed")
 
-		_, err := newDataSourcesConfig(&DataSourcesTestConfig{err: expectedErr})
+		_, err := NewDataSourcesConfig(&DataSourcesTestConfig{err: expectedErr})
 
 		require.ErrorIs(t, err, expectedErr, "Unmarshal failure should preserve the original error")
 		require.ErrorContains(t, err, "unmarshal vef.data_sources", "Unmarshal failure should identify the data sources key")
 	})
 
 	t.Run("MissingPrimaryFails", func(t *testing.T) {
-		_, err := newDataSourcesConfig(&DataSourcesTestConfig{
+		_, err := NewDataSourcesConfig(&DataSourcesTestConfig{
 			values: map[string]any{
 				"vef.data_sources": map[string]pkgconfig.DataSourceConfig{
 					"audit": {Kind: pkgconfig.MySQL},
@@ -77,7 +77,7 @@ func TestNewDataSourcesConfig(t *testing.T) {
 	})
 
 	t.Run("EmptyConfigFails", func(t *testing.T) {
-		_, err := newDataSourcesConfig(&DataSourcesTestConfig{values: map[string]any{}})
+		_, err := NewDataSourcesConfig(&DataSourcesTestConfig{values: map[string]any{}})
 
 		require.ErrorIs(t, err, ErrPrimaryDataSourceMissing, "Absent vef.data_sources should be rejected")
 	})

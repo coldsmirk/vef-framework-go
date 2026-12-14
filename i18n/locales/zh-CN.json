@@ -355,5 +355,14 @@
   "form_api_default_value_kind_invalid": "参数 {{.name}} 的默认值类型无效：{{.kind}}",
   "form_api_default_value_reference_invalid": "参数 {{.name}} 的默认引用路径无效：{{.path}}（仅支持 $user / $applicant / $globals / $node 路径）",
   "form_api_default_value_expression_empty": "参数 {{.name}} 的默认表达式不能为空",
-  "form_api_mapping_key_not_found": "选项映射 {{.field}} 指定的字段 {{.key}} 不存在于返回记录中"
+  "form_api_mapping_key_not_found": "选项映射 {{.field}} 指定的字段 {{.key}} 不存在于返回记录中",
+  "license_file_invalid": "授权文件无效：格式不正确或签名校验失败",
+  "license_product_mismatch": "授权文件不属于本产品",
+  "license_deployment_mismatch": "授权文件绑定的部署码与本部署不符",
+  "license_expired": "授权文件已过期",
+  "license_outdated": "授权文件的签发时间早于当前授权",
+  "license_maintenance_expired": "授权的维保期已结束，不适用于当前版本",
+  "license_not_licensed": "该功能未获授权或授权已到期",
+  "license_not_available": "系统授权不可用，请联系管理员导入有效的授权文件",
+  "license_content": "授权文件"
 }
