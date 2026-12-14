@@ -25,8 +25,10 @@ func setupHelpColors(cmd *cobra.Command) {
 		return nil
 	})
 
-	cmd.SetHelpFunc(func(*cobra.Command, []string) {
-		_ = cmd.Usage()
+	// Children inherit this function, so it must describe the command asked
+	// about, never the one it was installed on.
+	cmd.SetHelpFunc(func(helped *cobra.Command, _ []string) {
+		_ = helped.Usage()
 	})
 }
 
