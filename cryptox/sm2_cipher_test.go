@@ -3,6 +3,7 @@ package cryptox
 import (
 	"crypto/rand"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"testing"
@@ -78,6 +79,56 @@ func TestSm2CipherFromPem(t *testing.T) {
 	decrypted, err := cipher.Decrypt(ciphertext)
 	require.NoError(t, err, "Should decrypt ciphertext successfully")
 	assert.Equal(t, plaintext, decrypted, "Decrypted text should match original plaintext")
+}
+
+// TestSm2CipherFromPKCS8 tests keys in the standard PKCS#8 form that OpenSSL,
+// GmSSL and gmsm's own PEM writers produce.
+func TestSm2CipherFromPKCS8(t *testing.T) {
+	priv, err := generateSM2KeyPair()
+	require.NoError(t, err, "Should generate SM2 key pair")
+
+	pemPriv, err := x509.WritePrivateKeyToPem(priv, nil)
+	require.NoError(t, err, "Should write the private key as PKCS#8 PEM")
+	pemPub, err := x509.WritePublicKeyToPem(&priv.PublicKey)
+	require.NoError(t, err, "Should write the public key as PEM")
+
+	derPriv, err := x509.MarshalSm2UnecryptedPrivateKey(priv)
+	require.NoError(t, err, "Should marshal the private key as PKCS#8 DER")
+
+	derPub, err := x509.MarshalSm2PublicKey(&priv.PublicKey)
+	require.NoError(t, err, "Should marshal the public key as DER")
+
+	constructors := []struct {
+		name  string
+		build func() (CipherSigner, error)
+	}{
+		{"PEM", func() (CipherSigner, error) { return NewSM2FromPEM(pemPriv, pemPub) }},
+		{"Hex", func() (CipherSigner, error) {
+			return NewSM2FromHex(hex.EncodeToString(derPriv), hex.EncodeToString(derPub))
+		}},
+		{"Base64", func() (CipherSigner, error) {
+			return NewSM2FromBase64(base64.StdEncoding.EncodeToString(derPriv), base64.StdEncoding.EncodeToString(derPub))
+		}},
+	}
+
+	for _, c := range constructors {
+		t.Run(c.name, func(t *testing.T) {
+			signer, err := c.build()
+			require.NoError(t, err, "Should accept a PKCS#8 private key")
+
+			signature, err := signer.Sign("pkcs8 message")
+			require.NoError(t, err, "Should sign with the parsed private key")
+
+			valid, err := signer.Verify("pkcs8 message", signature)
+			require.NoError(t, err, "Should verify the signature")
+			assert.True(t, valid, "Signature made with the parsed key should verify against its public key")
+		})
+	}
+
+	t.Run("Garbage", func(t *testing.T) {
+		_, err := NewSM2FromPEM(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{0x30, 0x00}}), nil)
+		require.Error(t, err, "A private key in neither form should be rejected")
+	})
 }
 
 // TestSm2CipherFromHex tests creating SM2 cipher from hex-encoded keys.

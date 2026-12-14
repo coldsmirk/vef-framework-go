@@ -64,7 +64,7 @@ func NewSM2FromHex(privateKeyHex, publicKeyHex string) (CipherSigner, error) {
 	if privateKeyHex != "" {
 		if keyBytes, err := hex.DecodeString(privateKeyHex); err != nil {
 			return nil, fmt.Errorf("failed to decode private key from hex: %w", err)
-		} else if privateKey, err = x509.ParseSm2PrivateKey(keyBytes); err != nil {
+		} else if privateKey, err = parseSM2PrivateKey(keyBytes); err != nil {
 			return nil, fmt.Errorf("failed to parse private key: %w", err)
 		}
 	}
@@ -89,7 +89,7 @@ func NewSM2FromBase64(privateKeyBase64, publicKeyBase64 string) (CipherSigner, e
 	if privateKeyBase64 != "" {
 		if keyBytes, err := base64.StdEncoding.DecodeString(privateKeyBase64); err != nil {
 			return nil, fmt.Errorf("failed to decode private key from base64: %w", err)
-		} else if privateKey, err = x509.ParseSm2PrivateKey(keyBytes); err != nil {
+		} else if privateKey, err = parseSM2PrivateKey(keyBytes); err != nil {
 			return nil, fmt.Errorf("failed to parse private key: %w", err)
 		}
 	}
@@ -142,7 +142,26 @@ func parseSM2PrivateKeyFromPEM(pemData []byte) (*sm2.PrivateKey, error) {
 		return nil, ErrFailedDecodePEMBlock
 	}
 
-	return x509.ParseSm2PrivateKey(block.Bytes)
+	return parseSM2PrivateKey(block.Bytes)
+}
+
+// parseSM2PrivateKey reads a DER-encoded SM2 private key in either standard
+// form: PKCS#8, which is what OpenSSL, GmSSL and gmsm's own writers produce,
+// or the bare SEC1 structure this package used to accept exclusively. The
+// structures differ in their second element, so the two attempts cannot
+// mistake one form for the other.
+func parseSM2PrivateKey(der []byte) (*sm2.PrivateKey, error) {
+	key, pkcs8Err := x509.ParsePKCS8UnecryptedPrivateKey(der)
+	if pkcs8Err == nil {
+		return key, nil
+	}
+
+	key, sec1Err := x509.ParseSm2PrivateKey(der)
+	if sec1Err != nil {
+		return nil, fmt.Errorf("neither PKCS#8 (%w) nor SEC1 (%w)", pkcs8Err, sec1Err)
+	}
+
+	return key, nil
 }
 
 func parseSM2PublicKeyFromPEM(pemData []byte) (*sm2.PublicKey, error) {
