@@ -30,13 +30,15 @@ import (
 //	        auth.Module, sys.Module, md.Module, // base modules, always assembled
 //	        lic.Gate("scp", scp.Module),
 //	        lic.Gate("approval", vef.ApprovalModule, approvalx.Module),
+//	        lic.GateAny([]string{"hr", "mms"}, hr.Module), // shared by both
 //	    )
 //	}
 //
 // A missing or unusable license does not stop the application: it starts with
 // its base modules and the license page, so the deployment can import a
 // license and restart. A failure to read the configuration or reach the
-// primary database does stop it, through the options Gate and Module return.
+// primary database does stop it, through the options the gates and Module
+// return.
 type LicenseGate struct {
 	boot *ilicensing.Boot
 	err  error
@@ -97,15 +99,43 @@ func loadLicense(product *licensing.Product) (*ilicensing.Boot, error) {
 	return ilicensing.Load(ctx, db, primary.Kind, product, &licenseConfig, time.Now())
 }
 
+// AssumeLicense returns the gate a license granting exactly codes, and through
+// the catalog tree their descendants, would produce, decided in memory: it
+// reads no configuration and opens no database. It is for tests that build the
+// application under one sale to prove it assembles, typically once per
+// combination through ExportAPI, and licensing.Service answers as that license
+// would. A started application rereads sys_license like any deployment, so it
+// stands in for no license at run time. A code the catalog does not declare
+// fails the application, as it does in a gate.
+func AssumeLicense(product licensing.Product, codes ...string) *LicenseGate {
+	if err := product.Validate(); err != nil {
+		return &LicenseGate{err: err}
+	}
+
+	boot, err := ilicensing.Assumed(&product, codes)
+
+	return &LicenseGate{boot: boot, err: err}
+}
+
 // Gate assembles options only when the license grants the catalog item code.
 // A code the product catalog does not declare fails the application, since a
 // gate that can never open is a typo rather than a decision.
 func (g *LicenseGate) Gate(code string, options ...fx.Option) fx.Option {
+	return g.GateAny([]string{code}, options...)
+}
+
+// GateAny assembles options when the license grants any of the catalog items
+// codes. It is for code that features sold separately share, such as a module
+// one feature is built on and another reuses: the code is present whenever
+// either is licensed, while each feature's permission tokens still answer to
+// its own grant at run time. Every code must be declared in the catalog, and
+// an empty list fails the application, since such a gate can never open.
+func (g *LicenseGate) GateAny(codes []string, options ...fx.Option) fx.Option {
 	if g.err != nil {
 		return fx.Error(fmt.Errorf("load license: %w", g.err))
 	}
 
-	assembles, err := g.boot.Assembles(code)
+	assembles, err := g.boot.Assembles(codes...)
 	if err != nil {
 		return fx.Error(err)
 	}

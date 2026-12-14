@@ -148,6 +148,71 @@ func TestUnrestricted(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnknownEntitlement, "A gate naming an undeclared code is a typo, unrestricted or not")
 }
 
+func TestAssumed(t *testing.T) {
+	product, _ := newTestProduct(t)
+
+	t.Run("GrantCoversDescendantsOnly", func(t *testing.T) {
+		boot, err := Assumed(product, []string{"sch"})
+		require.NoError(t, err, "sch is a catalog code")
+
+		for code, want := range map[string]bool{
+			"sch":               true,
+			"sch.roster":        true,
+			"sch.roster.export": false,
+			"medical_affairs":   false,
+			"scp":               false,
+		} {
+			assembles, err := boot.Assembles(code)
+			require.NoErrorf(t, err, "%s is a catalog code", code)
+			assert.Equalf(t, want, assembles, "Assembling %s under a grant of sch", code)
+		}
+	})
+
+	t.Run("SnapshotAgreesWithTheGates", func(t *testing.T) {
+		boot, err := Assumed(product, []string{"sch"})
+		require.NoError(t, err, "sch is a catalog code")
+
+		assert.Equal(t, licensing.StateActive, boot.snapshot.state(testNow), "An assumed license should read as active")
+		assert.True(t, boot.snapshot.allowsPermission("sch.roster.query", testNow), "A token of a granted item should be allowed")
+		assert.False(t, boot.snapshot.allowsPermission("sch.roster.export.run", testNow), "A token owned by an add-on outside the grant should be refused")
+		assert.False(t, boot.snapshot.status(testNow, boot.assembled).RestartRequired, "The runtime half should start in step with the gates")
+	})
+
+	t.Run("UnknownCodeIsRefused", func(t *testing.T) {
+		_, err := Assumed(product, []string{"sch", "pacs"})
+		require.ErrorIs(t, err, ErrUnknownEntitlement, "Assuming an undeclared code is a typo")
+	})
+}
+
+func TestBootAssembles(t *testing.T) {
+	product, _ := newTestProduct(t)
+
+	boot, err := Assumed(product, []string{"scp"})
+	require.NoError(t, err, "scp is a catalog code")
+
+	t.Run("AnyGrantedCodeOpens", func(t *testing.T) {
+		assembles, err := boot.Assembles("sch", "scp")
+		require.NoError(t, err, "Both codes are declared")
+		assert.True(t, assembles, "One granted code should open the gate")
+	})
+
+	t.Run("NoGrantedCodeStaysClosed", func(t *testing.T) {
+		assembles, err := boot.Assembles("sch", "mqm")
+		require.NoError(t, err, "Both codes are declared")
+		assert.False(t, assembles, "A gate none of whose codes is granted should stay closed")
+	})
+
+	t.Run("EveryCodeMustBeDeclared", func(t *testing.T) {
+		_, err := boot.Assembles("scp", "pacs")
+		require.ErrorIs(t, err, ErrUnknownEntitlement, "A typo must not hide behind a code that opens the gate")
+	})
+
+	t.Run("NoCodeIsRefused", func(t *testing.T) {
+		_, err := boot.Assembles()
+		require.ErrorIs(t, err, ErrGateWithoutEntitlement, "A gate naming nothing can never open")
+	})
+}
+
 func TestAdmit(t *testing.T) {
 	product, signer := newTestProduct(t)
 	cat := newCatalog(product.Catalog)

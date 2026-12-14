@@ -3,6 +3,7 @@ package vef
 import (
 	"crypto/rand"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,16 +40,31 @@ func testLicenseProduct(t *testing.T) (licensing.Product, cryptox.Signer) {
 	}, signer
 }
 
-// gateAssembles reports whether the gate's options reached the graph, by
-// asking for a value only the gated option supplies.
+// gateAssembles reports whether Gate passes its options for code to the graph.
 func gateAssembles(t *testing.T, gate *LicenseGate, code string) bool {
+	t.Helper()
+
+	return supplyAssembles(t, func(supply fx.Option) fx.Option { return gate.Gate(code, supply) })
+}
+
+// gateAnyAssembles reports whether GateAny passes its options for codes to the
+// graph.
+func gateAnyAssembles(t *testing.T, gate *LicenseGate, codes ...string) bool {
+	t.Helper()
+
+	return supplyAssembles(t, func(supply fx.Option) fx.Option { return gate.GateAny(codes, supply) })
+}
+
+// supplyAssembles reports whether gated let the supply it wraps reach the
+// graph, by asking for the value only that supply provides.
+func supplyAssembles(t *testing.T, gated func(supply fx.Option) fx.Option) bool {
 	t.Helper()
 
 	type marker struct{}
 
 	var got *marker
 
-	app := fx.New(fx.NopLogger, gate.Gate(code, fx.Supply(&marker{})), fx.Populate(&got))
+	app := fx.New(fx.NopLogger, gated(fx.Supply(&marker{})), fx.Populate(&got))
 	if err := app.Err(); err != nil {
 		require.ErrorContains(t, err, "missing type", "Only the gated supply may be missing: %v", err)
 
@@ -123,5 +139,93 @@ func TestLoadLicense(t *testing.T) {
 
 		gate := LoadLicense(product)
 		require.Error(t, fx.New(fx.NopLogger, gate.Module()).Err(), "A boot that cannot read its configuration must stop")
+	})
+}
+
+func TestAssumeLicense(t *testing.T) {
+	product, _ := testLicenseProduct(t)
+	// The self-service leave entry is coded under scp but sold with scheduling.
+	product.Catalog = []licensing.Item{
+		{Code: "sch", Name: "Scheduling", Children: []licensing.Item{{Code: "scp.my_leave", Name: "My Leave"}}},
+		{Code: "scp", Name: "Documents"},
+	}
+
+	t.Run("GatesFollowTheGrant", func(t *testing.T) {
+		gate := AssumeLicense(product, "sch")
+
+		assert.True(t, gateAssembles(t, gate, "sch"), "The granted item should be assembled")
+		assert.True(t, gateAssembles(t, gate, "scp.my_leave"), "A grant should cover the item's catalog descendants")
+		assert.False(t, gateAssembles(t, gate, "scp"), "An item the license does not grant should not be assembled")
+	})
+
+	t.Run("NoCodesGrantsNothing", func(t *testing.T) {
+		gate := AssumeLicense(product)
+
+		assert.False(t, gateAssembles(t, gate, "sch"), "A license granting nothing should assemble nothing gated")
+		assert.False(t, gateAssembles(t, gate, "scp"), "A license granting nothing should assemble nothing gated")
+	})
+
+	t.Run("ServiceAnswersAsTheLicense", func(t *testing.T) {
+		writeConfigProject(t)
+
+		var svc licensing.Service
+
+		gate := AssumeLicense(product, "sch")
+		err := ExportAPI(io.Discard, gate.Module(), fx.Populate(&svc))
+		require.NoError(t, err, "The runtime half should build from an assumed license without a database")
+		require.NotNil(t, svc, "licensing.Service should be injectable")
+
+		assert.Equal(t, licensing.StateActive, svc.Status().State, "An assumed license should read as active")
+		assert.True(t, svc.Allows("sch"), "The granted item should be allowed")
+		assert.False(t, svc.Allows("scp"), "An item the license does not grant should not be allowed")
+		assert.True(t, svc.AllowsPermission("scp.my_leave.create"), "A token owned by a granted descendant should be allowed")
+		assert.False(t, svc.AllowsPermission("scp.doc.query"), "A token owned by an ungranted item should be refused")
+		assert.True(t, svc.AllowsPermission("sys.user.query"), "A token no item owns should not be license-controlled")
+	})
+
+	t.Run("UnknownCodeFailsTheGraph", func(t *testing.T) {
+		gate := AssumeLicense(product, "pacs")
+
+		require.ErrorContains(t, fx.New(fx.NopLogger, gate.Module()).Err(), "pacs", "Module must surface the undeclared code")
+		require.ErrorContains(t, fx.New(fx.NopLogger, gate.Gate("sch")).Err(), "pacs", "A gate must surface it too")
+	})
+
+	t.Run("InvalidProductFailsTheGraph", func(t *testing.T) {
+		invalid := product
+		invalid.Verifier = nil
+
+		gate := AssumeLicense(invalid, "sch")
+		require.ErrorIs(t, fx.New(fx.NopLogger, gate.Gate("sch")).Err(), licensing.ErrInvalidProduct, "The declaration error must stop the application")
+	})
+}
+
+func TestGateAny(t *testing.T) {
+	product, _ := testLicenseProduct(t)
+
+	t.Run("OpensWhenAnyCodeIsGranted", func(t *testing.T) {
+		gate := AssumeLicense(product, "scp")
+
+		assert.True(t, gateAnyAssembles(t, gate, "sch", "scp"), "One granted code should open the gate")
+		assert.True(t, gateAnyAssembles(t, gate, "scp", "sch"), "The order of the codes should not matter")
+	})
+
+	t.Run("StaysClosedWhenNoneIsGranted", func(t *testing.T) {
+		gate := AssumeLicense(product)
+
+		assert.False(t, gateAnyAssembles(t, gate, "sch", "scp"), "A gate none of whose codes is granted should stay closed")
+	})
+
+	t.Run("UnknownCodeFailsTheGraph", func(t *testing.T) {
+		gate := AssumeLicense(product, "sch")
+
+		err := fx.New(fx.NopLogger, gate.GateAny([]string{"sch", "pacs"})).Err()
+		require.ErrorContains(t, err, "pacs", "An undeclared code must stop the application even when another code opens the gate")
+	})
+
+	t.Run("EmptyListFailsTheGraph", func(t *testing.T) {
+		gate := AssumeLicense(product, "sch")
+
+		err := fx.New(fx.NopLogger, gate.GateAny(nil)).Err()
+		require.ErrorContains(t, err, "at least one entitlement", "A gate naming no code can never open and must stop the application")
 	})
 }

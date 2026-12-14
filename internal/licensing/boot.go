@@ -113,21 +113,65 @@ func Unrestricted(product *licensing.Product) *Boot {
 	}
 }
 
-// Assembles reports whether the gate for code assembles its options. A code
-// the catalog does not declare is an error, since a gate that can never open
-// is a typo rather than a decision.
-func (b *Boot) Assembles(code string) (bool, error) {
-	if !b.catalog.has(code) {
-		return false, fmt.Errorf("%w: %q", ErrUnknownEntitlement, code)
+// Assumed returns a Boot decided as a license granting exactly codes would
+// decide it, without a database: the gates open for those items and their
+// catalog descendants, and the runtime half starts from the same grant. It
+// serves tests that build the application under one sale.
+func Assumed(product *licensing.Product, codes []string) (*Boot, error) {
+	cat := newCatalog(product.Catalog)
+
+	lic := &licensing.License{
+		Version:      licensing.FormatVersion,
+		Product:      product.Code,
+		Entitlements: make([]licensing.Entitlement, 0, len(codes)),
+	}
+	for _, code := range codes {
+		if !cat.has(code) {
+			return nil, fmt.Errorf("%w: %q", ErrUnknownEntitlement, code)
+		}
+
+		lic.Entitlements = append(lic.Entitlements, licensing.Entitlement{Code: code})
 	}
 
-	if !b.assembled[code] {
-		logger.Infof("Feature %q (%s) is not licensed; its modules are not assembled", code, b.catalog.names[code])
+	snap := &snapshot{product: product, catalog: cat, license: lic, grants: grantsOf(lic)}
 
-		return false, nil
+	return &Boot{
+		product:   product,
+		catalog:   cat,
+		snapshot:  snap,
+		assembled: snap.granted(time.Now()),
+	}, nil
+}
+
+// Assembles reports whether a gate naming codes assembles its options, which
+// it does when any of them is granted. A code the catalog does not declare,
+// or no code at all, is an error, since a gate that can never open is a typo
+// rather than a decision.
+func (b *Boot) Assembles(codes ...string) (bool, error) {
+	if len(codes) == 0 {
+		return false, ErrGateWithoutEntitlement
 	}
 
-	return true, nil
+	for _, code := range codes {
+		if !b.catalog.has(code) {
+			return false, fmt.Errorf("%w: %q", ErrUnknownEntitlement, code)
+		}
+	}
+
+	for _, code := range codes {
+		if b.assembled[code] {
+			return true, nil
+		}
+	}
+
+	features := make([]string, len(codes))
+	for i, code := range codes {
+		features[i] = fmt.Sprintf("%q (%s)", code, b.catalog.names[code])
+	}
+
+	logger.Infof("Modules gated on %s are not assembled: not licensed", strings.Join(features, " or "))
+
+	return false, nil
 }
 
 func (b *Boot) report(now time.Time) {
