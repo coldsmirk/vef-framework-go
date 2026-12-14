@@ -8,6 +8,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/cmd/vef-cli/cmd/buildinfo"
 	"github.com/coldsmirk/vef-framework-go/cmd/vef-cli/cmd/exportapi"
+	"github.com/coldsmirk/vef-framework-go/cmd/vef-cli/cmd/licensing"
 	"github.com/coldsmirk/vef-framework-go/cmd/vef-cli/cmd/modelschema"
 	"github.com/coldsmirk/vef-framework-go/cmd/vef-cli/cmd/scaffold"
 )
@@ -47,6 +48,7 @@ func init() {
 		buildinfo.Command(),
 		modelschema.Command(),
 		exportapi.Command(),
+		licensing.Command(),
 	}
 
 	setupHelpColors(rootCmd)
