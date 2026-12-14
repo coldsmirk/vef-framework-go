@@ -82,7 +82,7 @@ func TestLicenseResource(t *testing.T) {
 	now := time.Now()
 
 	boot, err := ilicensing.Load(context.Background(), orm.New(bunDB), ds.Kind, product,
-		&config.LicenseConfig{AutoMigrate: true, File: filepath.Join(t.TempDir(), "absent.lic")}, now)
+		&config.LicenseConfig{AutoMigrate: true, File: filepath.Join(t.TempDir(), "absent.lic")}, "", now)
 	require.NoError(t, err, "Should evaluate the license before the graph is built")
 
 	var app apptest.Suite

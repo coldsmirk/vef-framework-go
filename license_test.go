@@ -108,6 +108,29 @@ func TestLoadLicense(t *testing.T) {
 		assert.False(t, gateAssembles(t, gate, "scp"), "The unlicensed module should not")
 	})
 
+	t.Run("ImportsTheFileBesideTheConfiguration", func(t *testing.T) {
+		// The configuration sits in the working directory of a container, not
+		// in a configs directory, and names no license file.
+		dir := t.TempDir()
+		toml := fmt.Sprintf("[vef.data_sources.primary]\ntype = \"sqlite\"\npath = %q\n\n[vef.license]\nauto_migrate = true\n", filepath.Join(dir, "app.db"))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "application.toml"), []byte(toml), 0o600), "Should write the configuration")
+		t.Setenv(config.EnvConfigPath, dir)
+
+		content, err := licensing.Sign(licensing.License{
+			ID:           "LIC-2",
+			Product:      "smp",
+			Licensee:     "Second Hospital",
+			IssuedAt:     time.Now().Add(-time.Hour),
+			Entitlements: []licensing.Entitlement{{Code: "scp"}},
+		}, signer)
+		require.NoError(t, err, "Should sign the license")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, config.DefaultLicenseFileName), []byte(content), 0o600), "Should drop the license beside the configuration")
+
+		gate := LoadLicense(product)
+		require.NoError(t, gate.err, "A boot with a license beside the configuration should succeed")
+		assert.True(t, gateAssembles(t, gate, "scp"), "The license beside the configuration should be imported")
+	})
+
 	t.Run("ExportModeOpensEveryGate", func(t *testing.T) {
 		t.Setenv(EnvExportAPI, "-")
 		t.Setenv(config.EnvConfigPath, t.TempDir())

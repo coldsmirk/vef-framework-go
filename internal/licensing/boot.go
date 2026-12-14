@@ -30,7 +30,8 @@ type Boot struct {
 
 // Load evaluates the product's license against the primary database: it
 // provisions and verifies sys_license, creates the deployment's row on first
-// boot, imports a newer license file when one sits at the configured path, and
+// boot, imports a newer license file when one sits at the configured path or,
+// with none configured, beside the configuration file in configDir, and
 // advances the clock watermark. Database and schema failures are returned; a
 // missing or unusable license is not an error, it yields a Boot that assembles
 // nothing gated.
@@ -40,6 +41,7 @@ func Load(
 	kind config.DBKind,
 	product *licensing.Product,
 	cfg *config.LicenseConfig,
+	configDir string,
 	now time.Time,
 ) (*Boot, error) {
 	if cfg.AutoMigrate {
@@ -66,7 +68,7 @@ func Load(
 
 	cat := newCatalog(product.Catalog)
 
-	imported, err := importFile(ctx, st, product, deploymentCode, cfg.EffectiveFile(), evaluate(product, cat, deploymentCode, rec.stored(), now), now)
+	imported, err := importFile(ctx, st, product, deploymentCode, cfg.EffectiveFile(configDir), evaluate(product, cat, deploymentCode, rec.stored(), now), now)
 	if err != nil {
 		return nil, err
 	}

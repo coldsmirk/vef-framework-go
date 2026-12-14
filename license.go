@@ -64,7 +64,7 @@ func LoadLicense(product licensing.Product) *LicenseGate {
 }
 
 func loadLicense(product *licensing.Product) (*ilicensing.Boot, error) {
-	cfg, err := iconfig.Load()
+	cfg, err := iconfig.Read()
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func loadLicense(product *licensing.Product) (*ilicensing.Boot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
 
-	return ilicensing.Load(ctx, db, primary.Kind, product, &licenseConfig, time.Now())
+	return ilicensing.Load(ctx, db, primary.Kind, product, &licenseConfig, cfg.Dir(), time.Now())
 }
 
 // AssumeLicense returns the gate a license granting exactly codes, and through

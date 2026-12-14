@@ -55,7 +55,7 @@ func TestLoad(t *testing.T) {
 		t.Run("FirstBootCreatesTheDeployment", func(t *testing.T) {
 			resetLicenseTable(t, env)
 
-			boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: missingFile}, testNow)
+			boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: missingFile}, "", testNow)
 			require.NoError(t, err, "A first boot without a license should succeed on %s", env.DS.Kind)
 
 			_, err = uuid.Parse(boot.deploymentCode)
@@ -63,7 +63,7 @@ func TestLoad(t *testing.T) {
 			assert.Empty(t, boot.assembled, "Nothing is assembled without a license")
 			assert.Equal(t, licensing.StateMissing, boot.snapshot.state(testNow), "The license should read missing")
 
-			again, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: missingFile}, testNow.Add(time.Hour))
+			again, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: missingFile}, "", testNow.Add(time.Hour))
 			require.NoError(t, err, "A second boot should succeed")
 			assert.Equal(t, boot.deploymentCode, again.deploymentCode, "The deployment code must survive restarts")
 
@@ -73,20 +73,20 @@ func TestLoad(t *testing.T) {
 		t.Run("SchemaRequiredWithoutAutoMigrate", func(t *testing.T) {
 			resetLicenseTable(t, env)
 
-			_, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: missingFile}, testNow)
+			_, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: missingFile}, "", testNow)
 			require.ErrorIs(t, err, ErrSchemaOutdated, "A missing table without auto-migration must stop the boot")
 		})
 
 		t.Run("ImportsTheFileBesideTheConfiguration", func(t *testing.T) {
 			resetLicenseTable(t, env)
 
-			first, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: missingFile}, testNow)
+			first, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: missingFile}, "", testNow)
 			require.NoError(t, err, "Should provision the deployment")
 
 			content := signLicense(t, signer, func(l *licensing.License) { l.DeploymentCode = first.deploymentCode })
 			file := writeLicenseFile(t, content)
 
-			boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: file}, testNow)
+			boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: file}, "", testNow)
 			require.NoError(t, err, "A boot with a license file should succeed")
 			assert.Equal(t, licensing.StateActive, boot.snapshot.state(testNow), "The bound license should apply")
 			assert.True(t, boot.assembled["sch"], "Licensed modules should be assembled")
@@ -98,7 +98,7 @@ func TestLoad(t *testing.T) {
 
 			importedAt := *rec.ImportedAt
 
-			_, err = Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: file}, testNow.Add(time.Hour))
+			_, err = Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: file}, "", testNow.Add(time.Hour))
 			require.NoError(t, err, "Booting again with the same file should succeed")
 			assert.True(t, time.Time(*loadRecord(t, env, "smp").ImportedAt).Equal(time.Time(importedAt)), "The same file must not be imported twice")
 		})
@@ -107,7 +107,7 @@ func TestLoad(t *testing.T) {
 			resetLicenseTable(t, env)
 
 			newer := writeLicenseFile(t, signLicense(t, signer, func(l *licensing.License) { l.ID = "LIC-NEW" }))
-			_, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: newer}, testNow)
+			_, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: newer}, "", testNow)
 			require.NoError(t, err, "Should import the newer license")
 
 			for name, content := range map[string]string{
@@ -115,7 +115,7 @@ func TestLoad(t *testing.T) {
 				"OtherDeployment": signLicense(t, signer, func(l *licensing.License) { l.ID, l.DeploymentCode = "LIC-ELSEWHERE", "dep-x" }),
 				"Garbage":         "garbage",
 			} {
-				boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: writeLicenseFile(t, content)}, testNow)
+				boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: writeLicenseFile(t, content)}, "", testNow)
 				require.NoErrorf(t, err, "A %s file must not stop the boot", name)
 				assert.Equalf(t, "LIC-NEW", boot.snapshot.license.ID, "A %s file must not replace the stored license", name)
 			}
@@ -127,7 +127,7 @@ func TestLoad(t *testing.T) {
 			p := *product
 			p.DeploymentCode = func(_ context.Context, _ orm.DB, id string) (string, error) { return "derived-" + id, nil }
 
-			boot, err := Load(env.Ctx, env.DB, env.DS.Kind, &p, &config.LicenseConfig{AutoMigrate: true, File: missingFile}, testNow)
+			boot, err := Load(env.Ctx, env.DB, env.DS.Kind, &p, &config.LicenseConfig{AutoMigrate: true, File: missingFile}, "", testNow)
 			require.NoError(t, err, "Should boot with a derived deployment code")
 			assert.Equal(t, "derived-"+loadRecord(t, env, "smp").DeploymentID, boot.deploymentCode, "The product's derivation should apply to the stored ID")
 		})

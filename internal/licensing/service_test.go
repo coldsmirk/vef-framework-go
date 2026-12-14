@@ -21,7 +21,7 @@ func TestService(t *testing.T) {
 		boot := func(t *testing.T) *service {
 			t.Helper()
 
-			b, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: filepath.Join(t.TempDir(), "absent.lic")}, testNow)
+			b, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: filepath.Join(t.TempDir(), "absent.lic")}, "", testNow)
 			require.NoError(t, err, "Should boot on %s", env.DS.Kind)
 
 			svc := newService(b, env.DB)
