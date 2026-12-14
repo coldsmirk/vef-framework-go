@@ -2,6 +2,9 @@ module github.com/coldsmirk/vef-framework-go
 
 go 1.27.0
 
+// Cannot be downloaded: its license/ package collides with the LICENSE file.
+retract v0.74.0
+
 require (
 	ariga.io/atlas v1.3.0
 	github.com/ajitpratap0/GoSQLX v1.15.0
