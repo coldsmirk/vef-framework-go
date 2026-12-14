@@ -13,8 +13,8 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/internal/apptest"
-	ilicense "github.com/coldsmirk/vef-framework-go/internal/license"
-	"github.com/coldsmirk/vef-framework-go/license"
+	ilicensing "github.com/coldsmirk/vef-framework-go/internal/licensing"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/security"
 )
 
@@ -89,7 +89,7 @@ func approvalHostDependencies() fx.Option {
 // running lifecycle hooks, so this needs no config file and no database.
 func TestBootOptionsGraphResolves(t *testing.T) {
 	product, _ := testLicenseProduct(t)
-	licensed := &LicenseGate{boot: ilicense.Unrestricted(&product)}
+	licensed := &LicenseGate{boot: ilicensing.Unrestricted(&product)}
 
 	cases := []struct {
 		name    string
@@ -115,9 +115,9 @@ func TestBootOptionsGraphResolves(t *testing.T) {
 			name: "License",
 			options: []fx.Option{
 				licensed.Module(),
-				// license.Service is what hosts inject to filter menus, so it must
+				// licensing.Service is what hosts inject to filter menus, so it must
 				// reach the root scope like approval.Service.
-				fx.Invoke(func(license.Service) {}),
+				fx.Invoke(func(licensing.Service) {}),
 			},
 		},
 		{

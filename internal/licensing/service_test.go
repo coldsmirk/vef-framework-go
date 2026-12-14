@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"path/filepath"
@@ -10,7 +10,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/config"
 	"github.com/coldsmirk/vef-framework-go/internal/testx"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 func TestService(t *testing.T) {
@@ -41,7 +41,7 @@ func TestService(t *testing.T) {
 
 			status, err := first.importLicense(env.Ctx, signLicense(t, signer, nil), "admin")
 			require.NoError(t, err, "The import should succeed on %s", env.DS.Kind)
-			assert.Equal(t, license.StateActive, status.State, "The imported license should be active")
+			assert.Equal(t, licensing.StateActive, status.State, "The imported license should be active")
 			assert.True(t, status.RestartRequired, "Modules licensed after boot need a restart to be assembled")
 			assert.True(t, first.AllowsPermission("sch.roster.query"), "The importing replica applies the license at once")
 
@@ -59,11 +59,11 @@ func TestService(t *testing.T) {
 			_, err := svc.importLicense(env.Ctx, signLicense(t, signer, nil), "admin")
 			require.NoError(t, err, "The first import should succeed")
 
-			_, err = svc.importLicense(env.Ctx, signLicense(t, signer, func(l *license.License) {
+			_, err = svc.importLicense(env.Ctx, signLicense(t, signer, func(l *licensing.License) {
 				l.IssuedAt = testNow.Add(-72 * time.Hour)
-				l.Entitlements = []license.Entitlement{{Code: "scp"}}
+				l.Entitlements = []licensing.Entitlement{{Code: "scp"}}
 			}), "admin")
-			require.ErrorIs(t, err, license.ErrOutdated, "An older license must be refused")
+			require.ErrorIs(t, err, licensing.ErrOutdated, "An older license must be refused")
 			assert.True(t, svc.Allows("sch"), "The refused import must leave the license in force")
 			assert.False(t, svc.Allows("scp"), "Nothing from the refused license should apply")
 		})
@@ -87,7 +87,7 @@ func TestServiceQueries(t *testing.T) {
 	product, signer := newTestProduct(t)
 	cat := newCatalog(product.Catalog)
 
-	content := signLicense(t, signer, func(l *license.License) { l.Limits = map[string]int64{"maxUsers": 50} })
+	content := signLicense(t, signer, func(l *licensing.License) { l.Limits = map[string]int64{"maxUsers": 50} })
 	snap := evaluate(product, cat, "dep-1", stored{content: content}, testNow)
 	svc := newService(&Boot{product: product, catalog: cat, deploymentCode: "dep-1", snapshot: snap, assembled: snap.granted(testNow)}, nil)
 	svc.clock = func() time.Time { return testNow }
@@ -102,6 +102,6 @@ func TestServiceQueries(t *testing.T) {
 	assert.Equal(t, int64(50), value, "The limit should carry its signed value")
 
 	status := svc.Status()
-	assert.Equal(t, license.StateActive, status.State, "Status should report the evaluation")
+	assert.Equal(t, licensing.StateActive, status.State, "Status should report the evaluation")
 	assert.False(t, status.RestartRequired, "Grants equal to the assembled set need no restart")
 }

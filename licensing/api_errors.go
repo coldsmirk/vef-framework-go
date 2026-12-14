@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"github.com/gofiber/fiber/v3"

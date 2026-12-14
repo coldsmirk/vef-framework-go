@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"net/http/httptest"
@@ -11,7 +11,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/api"
 	"github.com/coldsmirk/vef-framework-go/internal/api/shared"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 // runMiddleware drives the middleware for one operation, reporting whether the
@@ -86,11 +86,11 @@ func TestMiddleware(t *testing.T) {
 		reached bool
 	}{
 		{"LicensedFeature", licensed, operation("sch/roster", "sch.roster.query"), nil, true},
-		{"UngrantedFeature", licensed, operation("scp/doc", "scp.doc.query"), license.ErrNotLicensed, false},
-		{"UngrantedAddOn", licensed, operation("sch/roster", "sch.roster.export"), license.ErrNotLicensed, false},
+		{"UngrantedFeature", licensed, operation("scp/doc", "scp.doc.query"), licensing.ErrNotLicensed, false},
+		{"UngrantedAddOn", licensed, operation("sch/roster", "sch.roster.export"), licensing.ErrNotLicensed, false},
 		{"BaseFeature", licensed, operation("sys/user", "sys.user.query"), nil, true},
 		{"NoPermissionToken", licensed, operation("scp/doc", ""), nil, true},
-		{"NoUsableLicense", unlicensed, operation("sch/roster", "sch.roster.query"), license.ErrLicenseNotAvailable, false},
+		{"NoUsableLicense", unlicensed, operation("sch/roster", "sch.roster.query"), licensing.ErrLicenseNotAvailable, false},
 		{"BaseFeatureWithoutLicense", unlicensed, operation("sys/user", "sys.user.query"), nil, true},
 		{"LicensePageAlwaysOpen", unlicensed, operation(resourceName, "sch.roster.import"), nil, true},
 		{"NoOperation", unlicensed, nil, nil, true},

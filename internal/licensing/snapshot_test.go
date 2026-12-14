@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"crypto/rand"
@@ -10,7 +10,7 @@ import (
 	"github.com/tjfoc/gmsm/sm2"
 
 	"github.com/coldsmirk/vef-framework-go/cryptox"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/monitor"
 )
 
@@ -20,16 +20,16 @@ var testNow = time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 // testCatalog sells two sub-trees and an add-on: the roster export is coded
 // under the scheduling module but packaged on its own, so a scheduling grant
 // must not include it.
-func testCatalog() []license.Item {
-	return []license.Item{
-		{Code: "medical_affairs", Name: "Medical Affairs", Children: []license.Item{
+func testCatalog() []licensing.Item {
+	return []licensing.Item{
+		{Code: "medical_affairs", Name: "Medical Affairs", Children: []licensing.Item{
 			{Code: "mqm", Name: "Quality"},
-			{Code: "sch", Name: "Scheduling", Children: []license.Item{
+			{Code: "sch", Name: "Scheduling", Children: []licensing.Item{
 				{Code: "sch.roster", Name: "Rosters"},
 			}},
 		}},
 		{Code: "scp", Name: "Documents"},
-		{Code: "addons", Name: "Add-ons", Children: []license.Item{
+		{Code: "addons", Name: "Add-ons", Children: []licensing.Item{
 			{Code: "sch.roster.export", Name: "Roster Export"},
 		}},
 	}
@@ -37,7 +37,7 @@ func testCatalog() []license.Item {
 
 // newTestProduct returns a product verifying with a fresh SM2 key, and the
 // vendor's signer for that key.
-func newTestProduct(t *testing.T) (*license.Product, cryptox.Signer) {
+func newTestProduct(t *testing.T) (*licensing.Product, cryptox.Signer) {
 	t.Helper()
 
 	key, err := sm2.GenerateKey(rand.Reader)
@@ -49,7 +49,7 @@ func newTestProduct(t *testing.T) (*license.Product, cryptox.Signer) {
 	verifier, err := cryptox.NewSM2(nil, &key.PublicKey)
 	require.NoError(t, err, "Should build the product verifier")
 
-	product := &license.Product{Code: "smp", Name: "Hospital Management", Verifier: verifier, Catalog: testCatalog()}
+	product := &licensing.Product{Code: "smp", Name: "Hospital Management", Verifier: verifier, Catalog: testCatalog()}
 	require.NoError(t, product.Validate(), "The test product should be valid")
 
 	return product, signer
@@ -57,21 +57,21 @@ func newTestProduct(t *testing.T) (*license.Product, cryptox.Signer) {
 
 // signLicense signs a perpetual, unbound license for the medical affairs
 // sub-application, adjusted by mutate.
-func signLicense(t *testing.T, signer cryptox.Signer, mutate func(*license.License)) string {
+func signLicense(t *testing.T, signer cryptox.Signer, mutate func(*licensing.License)) string {
 	t.Helper()
 
-	lic := license.License{
+	lic := licensing.License{
 		ID:           "LIC-1",
 		Product:      "smp",
 		Licensee:     "First Hospital",
 		IssuedAt:     testNow.Add(-24 * time.Hour),
-		Entitlements: []license.Entitlement{{Code: "medical_affairs"}},
+		Entitlements: []licensing.Entitlement{{Code: "medical_affairs"}},
 	}
 	if mutate != nil {
 		mutate(&lic)
 	}
 
-	text, err := license.Sign(lic, signer)
+	text, err := licensing.Sign(lic, signer)
 	require.NoError(t, err, "Should sign the test license")
 
 	return text
@@ -94,28 +94,28 @@ func TestEvaluateStates(t *testing.T) {
 		content string
 		code    string
 		build   *monitor.BuildInfo
-		want    license.State
+		want    licensing.State
 	}{
-		{"Missing", "", "dep-1", nil, license.StateMissing},
-		{"Invalid", "garbage", "dep-1", nil, license.StateInvalid},
-		{"ProductMismatch", signLicense(t, signer, func(l *license.License) { l.Product = "pmrm" }), "dep-1", nil, license.StateProductMismatch},
-		{"DeploymentMismatch", signLicense(t, signer, func(l *license.License) { l.DeploymentCode = "dep-2" }), "dep-1", nil, license.StateDeploymentMismatch},
-		{"BoundToThisDeployment", signLicense(t, signer, func(l *license.License) { l.DeploymentCode = "dep-1" }), "dep-1", nil, license.StateActive},
-		{"Unbound", signLicense(t, signer, nil), "dep-1", nil, license.StateActive},
+		{"Missing", "", "dep-1", nil, licensing.StateMissing},
+		{"Invalid", "garbage", "dep-1", nil, licensing.StateInvalid},
+		{"ProductMismatch", signLicense(t, signer, func(l *licensing.License) { l.Product = "pmrm" }), "dep-1", nil, licensing.StateProductMismatch},
+		{"DeploymentMismatch", signLicense(t, signer, func(l *licensing.License) { l.DeploymentCode = "dep-2" }), "dep-1", nil, licensing.StateDeploymentMismatch},
+		{"BoundToThisDeployment", signLicense(t, signer, func(l *licensing.License) { l.DeploymentCode = "dep-1" }), "dep-1", nil, licensing.StateActive},
+		{"Unbound", signLicense(t, signer, nil), "dep-1", nil, licensing.StateActive},
 		{
 			"BuiltAfterMaintenance",
-			signLicense(t, signer, func(l *license.License) { l.MaintenanceExpiresAt = at(-10 * day) }),
-			"dep-1", &monitor.BuildInfo{BuildTime: testNow.Local().Format(time.DateTime)}, license.StateMaintenanceExpired,
+			signLicense(t, signer, func(l *licensing.License) { l.MaintenanceExpiresAt = at(-10 * day) }),
+			"dep-1", &monitor.BuildInfo{BuildTime: testNow.Local().Format(time.DateTime)}, licensing.StateMaintenanceExpired,
 		},
 		{
 			"BuiltWithinMaintenance",
-			signLicense(t, signer, func(l *license.License) { l.MaintenanceExpiresAt = at(10 * day) }),
-			"dep-1", &monitor.BuildInfo{BuildTime: testNow.Local().Format(time.DateTime)}, license.StateActive,
+			signLicense(t, signer, func(l *licensing.License) { l.MaintenanceExpiresAt = at(10 * day) }),
+			"dep-1", &monitor.BuildInfo{BuildTime: testNow.Local().Format(time.DateTime)}, licensing.StateActive,
 		},
 		{
 			"UnknownBuildTime",
-			signLicense(t, signer, func(l *license.License) { l.MaintenanceExpiresAt = at(-10 * day) }),
-			"dep-1", &monitor.BuildInfo{BuildTime: "unknown"}, license.StateActive,
+			signLicense(t, signer, func(l *licensing.License) { l.MaintenanceExpiresAt = at(-10 * day) }),
+			"dep-1", &monitor.BuildInfo{BuildTime: "unknown"}, licensing.StateActive,
 		},
 	}
 
@@ -177,18 +177,18 @@ func TestEvaluatePhases(t *testing.T) {
 	tests := []struct {
 		name      string
 		expiresAt *time.Time
-		want      license.State
+		want      licensing.State
 	}{
-		{"Perpetual", nil, license.StateActive},
-		{"FarFromExpiry", at(40 * day), license.StateActive},
-		{"InsideReminder", at(10 * day), license.StateExpiring},
-		{"InsideGrace", at(-5 * day), license.StateGrace},
-		{"PastGrace", at(-20 * day), license.StateExpired},
+		{"Perpetual", nil, licensing.StateActive},
+		{"FarFromExpiry", at(40 * day), licensing.StateActive},
+		{"InsideReminder", at(10 * day), licensing.StateExpiring},
+		{"InsideGrace", at(-5 * day), licensing.StateGrace},
+		{"PastGrace", at(-20 * day), licensing.StateExpired},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			content := signLicense(t, signer, func(l *license.License) { l.ExpiresAt = tt.expiresAt })
+			content := signLicense(t, signer, func(l *licensing.License) { l.ExpiresAt = tt.expiresAt })
 			snap := evaluate(product, cat, "dep-1", stored{content: content}, testNow)
 
 			status := snap.status(testNow, nil)
@@ -202,25 +202,25 @@ func TestEvaluatePhases(t *testing.T) {
 			}
 
 			require.NotNil(t, status.GraceEndsAt, "A time-limited license reports its grace end")
-			assert.True(t, status.GraceEndsAt.Equal(tt.expiresAt.Add(license.DefaultGracePeriod)), "Grace should end one grace period after expiry")
+			assert.True(t, status.GraceEndsAt.Equal(tt.expiresAt.Add(licensing.DefaultGracePeriod)), "Grace should end one grace period after expiry")
 		})
 	}
 
 	t.Run("ExpiryTakesEffectWithoutRefresh", func(t *testing.T) {
-		content := signLicense(t, signer, func(l *license.License) { l.ExpiresAt = at(day) })
+		content := signLicense(t, signer, func(l *licensing.License) { l.ExpiresAt = at(day) })
 		snap := evaluate(product, cat, "dep-1", stored{content: content}, testNow)
 
 		assert.True(t, snap.allows("sch", testNow), "Licensed before expiry")
-		assert.False(t, snap.allows("sch", testNow.Add(day+license.DefaultGracePeriod)), "The same snapshot stops granting once grace passes")
+		assert.False(t, snap.allows("sch", testNow.Add(day+licensing.DefaultGracePeriod)), "The same snapshot stops granting once grace passes")
 	})
 
 	t.Run("ProductPeriods", func(t *testing.T) {
 		p := *product
 		p.GracePeriod = time.Hour
 
-		content := signLicense(t, signer, func(l *license.License) { l.ExpiresAt = at(-2 * time.Hour) })
+		content := signLicense(t, signer, func(l *licensing.License) { l.ExpiresAt = at(-2 * time.Hour) })
 		snap := evaluate(&p, cat, "dep-1", stored{content: content}, testNow)
-		assert.Equal(t, license.StateExpired, snap.state(testNow), "A product's own grace period should apply")
+		assert.Equal(t, licensing.StateExpired, snap.state(testNow), "A product's own grace period should apply")
 	})
 }
 
@@ -228,9 +228,9 @@ func TestEvaluateEntitlementExpiry(t *testing.T) {
 	product, signer := newTestProduct(t)
 	cat := newCatalog(product.Catalog)
 
-	content := signLicense(t, signer, func(l *license.License) {
+	content := signLicense(t, signer, func(l *licensing.License) {
 		l.ExpiresAt = at(60 * day)
-		l.Entitlements = []license.Entitlement{
+		l.Entitlements = []licensing.Entitlement{
 			{Code: "medical_affairs"},
 			{Code: "scp", ExpiresAt: at(-20 * day)},
 			{Code: "sch.roster.export", ExpiresAt: at(90 * day)},
@@ -246,26 +246,26 @@ func TestEvaluateEntitlementExpiry(t *testing.T) {
 	status := snap.status(testNow, nil)
 	require.Len(t, status.Entitlements, 4, "Every listed grant should be reported")
 
-	byCode := make(map[string]license.EntitlementStatus)
+	byCode := make(map[string]licensing.EntitlementStatus)
 	for _, entitlement := range status.Entitlements {
 		byCode[entitlement.Code] = entitlement
 	}
 
-	assert.Equal(t, license.StateExpired, byCode["scp"].State, "The expired trial should read expired")
+	assert.Equal(t, licensing.StateExpired, byCode["scp"].State, "The expired trial should read expired")
 	assert.Equal(t, "Documents", byCode["scp"].Name, "A known grant should carry its catalog name")
 	assert.True(t, byCode["sch.roster.export"].ExpiresAt.Equal(*at(60 * day)), "A grant cannot outlive its license")
 	assert.False(t, byCode["pacs"].Known, "A grant this build does not know should be flagged")
 	assert.Empty(t, byCode["pacs"].Name, "An unknown grant has no name")
-	assert.Equal(t, license.StateActive, byCode["medical_affairs"].State, "A grant two months from expiry is active")
+	assert.Equal(t, licensing.StateActive, byCode["medical_affairs"].State, "A grant two months from expiry is active")
 }
 
 func TestEvaluateClockRollback(t *testing.T) {
 	product, signer := newTestProduct(t)
 	cat := newCatalog(product.Catalog)
 
-	limited := signLicense(t, signer, func(l *license.License) { l.ExpiresAt = at(300 * day) })
-	trial := signLicense(t, signer, func(l *license.License) {
-		l.Entitlements = []license.Entitlement{{Code: "scp", ExpiresAt: at(300 * day)}}
+	limited := signLicense(t, signer, func(l *licensing.License) { l.ExpiresAt = at(300 * day) })
+	trial := signLicense(t, signer, func(l *licensing.License) {
+		l.Entitlements = []licensing.Entitlement{{Code: "scp", ExpiresAt: at(300 * day)}}
 	})
 	perpetual := signLicense(t, signer, nil)
 
@@ -273,13 +273,13 @@ func TestEvaluateClockRollback(t *testing.T) {
 		name      string
 		content   string
 		watermark time.Time
-		want      license.State
+		want      licensing.State
 	}{
-		{"WoundBackOnLimitedLicense", limited, testNow.Add(48 * time.Hour), license.StateClockRollback},
-		{"WoundBackOnTrialGrant", trial, testNow.Add(48 * time.Hour), license.StateClockRollback},
-		{"WithinTolerance", limited, testNow.Add(23 * time.Hour), license.StateActive},
-		{"PerpetualIgnoresTheClock", perpetual, testNow.Add(480 * time.Hour), license.StateActive},
-		{"NoWatermarkYet", limited, time.Time{}, license.StateActive},
+		{"WoundBackOnLimitedLicense", limited, testNow.Add(48 * time.Hour), licensing.StateClockRollback},
+		{"WoundBackOnTrialGrant", trial, testNow.Add(48 * time.Hour), licensing.StateClockRollback},
+		{"WithinTolerance", limited, testNow.Add(23 * time.Hour), licensing.StateActive},
+		{"PerpetualIgnoresTheClock", perpetual, testNow.Add(480 * time.Hour), licensing.StateActive},
+		{"NoWatermarkYet", limited, time.Time{}, licensing.StateActive},
 	}
 
 	for _, tt := range tests {
@@ -294,7 +294,7 @@ func TestSnapshotLimit(t *testing.T) {
 	product, signer := newTestProduct(t)
 	cat := newCatalog(product.Catalog)
 
-	content := signLicense(t, signer, func(l *license.License) {
+	content := signLicense(t, signer, func(l *licensing.License) {
 		l.Limits = map[string]int64{"maxUsers": 800}
 		l.ExpiresAt = at(-20 * day)
 	})

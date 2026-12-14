@@ -11,16 +11,16 @@ import (
 	"github.com/coldsmirk/vef-framework-go/config"
 	iconfig "github.com/coldsmirk/vef-framework-go/internal/config"
 	"github.com/coldsmirk/vef-framework-go/internal/database"
-	ilicense "github.com/coldsmirk/vef-framework-go/internal/license"
+	ilicensing "github.com/coldsmirk/vef-framework-go/internal/licensing"
 	iorm "github.com/coldsmirk/vef-framework-go/internal/orm"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 // LicenseGate is a product's license as decided before the application graph
 // is built. Gate assembles a licensed feature's modules and leaves an
 // unlicensed one out entirely — its API resources, jobs, subscribers and
 // handlers never exist in the process — and Module adds the runtime half:
-// license.Service, the API check that follows expiries and imports while the
+// licensing.Service, the API check that follows expiries and imports while the
 // process runs, and the sys/license resource behind the license page.
 //
 //	func main() {
@@ -38,7 +38,7 @@ import (
 // license and restart. A failure to read the configuration or reach the
 // primary database does stop it, through the options Gate and Module return.
 type LicenseGate struct {
-	boot *ilicense.Boot
+	boot *ilicensing.Boot
 	err  error
 }
 
@@ -47,13 +47,13 @@ type LicenseGate struct {
 // deployment's ID on first boot, and imports a newer license file found at
 // vef.license.file. Under VEF_EXPORT_API it connects to nothing and gates
 // every feature open, so the manifest describes the whole product.
-func LoadLicense(product license.Product) *LicenseGate {
+func LoadLicense(product licensing.Product) *LicenseGate {
 	if err := product.Validate(); err != nil {
 		return &LicenseGate{err: err}
 	}
 
 	if os.Getenv(EnvExportAPI) != "" {
-		return &LicenseGate{boot: ilicense.Unrestricted(&product)}
+		return &LicenseGate{boot: ilicensing.Unrestricted(&product)}
 	}
 
 	boot, err := loadLicense(&product)
@@ -61,7 +61,7 @@ func LoadLicense(product license.Product) *LicenseGate {
 	return &LicenseGate{boot: boot, err: err}
 }
 
-func loadLicense(product *license.Product) (*ilicense.Boot, error) {
+func loadLicense(product *licensing.Product) (*ilicensing.Boot, error) {
 	cfg, err := iconfig.Load()
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ func loadLicense(product *license.Product) (*ilicense.Boot, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
 
-	return ilicense.Load(ctx, db, primary.Kind, product, &licenseConfig, time.Now())
+	return ilicensing.Load(ctx, db, primary.Kind, product, &licenseConfig, time.Now())
 }
 
 // Gate assembles options only when the license grants the catalog item code.
@@ -123,5 +123,5 @@ func (g *LicenseGate) Module() fx.Option {
 		return fx.Error(fmt.Errorf("load license: %w", g.err))
 	}
 
-	return ilicense.Module(g.boot)
+	return ilicensing.Module(g.boot)
 }

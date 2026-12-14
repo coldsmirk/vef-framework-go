@@ -1,11 +1,11 @@
-package license
+package licensing
 
 import (
 	"fmt"
 	"maps"
 	"time"
 
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/timex"
 )
 
@@ -29,34 +29,34 @@ type stored struct {
 // signature, the product, the deployment, maintenance, the clock watermark —
 // is settled when the snapshot is built.
 type snapshot struct {
-	product        *license.Product
+	product        *licensing.Product
 	catalog        *catalog
 	deploymentCode string
 	// raw is the stored license file as it was imported.
 	raw        string
-	license    *license.License
+	license    *licensing.License
 	importedAt *time.Time
 	// problem is a state that makes the license unusable regardless of time;
 	// empty when the license itself is sound.
-	problem license.State
+	problem licensing.State
 	reason  string
 	// grants maps each listed code to the end of its grant: the earlier of its
 	// own expiry and the license's, nil meaning perpetual.
 	grants map[string]*time.Time
 }
 
-func evaluate(product *license.Product, cat *catalog, deploymentCode string, st stored, now time.Time) *snapshot {
+func evaluate(product *licensing.Product, cat *catalog, deploymentCode string, st stored, now time.Time) *snapshot {
 	s := &snapshot{product: product, catalog: cat, deploymentCode: deploymentCode, raw: st.content, importedAt: st.importedAt}
 
 	if st.content == "" {
-		s.problem, s.reason = license.StateMissing, "no license has been imported"
+		s.problem, s.reason = licensing.StateMissing, "no license has been imported"
 
 		return s
 	}
 
-	lic, err := license.Parse(st.content, product.Verifier)
+	lic, err := licensing.Parse(st.content, product.Verifier)
 	if err != nil {
-		s.problem, s.reason = license.StateInvalid, err.Error()
+		s.problem, s.reason = licensing.StateInvalid, err.Error()
 
 		return s
 	}
@@ -68,7 +68,7 @@ func evaluate(product *license.Product, cat *catalog, deploymentCode string, st 
 	}
 
 	if isTimeLimited(lic) && !st.watermark.IsZero() && now.Before(st.watermark.Add(-clockRollbackTolerance)) {
-		s.problem = license.StateClockRollback
+		s.problem = licensing.StateClockRollback
 		s.reason = fmt.Sprintf("the clock reads %s, before %s already observed", now.Format(time.RFC3339), st.watermark.Format(time.RFC3339))
 	}
 
@@ -77,17 +77,17 @@ func evaluate(product *license.Product, cat *catalog, deploymentCode string, st 
 
 // applicability reports why a sound license does not apply to this build and
 // deployment, or an empty state when it does.
-func applicability(product *license.Product, deploymentCode string, lic *license.License) (license.State, string) {
+func applicability(product *licensing.Product, deploymentCode string, lic *licensing.License) (licensing.State, string) {
 	if lic.Product != product.Code {
-		return license.StateProductMismatch, fmt.Sprintf("issued for product %q, this is %q", lic.Product, product.Code)
+		return licensing.StateProductMismatch, fmt.Sprintf("issued for product %q, this is %q", lic.Product, product.Code)
 	}
 
 	if lic.DeploymentCode != "" && lic.DeploymentCode != deploymentCode {
-		return license.StateDeploymentMismatch, fmt.Sprintf("bound to deployment %s, this is %s", lic.DeploymentCode, deploymentCode)
+		return licensing.StateDeploymentMismatch, fmt.Sprintf("bound to deployment %s, this is %s", lic.DeploymentCode, deploymentCode)
 	}
 
 	if builtAt, ok := buildTime(product); ok && lic.MaintenanceExpiresAt != nil && builtAt.After(*lic.MaintenanceExpiresAt) {
-		return license.StateMaintenanceExpired, fmt.Sprintf(
+		return licensing.StateMaintenanceExpired, fmt.Sprintf(
 			"maintenance ended %s, this build was made %s",
 			lic.MaintenanceExpiresAt.Format(time.RFC3339), builtAt.Format(time.RFC3339),
 		)
@@ -98,7 +98,7 @@ func applicability(product *license.Product, deploymentCode string, lic *license
 
 // buildTime reads the running build's time, reporting false when the product
 // declares none that parses.
-func buildTime(product *license.Product) (time.Time, bool) {
+func buildTime(product *licensing.Product) (time.Time, bool) {
 	if product.Build == nil || product.Build.BuildTime == "" {
 		return time.Time{}, false
 	}
@@ -111,7 +111,7 @@ func buildTime(product *license.Product) (time.Time, bool) {
 	return time.Time(parsed), true
 }
 
-func grantsOf(lic *license.License) map[string]*time.Time {
+func grantsOf(lic *licensing.License) map[string]*time.Time {
 	grants := make(map[string]*time.Time, len(lic.Entitlements))
 	for _, entitlement := range lic.Entitlements {
 		grants[entitlement.Code] = earliest(lic.ExpiresAt, entitlement.ExpiresAt)
@@ -130,7 +130,7 @@ func earliest(a, b *time.Time) *time.Time {
 
 // isTimeLimited reports whether anything in the license expires, which is the
 // only case the clock watermark protects.
-func isTimeLimited(lic *license.License) bool {
+func isTimeLimited(lic *licensing.License) bool {
 	if lic.ExpiresAt != nil {
 		return true
 	}
@@ -145,16 +145,16 @@ func isTimeLimited(lic *license.License) bool {
 }
 
 // phase resolves an expiry against now.
-func (s *snapshot) phase(expiresAt *time.Time, now time.Time) license.State {
+func (s *snapshot) phase(expiresAt *time.Time, now time.Time) licensing.State {
 	switch {
 	case expiresAt == nil, now.Before(expiresAt.Add(-s.product.EffectiveReminderPeriod())):
-		return license.StateActive
+		return licensing.StateActive
 	case now.Before(*expiresAt):
-		return license.StateExpiring
+		return licensing.StateExpiring
 	case now.Before(expiresAt.Add(s.product.EffectiveGracePeriod())):
-		return license.StateGrace
+		return licensing.StateGrace
 	default:
-		return license.StateExpired
+		return licensing.StateExpired
 	}
 }
 
@@ -162,8 +162,8 @@ func (s *snapshot) phase(expiresAt *time.Time, now time.Time) license.State {
 // older license must not displace: a license that applies here, even while the
 // clock is distrusted. A license for another product or deployment, or one
 // that never verified, protects nothing.
-func (s *snapshot) replaceable() *license.License {
-	if s.problem == "" || s.problem == license.StateClockRollback {
+func (s *snapshot) replaceable() *licensing.License {
+	if s.problem == "" || s.problem == licensing.StateClockRollback {
 		return s.license
 	}
 
@@ -205,7 +205,7 @@ func (s *snapshot) granted(now time.Time) map[string]bool {
 	return granted
 }
 
-func (s *snapshot) state(now time.Time) license.State {
+func (s *snapshot) state(now time.Time) licensing.State {
 	if s.problem != "" {
 		return s.problem
 	}
@@ -225,8 +225,8 @@ func (s *snapshot) limit(name string, now time.Time) (int64, bool) {
 
 // status reports the snapshot at now; assembled is the set the process was
 // built with, against which a restart requirement is judged.
-func (s *snapshot) status(now time.Time, assembled map[string]bool) license.Status {
-	status := license.Status{
+func (s *snapshot) status(now time.Time, assembled map[string]bool) licensing.Status {
+	status := licensing.Status{
 		State:           s.state(now),
 		Reason:          s.reason,
 		Product:         s.product.Code,
@@ -234,7 +234,7 @@ func (s *snapshot) status(now time.Time, assembled map[string]bool) license.Stat
 		DeploymentCode:  s.deploymentCode,
 		License:         s.license,
 		ImportedAt:      s.importedAt,
-		Entitlements:    []license.EntitlementStatus{},
+		Entitlements:    []licensing.EntitlementStatus{},
 		RestartRequired: !maps.Equal(s.granted(now), assembled),
 		CheckedAt:       now,
 	}
@@ -247,14 +247,14 @@ func (s *snapshot) status(now time.Time, assembled map[string]bool) license.Stat
 		graceEndsAt := expiresAt.Add(s.product.EffectiveGracePeriod())
 		status.GraceEndsAt = &graceEndsAt
 
-		if status.State == license.StateExpired {
+		if status.State == licensing.StateExpired {
 			status.Reason = "the license expired " + expiresAt.Format(time.RFC3339)
 		}
 	}
 
 	for _, entitlement := range s.license.Entitlements {
 		expiresAt := s.grants[entitlement.Code]
-		status.Entitlements = append(status.Entitlements, license.EntitlementStatus{
+		status.Entitlements = append(status.Entitlements, licensing.EntitlementStatus{
 			Code:      entitlement.Code,
 			Name:      s.catalog.names[entitlement.Code],
 			Known:     s.catalog.has(entitlement.Code),

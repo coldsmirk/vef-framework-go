@@ -1,4 +1,4 @@
-package license
+package licensing
 
 // Service answers what the running deployment is licensed for. It is
 // injectable once the license module is assembled, and every answer reflects

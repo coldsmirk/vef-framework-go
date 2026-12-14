@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"context"
@@ -11,17 +11,17 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/config"
 	"github.com/coldsmirk/vef-framework-go/internal/logx"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
 
-var logger = logx.Named("license")
+var logger = logx.Named("licensing")
 
 // Boot is the license decision taken before the application graph is built:
 // the evaluation the gates read, and the set of catalog items the process
 // therefore assembles. The runtime half starts from it.
 type Boot struct {
-	product        *license.Product
+	product        *licensing.Product
 	catalog        *catalog
 	deploymentCode string
 	snapshot       *snapshot
@@ -38,7 +38,7 @@ func Load(
 	ctx context.Context,
 	db orm.DB,
 	kind config.DBKind,
-	product *license.Product,
+	product *licensing.Product,
 	cfg *config.LicenseConfig,
 	now time.Time,
 ) (*Boot, error) {
@@ -97,7 +97,7 @@ func Load(
 // Unrestricted returns a Boot that assembles every catalog item without
 // touching a database. It serves API manifest export, where the graph is built
 // but never started and the manifest must describe the whole product.
-func Unrestricted(product *license.Product) *Boot {
+func Unrestricted(product *licensing.Product) *Boot {
 	cat := newCatalog(product.Catalog)
 
 	assembled := make(map[string]bool, len(cat.parents))
@@ -148,7 +148,7 @@ func (b *Boot) report(now time.Time) {
 	)
 }
 
-func resolveDeploymentCode(ctx context.Context, db orm.DB, product *license.Product, deploymentID string) (string, error) {
+func resolveDeploymentCode(ctx context.Context, db orm.DB, product *licensing.Product, deploymentID string) (string, error) {
 	if product.DeploymentCode == nil {
 		return deploymentID, nil
 	}
@@ -166,7 +166,7 @@ func resolveDeploymentCode(ctx context.Context, db orm.DB, product *license.Prod
 // admitted is logged, not returned: a stale or wrong file beside the
 // configuration must not keep a deployment from starting on the license it
 // already has.
-func importFile(ctx context.Context, st *store, product *license.Product, deploymentCode, path string, current *snapshot, now time.Time) (bool, error) {
+func importFile(ctx context.Context, st *store, product *licensing.Product, deploymentCode, path string, current *snapshot, now time.Time) (bool, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // operator-configured path
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -184,7 +184,7 @@ func importFile(ctx context.Context, st *store, product *license.Product, deploy
 	}
 
 	lic, err := admit(product, deploymentCode, current, content, now)
-	if errors.Is(err, license.ErrOutdated) {
+	if errors.Is(err, licensing.ErrOutdated) {
 		logger.Infof("License file %s was issued before the stored license and is ignored", path)
 
 		return false, nil
@@ -207,29 +207,29 @@ func importFile(ctx context.Context, st *store, product *license.Product, deploy
 
 // admit decides whether content may replace the license current holds,
 // returning the API error an import reports when it may not.
-func admit(product *license.Product, deploymentCode string, current *snapshot, content string, now time.Time) (*license.License, error) {
-	lic, err := license.Parse(content, product.Verifier)
+func admit(product *licensing.Product, deploymentCode string, current *snapshot, content string, now time.Time) (*licensing.License, error) {
+	lic, err := licensing.Parse(content, product.Verifier)
 	if err != nil {
 		logger.Warnf("Rejected a license: %v", err)
 
-		return nil, license.ErrFileInvalid
+		return nil, licensing.ErrFileInvalid
 	}
 
 	switch state, _ := applicability(product, deploymentCode, lic); state {
-	case license.StateProductMismatch:
-		return nil, license.ErrProductMismatch
-	case license.StateDeploymentMismatch:
-		return nil, license.ErrDeploymentMismatch
-	case license.StateMaintenanceExpired:
-		return nil, license.ErrMaintenanceExpired
+	case licensing.StateProductMismatch:
+		return nil, licensing.ErrProductMismatch
+	case licensing.StateDeploymentMismatch:
+		return nil, licensing.ErrDeploymentMismatch
+	case licensing.StateMaintenanceExpired:
+		return nil, licensing.ErrMaintenanceExpired
 	}
 
-	if current.phase(lic.ExpiresAt, now) == license.StateExpired {
-		return nil, license.ErrExpired
+	if current.phase(lic.ExpiresAt, now) == licensing.StateExpired {
+		return nil, licensing.ErrExpired
 	}
 
 	if replaced := current.replaceable(); replaced != nil && lic.IssuedAt.Before(replaced.IssuedAt) {
-		return nil, license.ErrOutdated
+		return nil, licensing.ErrOutdated
 	}
 
 	return lic, nil

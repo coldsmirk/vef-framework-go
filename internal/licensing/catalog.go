@@ -1,9 +1,9 @@
-package license
+package licensing
 
 import (
 	"strings"
 
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 // catalog indexes a product's entitlement tree for the two questions the
@@ -14,12 +14,12 @@ type catalog struct {
 	names   map[string]string
 }
 
-func newCatalog(items []license.Item) *catalog {
+func newCatalog(items []licensing.Item) *catalog {
 	c := &catalog{parents: make(map[string]string), names: make(map[string]string)}
 
-	var index func(parent string, items []license.Item)
+	var index func(parent string, items []licensing.Item)
 
-	index = func(parent string, items []license.Item) {
+	index = func(parent string, items []licensing.Item) {
 		for _, item := range items {
 			c.parents[item.Code] = parent
 			c.names[item.Code] = item.Name

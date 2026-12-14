@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
 
@@ -32,7 +32,7 @@ func newService(boot *Boot, db orm.DB) *service {
 	return svc
 }
 
-func (s *service) Status() license.Status {
+func (s *service) Status() licensing.Status {
 	return s.current.Load().status(s.clock(), s.boot.assembled)
 }
 
@@ -83,21 +83,21 @@ func (s *service) refreshTask(ctx context.Context) {
 
 // importLicense admits content, stores it and switches to it at once on this
 // replica; the others pick it up at their next refresh.
-func (s *service) importLicense(ctx context.Context, content, importedBy string) (license.Status, error) {
+func (s *service) importLicense(ctx context.Context, content, importedBy string) (licensing.Status, error) {
 	content = strings.TrimSpace(content)
 	now := s.clock()
 
 	lic, err := admit(s.boot.product, s.boot.deploymentCode, s.current.Load(), content, now)
 	if err != nil {
-		return license.Status{}, err
+		return licensing.Status{}, err
 	}
 
 	if err := s.store.saveContent(ctx, content, importedBy, now); err != nil {
-		return license.Status{}, err
+		return licensing.Status{}, err
 	}
 
 	if err := s.refresh(ctx); err != nil {
-		return license.Status{}, err
+		return licensing.Status{}, err
 	}
 
 	logger.Infof("Imported license %s for %s, issued to %s", lic.ID, lic.Product, lic.Licensee)

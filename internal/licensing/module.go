@@ -1,14 +1,14 @@
-package license
+package licensing
 
 import (
 	"go.uber.org/fx"
 
 	"github.com/coldsmirk/vef-framework-go/cron"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 // Module wires the runtime half of licensing around the decision boot took
-// before the graph was built: the injectable license.Service, the API check,
+// before the graph was built: the injectable licensing.Service, the API check,
 // the sys/license resource and the periodic refresh.
 func Module(boot *Boot) fx.Option {
 	return fx.Module(
@@ -16,7 +16,7 @@ func Module(boot *Boot) fx.Option {
 		fx.Supply(boot),
 		fx.Provide(newService, fx.Private),
 		fx.Provide(
-			func(svc *service) license.Service { return svc },
+			func(svc *service) licensing.Service { return svc },
 			fx.Annotate(
 				newMiddleware,
 				fx.ResultTags(`group:"vef:api:middlewares"`),

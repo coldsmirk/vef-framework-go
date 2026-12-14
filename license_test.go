@@ -15,11 +15,11 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/config"
 	"github.com/coldsmirk/vef-framework-go/cryptox"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 // testLicenseProduct returns a two-item product and the vendor signer for it.
-func testLicenseProduct(t *testing.T) (license.Product, cryptox.Signer) {
+func testLicenseProduct(t *testing.T) (licensing.Product, cryptox.Signer) {
 	t.Helper()
 
 	key, err := sm2.GenerateKey(rand.Reader)
@@ -31,11 +31,11 @@ func testLicenseProduct(t *testing.T) (license.Product, cryptox.Signer) {
 	verifier, err := cryptox.NewSM2(nil, &key.PublicKey)
 	require.NoError(t, err, "Should build the product verifier")
 
-	return license.Product{
+	return licensing.Product{
 		Code:     "smp",
 		Name:     "Hospital Management",
 		Verifier: verifier,
-		Catalog:  []license.Item{{Code: "sch", Name: "Scheduling"}, {Code: "scp", Name: "Documents"}},
+		Catalog:  []licensing.Item{{Code: "sch", Name: "Scheduling"}, {Code: "scp", Name: "Documents"}},
 	}, signer
 }
 
@@ -76,12 +76,12 @@ func TestLoadLicense(t *testing.T) {
 		require.NoError(t, gate.err, "An unlicensed first boot should not fail")
 		assert.False(t, gateAssembles(t, gate, "sch"), "Nothing is assembled before a license exists")
 
-		content, err := license.Sign(license.License{
+		content, err := licensing.Sign(licensing.License{
 			ID:           "LIC-1",
 			Product:      "smp",
 			Licensee:     "First Hospital",
 			IssuedAt:     time.Now().Add(-time.Hour),
-			Entitlements: []license.Entitlement{{Code: "sch"}},
+			Entitlements: []licensing.Entitlement{{Code: "sch"}},
 		}, signer)
 		require.NoError(t, err, "Should sign the license")
 		require.NoError(t, os.WriteFile(licenseFile, []byte(content), 0o600), "Should drop the license file")
@@ -114,8 +114,8 @@ func TestLoadLicense(t *testing.T) {
 		invalid.Verifier = nil
 
 		gate := LoadLicense(invalid)
-		require.ErrorIs(t, fx.New(fx.NopLogger, gate.Module()).Err(), license.ErrInvalidProduct, "Module must surface the declaration error")
-		require.ErrorIs(t, fx.New(fx.NopLogger, gate.Gate("sch")).Err(), license.ErrInvalidProduct, "Gate must surface it too, even without Module")
+		require.ErrorIs(t, fx.New(fx.NopLogger, gate.Module()).Err(), licensing.ErrInvalidProduct, "Module must surface the declaration error")
+		require.ErrorIs(t, fx.New(fx.NopLogger, gate.Gate("sch")).Err(), licensing.ErrInvalidProduct, "Gate must surface it too, even without Module")
 	})
 
 	t.Run("UnreachableConfigurationFailsTheGraph", func(t *testing.T) {

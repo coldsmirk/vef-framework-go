@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/config"
 	"github.com/coldsmirk/vef-framework-go/internal/testx"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/monitor"
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
@@ -61,7 +61,7 @@ func TestLoad(t *testing.T) {
 			_, err = uuid.Parse(boot.deploymentCode)
 			require.NoError(t, err, "The deployment code should default to a UUID, the form issuing systems accept")
 			assert.Empty(t, boot.assembled, "Nothing is assembled without a license")
-			assert.Equal(t, license.StateMissing, boot.snapshot.state(testNow), "The license should read missing")
+			assert.Equal(t, licensing.StateMissing, boot.snapshot.state(testNow), "The license should read missing")
 
 			again, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: missingFile}, testNow.Add(time.Hour))
 			require.NoError(t, err, "A second boot should succeed")
@@ -83,12 +83,12 @@ func TestLoad(t *testing.T) {
 			first, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: missingFile}, testNow)
 			require.NoError(t, err, "Should provision the deployment")
 
-			content := signLicense(t, signer, func(l *license.License) { l.DeploymentCode = first.deploymentCode })
+			content := signLicense(t, signer, func(l *licensing.License) { l.DeploymentCode = first.deploymentCode })
 			file := writeLicenseFile(t, content)
 
 			boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: file}, testNow)
 			require.NoError(t, err, "A boot with a license file should succeed")
-			assert.Equal(t, license.StateActive, boot.snapshot.state(testNow), "The bound license should apply")
+			assert.Equal(t, licensing.StateActive, boot.snapshot.state(testNow), "The bound license should apply")
 			assert.True(t, boot.assembled["sch"], "Licensed modules should be assembled")
 			assert.False(t, boot.assembled["scp"], "Unlicensed modules should not")
 
@@ -106,13 +106,13 @@ func TestLoad(t *testing.T) {
 		t.Run("KeepsTheStoredLicenseOverABadFile", func(t *testing.T) {
 			resetLicenseTable(t, env)
 
-			newer := writeLicenseFile(t, signLicense(t, signer, func(l *license.License) { l.ID = "LIC-NEW" }))
+			newer := writeLicenseFile(t, signLicense(t, signer, func(l *licensing.License) { l.ID = "LIC-NEW" }))
 			_, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{AutoMigrate: true, File: newer}, testNow)
 			require.NoError(t, err, "Should import the newer license")
 
 			for name, content := range map[string]string{
-				"Older":           signLicense(t, signer, func(l *license.License) { l.ID, l.IssuedAt = "LIC-OLD", testNow.Add(-48*time.Hour) }),
-				"OtherDeployment": signLicense(t, signer, func(l *license.License) { l.ID, l.DeploymentCode = "LIC-ELSEWHERE", "dep-x" }),
+				"Older":           signLicense(t, signer, func(l *licensing.License) { l.ID, l.IssuedAt = "LIC-OLD", testNow.Add(-48*time.Hour) }),
+				"OtherDeployment": signLicense(t, signer, func(l *licensing.License) { l.ID, l.DeploymentCode = "LIC-ELSEWHERE", "dep-x" }),
 				"Garbage":         "garbage",
 			} {
 				boot, err := Load(env.Ctx, env.DB, env.DS.Kind, product, &config.LicenseConfig{File: writeLicenseFile(t, content)}, testNow)
@@ -162,23 +162,23 @@ func TestAdmit(t *testing.T) {
 		content string
 		want    error
 	}{
-		{"Newer", current, nil, signLicense(t, signer, func(l *license.License) { l.IssuedAt = testNow }), nil},
-		{"SameIssueTime", current, nil, signLicense(t, signer, func(l *license.License) { l.ID = "LIC-2" }), nil},
+		{"Newer", current, nil, signLicense(t, signer, func(l *licensing.License) { l.IssuedAt = testNow }), nil},
+		{"SameIssueTime", current, nil, signLicense(t, signer, func(l *licensing.License) { l.ID = "LIC-2" }), nil},
 		{"FirstLicense", none, nil, signLicense(t, signer, nil), nil},
-		{"Garbage", current, nil, "garbage", license.ErrFileInvalid},
-		{"OtherProduct", current, nil, signLicense(t, signer, func(l *license.License) { l.Product = "pmrm" }), license.ErrProductMismatch},
-		{"OtherDeployment", current, nil, signLicense(t, signer, func(l *license.License) { l.DeploymentCode = "dep-2" }), license.ErrDeploymentMismatch},
+		{"Garbage", current, nil, "garbage", licensing.ErrFileInvalid},
+		{"OtherProduct", current, nil, signLicense(t, signer, func(l *licensing.License) { l.Product = "pmrm" }), licensing.ErrProductMismatch},
+		{"OtherDeployment", current, nil, signLicense(t, signer, func(l *licensing.License) { l.DeploymentCode = "dep-2" }), licensing.ErrDeploymentMismatch},
 		{
 			"MaintenanceEndedBeforeThisBuild", current, &monitor.BuildInfo{BuildTime: testNow.Local().Format(time.DateTime)},
-			signLicense(t, signer, func(l *license.License) { l.MaintenanceExpiresAt = at(-day) }), license.ErrMaintenanceExpired,
+			signLicense(t, signer, func(l *licensing.License) { l.MaintenanceExpiresAt = at(-day) }), licensing.ErrMaintenanceExpired,
 		},
-		{"PastGrace", current, nil, signLicense(t, signer, func(l *license.License) { l.ExpiresAt = at(-20 * day) }), license.ErrExpired},
-		{"InsideGrace", current, nil, signLicense(t, signer, func(l *license.License) { l.ExpiresAt = at(-day) }), nil},
-		{"Older", current, nil, signLicense(t, signer, func(l *license.License) { l.IssuedAt = testNow.Add(-48 * time.Hour) }), license.ErrOutdated},
+		{"PastGrace", current, nil, signLicense(t, signer, func(l *licensing.License) { l.ExpiresAt = at(-20 * day) }), licensing.ErrExpired},
+		{"InsideGrace", current, nil, signLicense(t, signer, func(l *licensing.License) { l.ExpiresAt = at(-day) }), nil},
+		{"Older", current, nil, signLicense(t, signer, func(l *licensing.License) { l.IssuedAt = testNow.Add(-48 * time.Hour) }), licensing.ErrOutdated},
 		{
 			"OlderThanALicenseForAnotherDeployment",
-			evaluate(product, cat, "dep-1", stored{content: signLicense(t, signer, func(l *license.License) { l.DeploymentCode = "dep-2" })}, testNow),
-			nil, signLicense(t, signer, func(l *license.License) { l.IssuedAt = testNow.Add(-48 * time.Hour) }), nil,
+			evaluate(product, cat, "dep-1", stored{content: signLicense(t, signer, func(l *licensing.License) { l.DeploymentCode = "dep-2" })}, testNow),
+			nil, signLicense(t, signer, func(l *licensing.License) { l.IssuedAt = testNow.Add(-48 * time.Hour) }), nil,
 		},
 	}
 

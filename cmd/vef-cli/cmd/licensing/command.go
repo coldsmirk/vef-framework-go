@@ -18,7 +18,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/cmd/vef-cli/cmd/internal/cliout"
 	"github.com/coldsmirk/vef-framework-go/cryptox"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 const (
@@ -59,7 +59,7 @@ func keygenCommand() *cobra.Command {
 
 license-private.pem (PKCS#8) belongs on the issuing machine only and must never
 be committed. license-public.pem is what the product embeds, typically with
-//go:embed, to build license.Product.Verifier through cryptox.NewSM2FromPEM.
+//go:embed, to build licensing.Product.Verifier through cryptox.NewSM2FromPEM.
 
 Example:
   vef-cli license keygen --out ./keys`,
@@ -77,7 +77,7 @@ func signCommand() *cobra.Command {
 		Short: "Sign a license payload into a license file",
 		Long: `Sign a license payload, given as JSON, into a license file.
 
-The payload carries the fields of license.License. issuedAt defaults to now;
+The payload carries the fields of licensing.License. issuedAt defaults to now;
 expiresAt omitted means perpetual; deploymentCode omitted leaves the license
 unbound. Unknown fields are refused, so a misspelled expiry cannot silently
 issue a perpetual license.
@@ -196,7 +196,7 @@ func runSign(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("decode %s: %w", inPath, err)
 	}
 
-	text, err := license.Sign(lic, signer)
+	text, err := licensing.Sign(lic, signer)
 	if err != nil {
 		return err
 	}
@@ -218,13 +218,13 @@ func runSign(cmd *cobra.Command, _ []string) error {
 
 // decodePayload reads a license payload, refusing unknown fields and filling
 // an omitted issue time with now.
-func decodePayload(data []byte) (license.License, error) {
+func decodePayload(data []byte) (licensing.License, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 
-	var lic license.License
+	var lic licensing.License
 	if err := decoder.Decode(&lic); err != nil {
-		return license.License{}, err
+		return licensing.License{}, err
 	}
 
 	if lic.IssuedAt.IsZero() {
@@ -254,7 +254,7 @@ func runInspect(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("read %s: %w", args[0], err)
 	}
 
-	lic, err := license.Parse(string(text), verifier)
+	lic, err := licensing.Parse(string(text), verifier)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,4 @@
-package license_test
+package licensing_test
 
 import (
 	"context"
@@ -19,9 +19,9 @@ import (
 	"github.com/coldsmirk/vef-framework-go/cryptox"
 	"github.com/coldsmirk/vef-framework-go/internal/apptest"
 	"github.com/coldsmirk/vef-framework-go/internal/database"
-	ilicense "github.com/coldsmirk/vef-framework-go/internal/license"
+	ilicensing "github.com/coldsmirk/vef-framework-go/internal/licensing"
 	"github.com/coldsmirk/vef-framework-go/internal/orm"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/result"
 	"github.com/coldsmirk/vef-framework-go/security"
 )
@@ -60,11 +60,11 @@ func TestLicenseResource(t *testing.T) {
 	verifier, err := cryptox.NewSM2(nil, &key.PublicKey)
 	require.NoError(t, err, "Should build the product verifier")
 
-	product := &license.Product{
+	product := &licensing.Product{
 		Code:     "smp",
 		Name:     "Hospital Management",
 		Verifier: verifier,
-		Catalog: []license.Item{
+		Catalog: []licensing.Item{
 			{Code: "sch", Name: "Scheduling"},
 			{Code: "scp", Name: "Documents"},
 		},
@@ -81,14 +81,14 @@ func TestLicenseResource(t *testing.T) {
 	bunDB := bun.NewDB(sqlDB, dialect, bun.WithDiscardUnknownColumns())
 	now := time.Now()
 
-	boot, err := ilicense.Load(context.Background(), orm.New(bunDB), ds.Kind, product,
+	boot, err := ilicensing.Load(context.Background(), orm.New(bunDB), ds.Kind, product,
 		&config.LicenseConfig{AutoMigrate: true, File: filepath.Join(t.TempDir(), "absent.lic")}, now)
 	require.NoError(t, err, "Should evaluate the license before the graph is built")
 
 	var app apptest.Suite
 	app.SetT(t)
 	app.SetupAppWithDBConfig(bunDB, ds,
-		ilicense.Module(boot),
+		ilicensing.Module(boot),
 		fx.Decorate(func() security.PermissionChecker { return AdminOnly{} }),
 		fx.Provide(fx.Annotate(NewFeatureResource, fx.ResultTags(`group:"vef:api:resources"`))),
 	)
@@ -103,7 +103,7 @@ func TestLicenseResource(t *testing.T) {
 
 	summary := call("sys/license", "get_summary", "", nil)
 	require.True(t, summary.IsOk(), "The summary should be public: %s", summary.Message)
-	assert.Equal(t, string(license.StateMissing), app.ReadDataAsMap(summary.Data)["state"], "A fresh deployment has no license")
+	assert.Equal(t, string(licensing.StateMissing), app.ReadDataAsMap(summary.Data)["state"], "A fresh deployment has no license")
 
 	assert.False(t, call("sys/license", "get_status", reader, nil).IsOk(), "The full status needs sys.license.query")
 
@@ -112,31 +112,31 @@ func TestLicenseResource(t *testing.T) {
 	deploymentCode, _ := app.ReadDataAsMap(status.Data)["deploymentCode"].(string)
 	require.NotEmpty(t, deploymentCode, "The status should carry the deployment code to apply with")
 
-	assert.Equal(t, license.ErrCodeLicenseNotAvailable, call("test/feature", "schedule", admin, nil).Code,
+	assert.Equal(t, licensing.ErrCodeLicenseNotAvailable, call("test/feature", "schedule", admin, nil).Code,
 		"Without a license a licensed feature is refused even for an administrator")
 
-	content, err := license.Sign(license.License{
+	content, err := licensing.Sign(licensing.License{
 		ID:             "LIC-1",
 		Product:        "smp",
 		Licensee:       "First Hospital",
 		DeploymentCode: deploymentCode,
 		IssuedAt:       now.Add(-time.Hour),
-		Entitlements:   []license.Entitlement{{Code: "sch"}},
+		Entitlements:   []licensing.Entitlement{{Code: "sch"}},
 	}, signer)
 	require.NoError(t, err, "Should sign the license")
 
 	assert.False(t, call("sys/license", "import", reader, api.Params{"content": content}).IsOk(), "Importing needs sys.license.import")
-	assert.Equal(t, license.ErrCodeFileInvalid, call("sys/license", "import", admin, api.Params{"content": "garbage"}).Code,
+	assert.Equal(t, licensing.ErrCodeFileInvalid, call("sys/license", "import", admin, api.Params{"content": "garbage"}).Code,
 		"A file that is not a license is refused")
 
 	imported := call("sys/license", "import", admin, api.Params{"content": content})
 	require.True(t, imported.IsOk(), "The import should succeed: %s", imported.Message)
 	importedStatus := app.ReadDataAsMap(imported.Data)
-	assert.Equal(t, string(license.StateActive), importedStatus["state"], "The imported license should be active")
+	assert.Equal(t, string(licensing.StateActive), importedStatus["state"], "The imported license should be active")
 	assert.Equal(t, true, importedStatus["restartRequired"], "Features licensed after boot need a restart to be assembled")
 
 	assert.True(t, call("test/feature", "schedule", admin, nil).IsOk(), "A licensed feature works right after the import")
-	assert.Equal(t, license.ErrCodeNotLicensed, call("test/feature", "document", admin, nil).Code, "An ungranted feature stays refused")
+	assert.Equal(t, licensing.ErrCodeNotLicensed, call("test/feature", "document", admin, nil).Code, "An ungranted feature stays refused")
 
 	summary = call("sys/license", "get_summary", "", nil)
 	assert.Equal(t, "First Hospital", app.ReadDataAsMap(summary.Data)["licensee"], "The summary should name the licensee")

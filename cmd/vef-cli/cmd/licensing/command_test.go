@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coldsmirk/vef-framework-go/cryptox"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 // execute runs the license command with args, returning stdout and the error.
@@ -94,7 +94,7 @@ func TestLicenseCommands(t *testing.T) {
 		stdout, err := execute(t, "inspect", "--key", publicKey, licenseFile)
 		require.NoError(t, err, "inspect should verify the license")
 
-		var lic license.License
+		var lic licensing.License
 		require.NoError(t, json.Unmarshal([]byte(stdout), &lic), "inspect should print the payload as JSON")
 		assert.Equal(t, "某市第一人民医院", lic.Licensee, "The licensee should be printed unescaped")
 		assert.False(t, lic.IssuedAt.IsZero(), "An omitted issue time should be filled in")
@@ -118,7 +118,7 @@ func TestLicenseCommands(t *testing.T) {
 		noGrants := strings.Replace(payload, `[{"code": "scp"}, {"code": "sch"}]`, `[]`, 1)
 
 		_, err := execute(t, "sign", "--key", privateKey, "--in", writePayload(t, dir, noGrants), "-o", "-")
-		require.ErrorIs(t, err, license.ErrInvalidLicense, "A license granting nothing must not be issued")
+		require.ErrorIs(t, err, licensing.ErrInvalidLicense, "A license granting nothing must not be issued")
 	})
 
 	t.Run("InspectRefusesAnotherKey", func(t *testing.T) {
@@ -131,6 +131,6 @@ func TestLicenseCommands(t *testing.T) {
 		require.NoError(t, err, "Should sign the license")
 
 		_, err = execute(t, "inspect", "--key", filepath.Join(otherKeys, publicKeyFile), licenseFile)
-		require.ErrorIs(t, err, license.ErrSignatureInvalid, "A license must not verify against another product's key")
+		require.ErrorIs(t, err, licensing.ErrSignatureInvalid, "A license must not verify against another product's key")
 	})
 }

@@ -1,4 +1,4 @@
-package license
+package licensing
 
 import (
 	"reflect"
@@ -7,7 +7,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/coldsmirk/vef-framework-go/api"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 	"github.com/coldsmirk/vef-framework-go/result"
 	"github.com/coldsmirk/vef-framework-go/security"
 )
@@ -30,13 +30,13 @@ func newResource(svc *service) api.Resource {
 				Action:             "get_status",
 				RequiredPermission: "sys.license.query",
 				ReadOnly:           true,
-				Result:             reflect.TypeFor[license.Status](),
+				Result:             reflect.TypeFor[licensing.Status](),
 			},
 			api.OperationSpec{
 				Action:             "import",
 				RequiredPermission: "sys.license.import",
 				EnableAudit:        true,
-				Result:             reflect.TypeFor[license.Status](),
+				Result:             reflect.TypeFor[licensing.Status](),
 			},
 		)),
 		svc: svc,
@@ -47,11 +47,11 @@ func newResource(svc *service) api.Resource {
 // and whether its license works, which is what makes a copied installation
 // recognizable at a glance.
 type Summary struct {
-	State       license.State `json:"state"`
-	ProductName string        `json:"productName"`
-	Licensee    string        `json:"licensee,omitempty"`
-	ExpiresAt   *time.Time    `json:"expiresAt,omitempty"`
-	GraceEndsAt *time.Time    `json:"graceEndsAt,omitempty"`
+	State       licensing.State `json:"state"`
+	ProductName string          `json:"productName"`
+	Licensee    string          `json:"licensee,omitempty"`
+	ExpiresAt   *time.Time      `json:"expiresAt,omitempty"`
+	GraceEndsAt *time.Time      `json:"graceEndsAt,omitempty"`
 }
 
 func (r *Resource) GetSummary(ctx fiber.Ctx) error {

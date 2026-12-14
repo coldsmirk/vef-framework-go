@@ -1,11 +1,11 @@
-package license
+package licensing
 
 import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/coldsmirk/vef-framework-go/api"
 	"github.com/coldsmirk/vef-framework-go/internal/api/shared"
-	"github.com/coldsmirk/vef-framework-go/license"
+	"github.com/coldsmirk/vef-framework-go/licensing"
 )
 
 // middleware refuses operations whose permission token belongs to a feature
@@ -45,8 +45,8 @@ func (m *middleware) Process(ctx fiber.Ctx) error {
 	}
 
 	if !m.svc.usable() {
-		return license.ErrLicenseNotAvailable
+		return licensing.ErrLicenseNotAvailable
 	}
 
-	return license.ErrNotLicensed
+	return licensing.ErrNotLicensed
 }
