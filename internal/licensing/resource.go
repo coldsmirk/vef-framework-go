@@ -15,7 +15,8 @@ import (
 const resourceName = "sys/license"
 
 // Resource serves the license page: a public summary for the login page and
-// the footer, the full status for administrators, and the import.
+// the footer, the granted items for every signed-in client, the full status
+// for administrators, and the import.
 type Resource struct {
 	api.Resource
 
@@ -26,6 +27,7 @@ func newResource(svc *service) api.Resource {
 	return &Resource{
 		Resource: api.NewRPCResource(resourceName, api.WithOperations(
 			api.OperationSpec{Action: "get_summary", Public: true, ReadOnly: true, Result: reflect.TypeFor[Summary]()},
+			api.OperationSpec{Action: "find_granted", ReadOnly: true, Result: reflect.TypeFor[[]string]()},
 			api.OperationSpec{
 				Action:             "get_status",
 				RequiredPermission: "sys.license.query",
@@ -63,6 +65,14 @@ func (r *Resource) GetSummary(ctx fiber.Ctx) error {
 	}
 
 	return result.Ok(summary).Response(ctx)
+}
+
+// FindGranted lists the catalog items usable now, the descendants of a granted
+// item included, for clients adapting what they show to the license: a page
+// that features sold separately share hides the parts of one not granted.
+// Signing in is enough, since every user's screens depend on it.
+func (r *Resource) FindGranted(ctx fiber.Ctx) error {
+	return result.Ok(r.svc.granted()).Response(ctx)
 }
 
 func (r *Resource) GetStatus(ctx fiber.Ctx) error {

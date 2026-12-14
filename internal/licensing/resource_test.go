@@ -105,6 +105,12 @@ func TestLicenseResource(t *testing.T) {
 	require.True(t, summary.IsOk(), "The summary should be public: %s", summary.Message)
 	assert.Equal(t, string(licensing.StateMissing), app.ReadDataAsMap(summary.Data)["state"], "A fresh deployment has no license")
 
+	assert.False(t, call("sys/license", "find_granted", "", nil).IsOk(), "The granted items need a signed-in user")
+
+	granted := call("sys/license", "find_granted", reader, nil)
+	require.True(t, granted.IsOk(), "Any signed-in user should read the granted items: %s", granted.Message)
+	assert.Equal(t, []any{}, granted.Data, "A fresh deployment grants nothing, as an empty list")
+
 	assert.False(t, call("sys/license", "get_status", reader, nil).IsOk(), "The full status needs sys.license.query")
 
 	status := call("sys/license", "get_status", admin, nil)
@@ -136,6 +142,7 @@ func TestLicenseResource(t *testing.T) {
 	assert.Equal(t, true, importedStatus["restartRequired"], "Features licensed after boot need a restart to be assembled")
 
 	assert.True(t, call("test/feature", "schedule", admin, nil).IsOk(), "A licensed feature works right after the import")
+	assert.Equal(t, []any{"sch"}, call("sys/license", "find_granted", reader, nil).Data, "The granted items follow the import")
 	assert.Equal(t, licensing.ErrCodeNotLicensed, call("test/feature", "document", admin, nil).Code, "An ungranted feature stays refused")
 
 	summary = call("sys/license", "get_summary", "", nil)

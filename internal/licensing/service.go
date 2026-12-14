@@ -2,6 +2,7 @@ package licensing
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,20 @@ func (s *service) AllowsPermission(token string) bool {
 
 func (s *service) Limit(name string) (int64, bool) {
 	return s.current.Load().limit(name, s.clock())
+}
+
+// granted lists the catalog items usable now, in code order.
+func (s *service) granted() []string {
+	granted := s.current.Load().granted(s.clock())
+
+	codes := make([]string, 0, len(granted))
+	for code := range granted {
+		codes = append(codes, code)
+	}
+
+	slices.Sort(codes)
+
+	return codes
 }
 
 // usable reports whether the license as a whole works now.
