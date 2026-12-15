@@ -54,6 +54,8 @@ func shapeOf(field approval.FormFieldDefinition) ColumnShape {
 			return ColumnShape{Type: approval.ColumnDecimal, Scale: legacyNumberScale}
 		case approval.FieldDateRange:
 			return ColumnShape{Type: approval.ColumnJSON}
+		case approval.FieldBoolean:
+			return ColumnShape{Type: approval.ColumnBoolean}
 		default:
 			return ColumnShape{Type: approval.ColumnText}
 		}

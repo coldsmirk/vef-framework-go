@@ -94,6 +94,11 @@ var fieldConditionOperators = map[FieldKind][]ConditionOperator{
 	FieldUpload: {
 		OperatorIsEmpty, OperatorIsNotEmpty,
 	},
+	// A boolean is never empty (an unanswered one is stored as false), so it
+	// compares by equality alone.
+	FieldBoolean: {
+		OperatorEquals, OperatorNotEquals,
+	},
 	// Table subjects always compare through an aggregate (see
 	// validateConditionAggregateShape); scalar comparison has no valid operators.
 	FieldTable: nil,

@@ -789,6 +789,7 @@ func TestValidateRequiredPermissionFields(t *testing.T) {
 	fields := []approval.FormFieldDefinition{
 		{Key: "reason", Kind: approval.FieldInput, Label: "Reason"},
 		{Key: "items", Kind: approval.FieldTable, Label: "Items"},
+		{Key: "checked", Kind: approval.FieldBoolean, Label: "Checked"},
 	}
 
 	required := func(keys ...string) map[string]approval.Permission {
@@ -843,6 +844,20 @@ func TestValidateRequiredPermissionFields(t *testing.T) {
 			wantErr:     false,
 		},
 		{
+			name:        "RequiredBooleanFalse",
+			fields:      fields,
+			permissions: required("checked"),
+			formData:    map[string]any{"checked": false},
+			wantErr:     true,
+		},
+		{
+			name:        "RequiredBooleanTrue",
+			fields:      fields,
+			permissions: required("checked"),
+			formData:    map[string]any{"checked": true},
+			wantErr:     false,
+		},
+		{
 			name:        "RequiredKeyAbsentFromFields",
 			fields:      fields,
 			permissions: required("ghost"),
@@ -878,6 +893,79 @@ func TestValidateRequiredPermissionFields(t *testing.T) {
 
 			if !tt.wantErr {
 				assert.NoError(t, err, "Should accept when every required-permission field is filled")
+
+				return
+			}
+
+			var re result.Error
+			require.ErrorAs(t, err, &re, "Should return a business validation error")
+			assert.Equal(t, approval.ErrCodeFormValidationFailed, re.Code, "Should carry the form validation error code")
+		})
+	}
+}
+
+func TestValidateFormDataBooleanFields(t *testing.T) {
+	svc := NewValidationService(mustInitiatorCompositeInternal(nil))
+
+	fields := []approval.FormFieldDefinition{
+		{Key: "urgent", Kind: approval.FieldBoolean, Label: "Urgent"},
+		{Key: "consent", Kind: approval.FieldBoolean, Label: "Consent", IsRequired: true},
+		{
+			Key: "checks", Kind: approval.FieldTable, Label: "Checks",
+			Columns: []approval.FormFieldDefinition{
+				{Key: "item", Kind: approval.FieldInput, Label: "Item"},
+				{Key: "verified", Kind: approval.FieldBoolean, Label: "Verified", IsRequired: true},
+			},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		formData map[string]any
+		wantErr  bool
+	}{
+		{
+			name:     "TrueAndFalseAreAnswers",
+			formData: map[string]any{"urgent": false, "consent": true, "checks": []any{map[string]any{"item": "a", "verified": true}}},
+		},
+		{
+			name:     "NonBooleanValueRejected",
+			formData: map[string]any{"urgent": "yes", "consent": true},
+			wantErr:  true,
+		},
+		{
+			name:     "NumericValueRejected",
+			formData: map[string]any{"urgent": 1, "consent": true},
+			wantErr:  true,
+		},
+		{
+			name:     "RequiredMeansChecked",
+			formData: map[string]any{"urgent": true, "consent": false},
+			wantErr:  true,
+		},
+		{
+			name:     "RequiredMissing",
+			formData: map[string]any{"urgent": true},
+			wantErr:  true,
+		},
+		{
+			name:     "RequiredCellMeansChecked",
+			formData: map[string]any{"consent": true, "checks": []any{map[string]any{"item": "a", "verified": false}}},
+			wantErr:  true,
+		},
+		{
+			name:     "NonBooleanCellRejected",
+			formData: map[string]any{"consent": true, "checks": []any{map[string]any{"item": "a", "verified": "true"}}},
+			wantErr:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := svc.ValidateFormData(t.Context(), fields, tt.formData)
+
+			if !tt.wantErr {
+				assert.NoError(t, err, "Should accept true and false as boolean answers")
 
 				return
 			}

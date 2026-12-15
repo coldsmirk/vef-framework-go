@@ -15,7 +15,9 @@ import (
 //   - Scalar conditions: when the subject resolves to a form field (skipping
 //     built-in applicant subjects and subjects absent from form fields, such as
 //     host-defined globals), its operator must be valid for that field's kind
-//     and multiplicity (approval.IsOperatorValidForField).
+//     and multiplicity (approval.IsOperatorValidForField), and a boolean
+//     field compares against true or false — a "true" string would never equal
+//     the stored boolean.
 //
 // The structural per-condition rules (closed operator vocabulary, aggregate
 // operator/column shape) live in validateCondition; this pass adds what only
@@ -46,7 +48,7 @@ func (s *FlowDefinitionService) ValidateConditionFields(nodeData map[string]appr
 						continue
 					}
 
-					if err := validateScalarConditionOperator(nodeID, branch.ID, cond, fieldsByKey); err != nil {
+					if err := validateScalarCondition(nodeID, branch.ID, cond, fieldsByKey); err != nil {
 						return err
 					}
 				}
@@ -57,11 +59,12 @@ func (s *FlowDefinitionService) ValidateConditionFields(nodeData map[string]appr
 	return nil
 }
 
-// validateScalarConditionOperator verifies that a scalar field condition whose
-// subject is a form field uses an operator compatible with that field's kind
-// and multiplicity. Built-in applicant subjects and subjects absent from the
-// form (host-supplied runtime globals) are not form fields and are skipped.
-func validateScalarConditionOperator(
+// validateScalarCondition verifies that a scalar field condition whose subject
+// is a form field uses an operator compatible with that field's kind and
+// multiplicity, and a boolean value for a boolean field. Built-in applicant
+// subjects and subjects absent from the form (host-supplied runtime globals)
+// are not form fields and are skipped.
+func validateScalarCondition(
 	nodeID, branchID string,
 	cond approval.Condition,
 	fieldsByKey map[string]approval.FormFieldDefinition,
@@ -78,6 +81,11 @@ func validateScalarConditionOperator(
 	if !approval.IsOperatorValidForField(field, cond.Operator) {
 		return fmt.Errorf("%w: operator %q is not valid for field %q in branch %q of node %q",
 			errOperatorNotForField, cond.Operator, cond.Subject, branchID, nodeID)
+	}
+
+	if _, ok := cond.Value.(bool); field.Kind == approval.FieldBoolean && !ok {
+		return fmt.Errorf("%w: field %q in branch %q of node %q",
+			errConditionValueNotBoolean, cond.Subject, branchID, nodeID)
 	}
 
 	return nil

@@ -85,6 +85,7 @@ var (
 	errAggregateColumnUnknown     = errors.New("aggregate column does not exist in the table field")
 	errAggregateColumnNotNumeric  = errors.New("aggregate column must be a number field")
 	errOperatorNotForField        = errors.New("condition operator is not valid for the field's kind and multiplicity")
+	errConditionValueNotBoolean   = errors.New("a condition on a boolean field must compare against true or false")
 )
 
 // Form-definition validation sentinels. Deploy-time guards over the form

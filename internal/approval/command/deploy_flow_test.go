@@ -565,9 +565,10 @@ func (s *DeployFlowTestSuite) TestDeployPersistsFormSchemaVerbatimAndDerivesFiel
 }
 
 func (s *DeployFlowTestSuite) TestDeployParserErrorAbortsDeploy() {
-	// switch binds a boolean the approval value contract cannot carry, so the
-	// built-in parser rejects it with an outward invalid-form-design error.
-	schema := formEditorSchemaJSON(s.T(), formEditorWidget{Type: "switch", Key: "toggle"})
+	// A widget type the parser does not know binds a value no field kind
+	// describes, so the built-in parser rejects it with an outward
+	// invalid-form-design error.
+	schema := formEditorSchemaJSON(s.T(), formEditorWidget{Type: "rating", Key: "toggle"})
 
 	_, err := s.handler.Handle(s.ctx, command.DeployFlowCmd{
 		FlowID:         s.flowID,
@@ -580,7 +581,7 @@ func (s *DeployFlowTestSuite) TestDeployParserErrorAbortsDeploy() {
 	// The built-in parser's specific message survives the wrap: a bare context
 	// wrap keeps it first, so the caller sees which field / widget was rejected.
 	s.Assert().ErrorContains(err, "toggle", "The built-in parser's message must name the offending field key")
-	s.Assert().ErrorContains(err, "switch", "The built-in parser's message must name the offending widget type")
+	s.Assert().ErrorContains(err, "rating", "The built-in parser's message must name the offending widget type")
 
 	count, err := s.db.NewSelect().
 		Model((*approval.FlowVersion)(nil)).

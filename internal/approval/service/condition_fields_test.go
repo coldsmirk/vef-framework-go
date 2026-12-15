@@ -18,6 +18,7 @@ func TestValidateConditionFields(t *testing.T) {
 		{Key: "moment", Kind: approval.FieldDatetime},
 		{Key: "span", Kind: approval.FieldDateRange, Granularity: approval.DateGranularityMonth},
 		{Key: "attachment", Kind: approval.FieldUpload},
+		{Key: "urgent", Kind: approval.FieldBoolean},
 		// Colliding with a built-in applicant subject: runtime resolves
 		// applicantId from the evaluation context before form data, so deploy
 		// validation must treat it as an applicant subject, not this field.
@@ -120,6 +121,23 @@ func TestValidateConditionFields(t *testing.T) {
 		cond := approval.Condition{Kind: approval.ConditionField, Subject: "attachment", Operator: approval.OperatorEquals, Value: "file.pdf"}
 		assert.ErrorIs(t, svc.ValidateConditionFields(nodes(cond), form), errOperatorNotForField,
 			"upload field only supports emptiness operators")
+	})
+
+	t.Run("BooleanComparesAgainstTrueOrFalse", func(t *testing.T) {
+		for _, op := range []approval.ConditionOperator{approval.OperatorEquals, approval.OperatorNotEquals} {
+			cond := approval.Condition{Kind: approval.ConditionField, Subject: "urgent", Operator: op, Value: false}
+			assert.NoError(t, svc.ValidateConditionFields(nodes(cond), form), "boolean field should accept %q against false", op)
+		}
+
+		for _, value := range []any{"true", 1, nil} {
+			bad := approval.Condition{Kind: approval.ConditionField, Subject: "urgent", Operator: approval.OperatorEquals, Value: value}
+			assert.ErrorIs(t, svc.ValidateConditionFields(nodes(bad), form), errConditionValueNotBoolean,
+				"boolean field must reject the non-boolean value %#v", value)
+		}
+
+		empty := approval.Condition{Kind: approval.ConditionField, Subject: "urgent", Operator: approval.OperatorIsEmpty}
+		assert.ErrorIs(t, svc.ValidateConditionFields(nodes(empty), form), errOperatorNotForField,
+			"a boolean is never empty, so emptiness operators are rejected")
 	})
 
 	t.Run("AcceptsOrderingOnDatetimeAndRejectsContains", func(t *testing.T) {

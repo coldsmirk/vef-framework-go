@@ -13,5 +13,7 @@
   { "key": "tags", "kind": "select", "label": "标签", "isMultiple": true, "options": [{ "label": "A", "value": "a" }], "sortOrder": 11, "columnType": "json" },
   { "key": "attachment", "kind": "upload", "label": "附件", "sortOrder": 12, "columnType": "text" },
   { "key": "photos", "kind": "upload", "label": "现场照片", "sortOrder": 13, "columnType": "json" },
-  { "key": "skills", "kind": "select", "label": "技能", "isMultiple": true, "options": [{ "label": "Go", "value": "go" }], "sortOrder": 14, "columnType": "json" }
+  { "key": "skills", "kind": "select", "label": "技能", "isMultiple": true, "options": [{ "label": "Go", "value": "go" }], "sortOrder": 14, "columnType": "json" },
+  { "key": "urgent", "kind": "boolean", "label": "加急", "sortOrder": 15, "columnType": "boolean" },
+  { "key": "agreed", "kind": "boolean", "label": "确认", "sortOrder": 16, "columnType": "boolean" }
 ]

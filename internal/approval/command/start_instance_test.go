@@ -208,6 +208,52 @@ func (s *StartInstanceTestSuite) TestStartWithFormData() {
 	s.Assert().NotNil(instance.FormData, "Should store form data")
 }
 
+// TestStartStoresUntouchedBooleanAsFalse pins the boolean contract at the
+// write boundary: a switch nobody touched (absent or null) is stored as false,
+// so a condition comparing it against false routes, and a required boolean
+// must be checked rather than merely present.
+func (s *StartInstanceTestSuite) TestStartStoresUntouchedBooleanAsFalse() {
+	setPublishedFormFields(s.T(), s.ctx, s.db, s.fixture.VersionID, []approval.FormFieldDefinition{
+		{Key: "urgent", Kind: approval.FieldBoolean, Label: "Urgent"},
+		{Key: "followUp", Kind: approval.FieldBoolean, Label: "Follow-up"},
+		{Key: "consent", Kind: approval.FieldBoolean, Label: "Consent", IsRequired: true},
+	})
+	defer setPublishedFormFields(s.T(), s.ctx, s.db, s.fixture.VersionID, nil)
+
+	applicant := approval.UserInfo{ID: "user-3", Name: "User Three"}
+
+	s.Run("UntouchedBecomesFalse", func() {
+		instance, err := s.handler.Handle(s.ctx, command.StartInstanceCmd{
+			FlowCode:  "apv-cmd-test-flow",
+			Applicant: applicant,
+			FormData:  map[string]any{"followUp": nil, "consent": true},
+			Caller:    approval.SystemCaller,
+		})
+		s.Require().NoError(err, "Should start with an untouched boolean")
+
+		var stored approval.Instance
+		s.Require().NoError(s.db.NewSelect().Model(&stored).
+			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(instance.ID) }).
+			Scan(s.ctx), "Should reload the started instance")
+		s.Assert().Equal(false, stored.FormData["urgent"], "An absent boolean should be stored as false")
+		s.Assert().Equal(false, stored.FormData["followUp"], "A null boolean should be stored as false")
+		s.Assert().Equal(true, stored.FormData["consent"], "An answered boolean should be stored as given")
+	})
+
+	s.Run("RequiredMustBeChecked", func() {
+		_, err := s.handler.Handle(s.ctx, command.StartInstanceCmd{
+			FlowCode:  "apv-cmd-test-flow",
+			Applicant: applicant,
+			FormData:  map[string]any{"consent": false},
+			Caller:    approval.SystemCaller,
+		})
+
+		var re result.Error
+		s.Require().ErrorAs(err, &re, "An unchecked required boolean should fail validation")
+		s.Assert().Equal(approval.ErrCodeFormValidationFailed, re.Code, "Should carry the form validation error code")
+	})
+}
+
 func (s *StartInstanceTestSuite) TestStartShouldRenderTemplateWithCompatibleKeys() {
 	defer func() {
 		_, err := s.db.NewUpdate().

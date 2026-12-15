@@ -933,7 +933,7 @@ func (s *TaskService) PrepareDecision(
 		}
 
 		if outcome != nil && outcome.FormData != nil {
-			snapshot := business.Snapshot(tc.FormFields, outcome.FormData)
+			snapshot := NormalizeFormData(tc.FormFields, business.Snapshot(tc.FormFields, outcome.FormData))
 			if err := validation.validateFormValues(ctx, tc.FormFields, snapshot); err != nil {
 				return nil, err
 			}
@@ -951,6 +951,9 @@ func (s *TaskService) PrepareDecision(
 		}
 
 		hasSnapshot = MergeFormData(tc.Instance, action.FormData, tc.Node.FieldPermissions)
+		if hasSnapshot {
+			tc.Instance.FormData = NormalizeFormData(tc.FormFields, tc.Instance.FormData)
+		}
 	}
 
 	afterSize, err := encodedFormDataSize(tc.Instance.FormData)

@@ -131,17 +131,15 @@ func (s *ValidationService) validateFormValues(ctx context.Context, fields []app
 	}
 
 	for _, field := range fields {
-		value, exists := formData[field.Key]
-		if !exists || isEmptyFormValue(value) {
-			if field.IsRequired {
-				return newFormValidationError(i18n.T(shared.ErrMessageFormFieldRequired, map[string]any{"field": fieldLabel(field)}))
+		value := formData[field.Key]
+		if !isEmptyFormValue(value) {
+			if err := validateFormField(field, value); err != nil {
+				return err
 			}
-
-			continue
 		}
 
-		if err := validateFormField(field, value); err != nil {
-			return err
+		if field.IsRequired && !satisfiesRequirement(field, value) {
+			return requirementError(field)
 		}
 	}
 
@@ -149,10 +147,11 @@ func (s *ValidationService) validateFormValues(ctx context.Context, fields []app
 }
 
 // ValidateRequiredPermissionFields ensures every field the node marks
-// PermissionRequired holds a non-empty value by the time the task is
-// approved/handled — the decision-completing actions. Reject, transfer and
-// rollback stay exempt: a rejection must never be blocked by an unfilled
-// field, and transfer/rollback hand the obligation to the next actor.
+// PermissionRequired holds a non-empty value (a checked one for a boolean) by
+// the time the task is approved/handled — the decision-completing actions.
+// Reject, transfer and rollback stay exempt: a rejection must never be blocked
+// by an unfilled field, and transfer/rollback hand the obligation to the next
+// actor.
 //
 // It checks the instance's merged form data, so a value filled by an earlier
 // participant satisfies the requirement — the semantic is "filled by the time
@@ -168,8 +167,8 @@ func (*ValidationService) ValidateRequiredPermissionFields(fields []approval.For
 			continue
 		}
 
-		if value, exists := formData[field.Key]; !exists || isEmptyFormValue(value) {
-			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldRequired, map[string]any{"field": fieldLabel(field)}))
+		if !satisfiesRequirement(field, formData[field.Key]) {
+			return requirementError(field)
 		}
 	}
 
@@ -358,6 +357,13 @@ func validateFormField(field approval.FormFieldDefinition, value any) error {
 
 	case approval.FieldSelect:
 		return validateSelectField(field, value)
+
+	case approval.FieldBoolean:
+		if _, ok := value.(bool); !ok {
+			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldMustBeBoolean, map[string]any{"field": fieldLabel(field)}))
+		}
+
+		return nil
 
 	default:
 		return nil
@@ -721,21 +727,18 @@ func validateTableRow(field approval.FormFieldDefinition, row map[string]any, ro
 	}
 
 	for _, column := range field.Columns {
-		cell, exists := row[column.Key]
-		if !exists || isEmptyFormValue(cell) {
-			if column.IsRequired {
+		cell := row[column.Key]
+		if !isEmptyFormValue(cell) {
+			if err := validateFormField(column, cell); err != nil {
 				return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-					"field": fieldLabel(field), "row": rowNumber,
-					"message": i18n.T(shared.ErrMessageFormFieldRequired, map[string]any{"field": fieldLabel(column)}),
+					"field": fieldLabel(field), "row": rowNumber, "message": err.Error(),
 				}))
 			}
-
-			continue
 		}
 
-		if err := validateFormField(column, cell); err != nil {
+		if column.IsRequired && !satisfiesRequirement(column, cell) {
 			return newFormValidationError(i18n.T(shared.ErrMessageFormFieldTableCell, map[string]any{
-				"field": fieldLabel(field), "row": rowNumber, "message": err.Error(),
+				"field": fieldLabel(field), "row": rowNumber, "message": requirementError(column).Error(),
 			}))
 		}
 	}
@@ -1050,6 +1053,30 @@ func validationMessage(field approval.FormFieldDefinition, fallback string) stri
 	}
 
 	return fallback
+}
+
+// satisfiesRequirement reports whether a required field's value meets the
+// requirement. A boolean must be true: false is an answer rather than an empty
+// value, so the only requirement worth stating on one is "checked" — the
+// confirmation checkbox. Every other kind must hold a non-empty value.
+func satisfiesRequirement(field approval.FormFieldDefinition, value any) bool {
+	if field.Kind == approval.FieldBoolean {
+		checked, _ := value.(bool)
+
+		return checked
+	}
+
+	return !isEmptyFormValue(value)
+}
+
+// requirementError is the error a value failing satisfiesRequirement raises.
+func requirementError(field approval.FormFieldDefinition) error {
+	message := shared.ErrMessageFormFieldRequired
+	if field.Kind == approval.FieldBoolean {
+		message = shared.ErrMessageFormFieldMustBeChecked
+	}
+
+	return newFormValidationError(i18n.T(message, map[string]any{"field": fieldLabel(field)}))
 }
 
 func isEmptyFormValue(value any) bool {

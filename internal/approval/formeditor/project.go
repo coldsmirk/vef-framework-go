@@ -12,13 +12,15 @@ import (
 // kindByType maps a designer widget type to the approval field kind whose
 // runtime value validation accepts the widget's submitted value (string for
 // input / textarea / date / datetime, [start, end] pair for daterange, JSON
-// number for number, scalar-or-array for select). switch (boolean) is
-// deliberately absent: it surfaces as an unmappable error instead.
+// number for number, scalar-or-array for select, true / false for switch and
+// checkbox).
 var kindByType = map[string]approval.FieldKind{
 	"textfield":         approval.FieldInput,
 	"code-editor":       approval.FieldTextarea,
 	"textarea":          approval.FieldTextarea,
 	"number":            approval.FieldNumber,
+	"switch":            approval.FieldBoolean,
+	"checkbox":          approval.FieldBoolean,
 	"select":            approval.FieldSelect,
 	"multi-select":      approval.FieldSelect,
 	"tree-select":       approval.FieldSelect,
@@ -42,19 +44,14 @@ var multiValueSelectTypes = collections.NewHashSetFrom("checkbox-group", "multi-
 // top level.
 var treeSelectTypes = collections.NewHashSetFrom("tree-select", "tree-multi-select")
 
-// unmappableTypes are widget types that bind a value the approval contract
-// cannot carry (as opposed to unknown consumer-registered types).
-var unmappableTypes = collections.NewHashSetFrom("switch")
-
 // columnTypeByWidget is the deterministic widget → storage column type. number
 // (integer/decimal by precision), date (date vs sized string by granularity),
 // upload (text vs json by maxCount), and the string family (textfield / select /
 // tree-select / radio, sized by maxLength) are resolved separately in
-// inferColumnType, so they are absent here. The switch entry mirrors the
-// form-editor table verbatim but is never reached through projectLeaf — it fails
-// the unmappable check first.
+// inferColumnType, so they are absent here.
 var columnTypeByWidget = map[string]approval.ColumnDataType{
 	"switch":            approval.ColumnBoolean,
+	"checkbox":          approval.ColumnBoolean,
 	"datetime":          approval.ColumnDatetime,
 	"checkbox-group":    approval.ColumnJSON,
 	"multi-select":      approval.ColumnJSON,
@@ -65,14 +62,14 @@ var columnTypeByWidget = map[string]approval.ColumnDataType{
 }
 
 // classifyWidget reports the projection-blocking fault of a root-scope keyed
-// node's widget type: an unmappable (switch) or unknown type. A subform (table)
-// and every mapped leaf widget pass. The parser runs this on every sighting
-// before the cross-device dedupe, so a type conflict fails identically no
-// matter which device sees the key first.
+// node's widget type: an unknown type. A subform (table) and every mapped leaf
+// widget pass. The parser runs this on every sighting before the cross-device
+// dedupe, so a type conflict fails identically no matter which device sees the
+// key first.
 //
 // The TS twin (@vef-framework-react/approval-form-bridge, project.ts) must
 // mirror this order — classify before dedupe — or the two projectors disagree
-// on a key sighted first as a valid widget and again as an unmappable one.
+// on a key sighted first as a valid widget and again as an unknown one.
 func classifyWidget(node *richBlock) error {
 	if node.Type == "subform" {
 		return nil
@@ -80,10 +77,6 @@ func classifyWidget(node *richBlock) error {
 
 	if _, ok := kindByType[node.Type]; ok {
 		return nil
-	}
-
-	if unmappableTypes.Contains(node.Type) {
-		return errUnmappableFieldType(node.Key, node.Type)
 	}
 
 	return errUnknownFieldType(node.Key, node.Type)
@@ -105,10 +98,6 @@ func projectNode(node *richBlock, dataSources map[string]richDataSource) (*appro
 func projectLeaf(node *richBlock, path string, dataSources map[string]richDataSource) (*approval.FormFieldDefinition, error) {
 	kind, ok := kindByType[node.Type]
 	if !ok {
-		if unmappableTypes.Contains(node.Type) {
-			return nil, errUnmappableFieldType(path, node.Type)
-		}
-
 		return nil, errUnknownFieldType(path, node.Type)
 	}
 

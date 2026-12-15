@@ -149,6 +149,7 @@ func (h *StartInstanceHandler) Handle(ctx context.Context, cmd StartInstanceCmd)
 		return nil, approval.ErrBusinessKindRequired
 	}
 
+	cmd.FormData = service.NormalizeFormData(version.FormFields, cmd.FormData)
 	if err := h.validationSvc.ValidateFormData(ctx, version.FormFields, cmd.FormData); err != nil {
 		return nil, err
 	}

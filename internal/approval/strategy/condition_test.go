@@ -28,6 +28,8 @@ func TestFieldConditionEvaluator(t *testing.T) {
 			"empty_str":  "",
 			"int_val":    int64(100),
 			"start_date": "2026-01-10",
+			"urgent":     true,
+			"consent":    false,
 		},
 		ApplicantID:           "user1",
 		ApplicantDepartmentID: new("dept1"),
@@ -45,6 +47,10 @@ func TestFieldConditionEvaluator(t *testing.T) {
 		{"EqNilSubjectNilValue", approval.Condition{Kind: approval.ConditionField, Subject: "nonexistent", Operator: "eq", Value: nil}, true},
 		{"NeString", approval.Condition{Kind: approval.ConditionField, Subject: "name", Operator: "ne", Value: "bob"}, true},
 		{"NeStringSame", approval.Condition{Kind: approval.ConditionField, Subject: "name", Operator: "ne", Value: "alice"}, false},
+		{"EqBooleanTrue", approval.Condition{Kind: approval.ConditionField, Subject: "urgent", Operator: "eq", Value: true}, true},
+		{"EqBooleanFalse", approval.Condition{Kind: approval.ConditionField, Subject: "consent", Operator: "eq", Value: false}, true},
+		{"EqBooleanMismatch", approval.Condition{Kind: approval.ConditionField, Subject: "urgent", Operator: "eq", Value: false}, false},
+		{"NeBoolean", approval.Condition{Kind: approval.ConditionField, Subject: "consent", Operator: "ne", Value: true}, true},
 
 		// gt / gte / lt / lte (int)
 		{"GtIntTrue", approval.Condition{Kind: approval.ConditionField, Subject: "amount", Operator: "gt", Value: 3000}, true},

@@ -314,6 +314,38 @@ func (s *StorageTableTestSuite) TestFirstPublishCreatesTables() {
 	s.Equal(2, s.count("apv_form_first__items", instance.ID), "Each detail line projects a child row")
 }
 
+// TestBooleanFieldsProjectAsBooleanColumns pins that a switch and a checkbox —
+// at the top level and as detail columns — land in boolean columns, with an
+// untouched one stored as false rather than NULL.
+func (s *StorageTableTestSuite) TestBooleanFieldsProjectAsBooleanColumns() {
+	schema := formEditorSchemaJSON(s.T(),
+		formEditorWidget{Type: "switch", Key: "urgent", Label: "Urgent"},
+		formEditorWidget{Type: "checkbox", Key: "consent", Label: "Consent"},
+		formEditorWidget{Type: "subform", Key: "checks", Label: "Checks", Columns: []formEditorWidget{
+			{Type: "textfield", Key: "item", Label: "Item", ColumnType: "text"},
+			{Type: "switch", Key: "passed", Label: "Passed"},
+		}},
+	)
+	flow := s.mustCreateFlow("tbl-bool", "bool")
+	s.release(flow.ID, approval.StorageTable, schema)
+
+	instance := s.start("tbl-bool", map[string]any{
+		"urgent": true,
+		"checks": []any{map[string]any{"item": "a", "passed": true}, map[string]any{"item": "b"}},
+	})
+
+	var urgent, consent *bool
+	s.Require().NoError(s.db.NewRaw("SELECT urgent, consent FROM apv_form_bool WHERE instance_id = ?", instance.ID).
+		Scan(s.ctx, &urgent, &consent), "Should read the boolean columns")
+	s.Equal(new(true), urgent, "A checked switch projects as true")
+	s.Equal(new(false), consent, "An untouched checkbox projects as false, not NULL")
+
+	var passed []bool
+	s.Require().NoError(s.db.NewRaw("SELECT passed FROM apv_form_bool__checks WHERE instance_id = ? ORDER BY row_index", instance.ID).
+		Scan(s.ctx, &passed), "Should read the boolean detail column")
+	s.Equal([]bool{true, false}, passed, "Detail rows project their boolean cells, untouched ones as false")
+}
+
 func (s *StorageTableTestSuite) TestTablesCarryComments() {
 	if s.kind == config.SQLite {
 		s.T().Skip("SQLite keeps no table or column comments")

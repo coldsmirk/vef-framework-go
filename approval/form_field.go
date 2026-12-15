@@ -6,7 +6,7 @@ import "github.com/coldsmirk/vef-framework-go/formapi"
 type FormFieldDefinition struct {
 	// Key is the unique identifier for this field (used in form data keys).
 	Key string `json:"key"`
-	// Kind is the field type (e.g., "input", "textarea", "select", "number", "date", "datetime", "daterange", "upload", "table").
+	// Kind is the field type (e.g., "input", "textarea", "select", "number", "date", "datetime", "daterange", "upload", "boolean", "table").
 	Kind FieldKind `json:"kind"`
 	// Label is the display label.
 	Label string `json:"label"`
@@ -14,7 +14,8 @@ type FormFieldDefinition struct {
 	Placeholder string `json:"placeholder,omitempty"`
 	// DefaultValue is the default value for this field.
 	DefaultValue any `json:"defaultValue,omitempty"`
-	// IsRequired indicates whether this field is required.
+	// IsRequired indicates whether this field is required. On a FieldBoolean it
+	// means the value must be true.
 	IsRequired bool `json:"isRequired,omitempty"`
 	// IsMultiple indicates whether a selection field (Kind == FieldSelect) holds
 	// multiple chosen values as a list (e.g., checkbox-group, multi-select).

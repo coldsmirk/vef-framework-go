@@ -63,6 +63,8 @@ func TestShapeOf(t *testing.T) {
 		{"LegacyNumber", approval.FormFieldDefinition{Kind: approval.FieldNumber}, ColumnShape{Type: approval.ColumnDecimal, Scale: legacyNumberScale}},
 		{"LegacyDateRange", approval.FormFieldDefinition{Kind: approval.FieldDateRange}, ColumnShape{Type: approval.ColumnJSON}},
 		{"LegacyOther", approval.FormFieldDefinition{Kind: approval.FieldDate}, ColumnShape{Type: approval.ColumnText}},
+		{"BooleanWithoutColumnType", approval.FormFieldDefinition{Kind: approval.FieldBoolean}, ColumnShape{Type: approval.ColumnBoolean}},
+		{"Boolean", approval.FormFieldDefinition{Kind: approval.FieldBoolean, ColumnType: approval.ColumnBoolean}, ColumnShape{Type: approval.ColumnBoolean}},
 		{
 			"BoundedString",
 			approval.FormFieldDefinition{Kind: approval.FieldInput, ColumnType: approval.ColumnString, Validation: &approval.ValidationRule{MaxLength: &maxLen}},

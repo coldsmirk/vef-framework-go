@@ -153,6 +153,7 @@ func (h *ResubmitInstanceHandler) Handle(ctx context.Context, cmd ResubmitInstan
 		}
 	}
 
+	instance.FormData = service.NormalizeFormData(version.FormFields, instance.FormData)
 	if err := h.validationSvc.ValidateFormData(ctx, version.FormFields, instance.FormData); err != nil {
 		return cqrs.Unit{}, err
 	}

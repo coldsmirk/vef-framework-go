@@ -29,9 +29,9 @@ type parser struct{}
 // projecting every root-scope keyed node into a flat field definition and
 // deduplicating by key across devices. When a key appears on both devices, both
 // sides are projected and their data contracts (stripping display-only fields)
-// are compared structurally so any divergence aborts the deploy. An unmappable
-// / unknown widget, a nested subform, or an empty detail table also aborts with
-// an outward-facing error; a nil, empty, or null document yields no fields.
+// are compared structurally so any divergence aborts the deploy. An unknown
+// widget, a nested subform, or an empty detail table also aborts with an
+// outward-facing error; a nil, empty, or null document yields no fields.
 //
 // The parser is pure, so it ignores ctx; the parameter exists for host parsers
 // that resolve remote sources while deriving fields (see FormSchemaParser).
@@ -54,8 +54,8 @@ func (*parser) ParseFormFields(_ context.Context, schema json.RawMessage) ([]app
 		pcSeen := collections.NewHashSet[string]()
 
 		err := walkRootKeyed(doc.Presentations.PC.Children, func(node *richBlock) error {
-			// Classify the widget BEFORE per-device dedupe so an unmappable /
-			// unknown type aborts consistently regardless of sighting order.
+			// Classify the widget BEFORE per-device dedupe so an unknown type
+			// aborts consistently regardless of sighting order.
 			if err := classifyWidget(node); err != nil {
 				return err
 			}

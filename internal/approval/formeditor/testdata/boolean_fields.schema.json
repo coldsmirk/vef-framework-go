@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "presentations": {
+    "pc": {
+      "children": [
+        { "id": "F1", "type": "switch", "key": "urgent", "label": "是否加急", "onText": "是", "offText": "否" },
+        { "id": "F2", "type": "checkbox", "key": "consent", "label": "知情同意", "text": "已向患者告知并取得同意", "validate": { "required": true } },
+        {
+          "id": "Sub", "type": "subform", "variant": "table", "key": "checks", "label": "核查",
+          "template": [
+            { "id": "C1", "type": "textfield", "key": "item", "label": "项目" },
+            { "id": "C2", "type": "switch", "key": "overtreated", "label": "是否存在过度治疗" },
+            { "id": "C3", "type": "checkbox", "key": "verified", "label": "已核实", "validate": { "required": true } }
+          ]
+        }
+      ]
+    },
+    "mobile": {
+      "children": [
+        { "id": "M1", "type": "switch", "key": "urgent", "label": "加急" },
+        { "id": "M2", "type": "checkbox", "key": "consent", "label": "知情同意", "validate": { "required": true } }
+      ]
+    }
+  }
+}

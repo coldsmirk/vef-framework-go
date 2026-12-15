@@ -110,6 +110,13 @@ func TestConditionOperatorsForField(t *testing.T) {
 			},
 		},
 		{
+			name:  "Boolean",
+			field: approval.FormFieldDefinition{Kind: approval.FieldBoolean},
+			want: []approval.ConditionOperator{
+				approval.OperatorEquals, approval.OperatorNotEquals,
+			},
+		},
+		{
 			name:  "Table",
 			field: approval.FormFieldDefinition{Kind: approval.FieldTable},
 			want:  nil,

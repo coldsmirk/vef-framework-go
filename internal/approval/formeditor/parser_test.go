@@ -33,11 +33,9 @@ import (
 // stable token to assert (malformed JSON). Every error fixture in testdata/ must
 // have an entry here; enumerateSchemas fails the error test otherwise.
 var errorTokens = map[string][]string{
-	"unmappable_switch":                             {"flag", "switch"},
 	"unknown_type":                                  {"score", "rating"},
 	"nested_subform":                                {"items.parts"},
 	"table_columns_empty":                           {"items"},
-	"unmappable_column":                             {"items.flag", "switch"},
 	"cross_device_kind_conflict":                    {"amount", "input", "number"},
 	"cross_device_select_multiplicity":              {"tags", "select", "select (multiple)"},
 	"cross_device_date_granularity":                 {"period", "date (month)", "date"},
@@ -75,11 +73,8 @@ var errorTokens = map[string][]string{
 	"subform_fixed_group_value_duplicate":           {"checks", "g1"},
 	"subform_fixed_group_label_empty":               {"checks"},
 	"subform_fixed_group_source_invalid":            {"checks", "g1"},
-	// A key valid on pc (textfield) but unmappable on mobile (switch) must fail
-	// regardless of sighting order — the second sighting is classified, not
-	// silently deduped.
-	"cross_device_unmappable": {"a", "switch"},
-	"malformed_json":          nil,
+	"cross_device_boolean_kind_conflict":            {"urgent", "input", "boolean"},
+	"malformed_json":                                nil,
 }
 
 func loadFixture(t *testing.T, name string) []byte {

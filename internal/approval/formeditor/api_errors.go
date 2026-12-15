@@ -17,15 +17,6 @@ func projectionError(message string) error {
 	return result.Err(message, result.WithCode(approval.ErrCodeInvalidFormDesign))
 }
 
-// errUnmappableFieldType rejects a keyed widget whose value shape the approval
-// contract cannot carry (switch).
-func errUnmappableFieldType(path, widgetType string) error {
-	return projectionError(i18n.T("approval_form_unmappable_field_type", map[string]any{
-		"field": path,
-		"type":  widgetType,
-	}))
-}
-
 // errUnknownFieldType rejects a keyed widget of an unregistered type — the form
 // data is a closed contract, so an unprojected field would fail every submit.
 func errUnknownFieldType(path, widgetType string) error {

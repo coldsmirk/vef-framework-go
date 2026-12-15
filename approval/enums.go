@@ -400,6 +400,12 @@ const (
 	FieldDatetime  FieldKind = "datetime"
 	FieldDateRange FieldKind = "daterange"
 	FieldUpload    FieldKind = "upload"
+	// FieldBoolean holds a JSON true or false (a switch or a single checkbox).
+	// An unanswered boolean is false: start, resubmit and form edits store
+	// false for an absent or null value, so conditions and storage never see
+	// a third state. IsRequired on a boolean means it must be true — the
+	// "I confirm" checkbox — since false is an answer, not an empty value.
+	FieldBoolean FieldKind = "boolean"
 	// FieldTable is a single-level detail table: its value is a list of rows,
 	// each row an object keyed by the field's Columns. Columns must not nest
 	// another table — approval forms are applications, not data models; deep
@@ -411,7 +417,7 @@ const (
 func (k FieldKind) IsValid() bool {
 	switch k {
 	case FieldInput, FieldTextarea, FieldSelect, FieldNumber,
-		FieldDate, FieldDatetime, FieldDateRange, FieldUpload, FieldTable:
+		FieldDate, FieldDatetime, FieldDateRange, FieldUpload, FieldBoolean, FieldTable:
 		return true
 	default:
 		return false
