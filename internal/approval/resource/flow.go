@@ -66,6 +66,7 @@ func NewFlowResource(bus cqrs.Bus, projector *storage.Projector) api.Resource {
 				},
 				api.OperationSpec{Action: "update", RequiredPermission: "approval.flow.update", EnableAudit: true},
 				api.OperationSpec{Action: "toggle_active", RequiredPermission: "approval.flow.update", EnableAudit: true},
+				api.OperationSpec{Action: "assign_business_kind", RequiredPermission: "approval.flow.update", EnableAudit: true},
 				api.OperationSpec{Action: "get_graph", RequiredPermission: "approval.flow.query"},
 				api.OperationSpec{Action: "find_flows", RequiredPermission: "approval.flow.query"},
 				api.OperationSpec{Action: "find_versions", RequiredPermission: "approval.flow.query"},
@@ -438,6 +439,31 @@ func (r *FlowResource) ToggleActive(ctx fiber.Ctx, params ToggleActiveParams) er
 	}
 
 	return result.Ok().Response(ctx)
+}
+
+// AssignBusinessKindParams contains the parameters for giving a flow without a
+// business kind one.
+type AssignBusinessKindParams struct {
+	api.P
+
+	FlowID       string                `json:"flowId" validate:"required"`
+	BusinessKind approval.BusinessKind `json:"businessKind" validate:"required"`
+}
+
+// AssignBusinessKind gives a flow without a business kind one, once: a flow
+// predating kinds, or a form flow becoming a business flow. The flow's next
+// deployed version serves the kind and takes its declared write-back.
+func (r *FlowResource) AssignBusinessKind(ctx fiber.Ctx, params AssignBusinessKindParams) error {
+	flow, err := cqrs.Send[command.AssignFlowBusinessKindCmd, *approval.Flow](
+		ctx.Context(),
+		r.bus,
+		command.AssignFlowBusinessKindCmd{FlowID: params.FlowID, BusinessKind: params.BusinessKind},
+	)
+	if err != nil {
+		return err
+	}
+
+	return result.Ok(flow).Response(ctx)
 }
 
 // FindVersionsParams contains the parameters for finding flow versions.

@@ -196,6 +196,7 @@
   "approval_flow_code_required": "流程编码不能为空",
   "approval_flow_code_mismatch": "业务类型 {{.kind}} 的流程编码必须为 {{.code}}",
   "approval_flow_code_reserved": "流程编码 {{.code}} 专属于业务类型 {{.kind}}",
+  "approval_business_kind_fixed": "流程已属于业务类型 {{.kind}}，不能更改",
   "approval_invalid_storage_mode": "存储模式不合法，必须为 json 或 table",
   "approval_form_table_name_required": "使用表存储前，请先设置流程的存储表名",
   "approval_form_table_name_invalid": "存储表名不合法：只能使用小写字母、数字和单个下划线，以字母开头，最长 24 个字符",

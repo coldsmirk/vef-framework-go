@@ -31,6 +31,7 @@ func TestManagementResourceRequiredPermissions(t *testing.T) {
 			"find_flows":             "approval.flow.query",
 			"update":                 "approval.flow.update",
 			"toggle_active":          "approval.flow.update",
+			"assign_business_kind":   "approval.flow.update",
 			"find_versions":          "approval.flow.query",
 			"find_initiators":        "approval.flow.query",
 			"list_business_kinds":    "approval.flow.query",

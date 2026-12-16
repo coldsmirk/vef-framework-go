@@ -27,6 +27,7 @@ func TestRegisterHandlers(t *testing.T) {
 		new(PublishVersionHandler),
 		new(UpdateFlowHandler),
 		new(ToggleFlowActiveHandler),
+		new(AssignFlowBusinessKindHandler),
 		new(ApproveTaskHandler),
 		new(RejectTaskHandler),
 		new(TransferTaskHandler),
@@ -106,6 +107,13 @@ func TestRegisterHandlers(t *testing.T) {
 			defer recoverDispatch(&err)
 
 			_, err = cqrs.Send[ToggleFlowActiveCmd, cqrs.Unit](context.Background(), bus, ToggleFlowActiveCmd{})
+
+			return err
+		}},
+		{"AssignFlowBusinessKind", func() (err error) {
+			defer recoverDispatch(&err)
+
+			_, err = cqrs.Send[AssignFlowBusinessKindCmd, *approval.Flow](context.Background(), bus, AssignFlowBusinessKindCmd{})
 
 			return err
 		}},

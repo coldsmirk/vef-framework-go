@@ -233,6 +233,56 @@ func (s *FlowResourceTestSuite) TestCreateSingleFlowKindFlow() {
 	s.Assert().Equal(approval.ErrCodeFlowCodeReserved, s.ReadResult(resp).Code, "A form flow must not take a kind's code")
 }
 
+// TestAssignBusinessKind pins the way out for a flow without a kind under a
+// kind's code — one predating kinds: it cannot be deployed until it takes the
+// kind, after which its next version serves the kind and the kind is fixed.
+func (s *FlowResourceTestSuite) TestAssignBusinessKind() {
+	legacy := &approval.Flow{
+		TenantID:               "default",
+		CategoryID:             s.categoryID,
+		Code:                   "order_approval",
+		Name:                   "Legacy Order Approval",
+		IsAllInitiationAllowed: true,
+		InstanceTitleTemplate:  "Order {{.instanceNo}}",
+		IsActive:               true,
+	}
+	_, err := s.db.NewInsert().Model(legacy).Exec(s.ctx)
+	s.Require().NoError(err, "Should insert a flow predating kinds")
+
+	deploy := func() api.Request {
+		return api.Request{
+			Resource: "approval/flow", Action: "deploy", Version: "v1",
+			Params: map[string]any{"flowId": legacy.ID, "flowDefinition": toMap(simpleFlowDef())},
+		}
+	}
+	assign := func(kind string) api.Request {
+		return api.Request{
+			Resource: "approval/flow", Action: "assign_business_kind", Version: "v1",
+			Params: map[string]any{"flowId": legacy.ID, "businessKind": kind},
+		}
+	}
+
+	s.Assert().Equal(approval.ErrCodeFlowCodeReserved, s.ReadResult(s.MakeRPCRequestWithToken(deploy(), s.token)).Code,
+		"A flow without a kind under a kind's code must not gain a version")
+
+	res := s.ReadResult(s.MakeRPCRequestWithToken(assign("order"), s.token))
+	s.Require().True(res.IsOk(), "The flow should take the kind its code is declared for")
+	s.Assert().Equal("order", s.ReadDataAsMap(res.Data)["businessKind"], "The returned flow should carry the kind")
+
+	versionID := s.deployFlow(legacy.ID, simpleFlowDef())
+
+	var version approval.FlowVersion
+
+	version.ID = versionID
+	s.Require().NoError(s.db.NewSelect().Model(&version).WherePK().Scan(s.ctx), "Should load the deployed version")
+	s.Assert().Equal(new(approval.BusinessKind("order")), version.BusinessKind, "The next version should serve the kind")
+	s.Require().NotNil(version.BusinessBinding, "The next version should freeze the kind's declared binding")
+	s.Assert().Equal("resource_binding_order", version.BusinessBinding.TableName, "The version should write back to the declared table")
+
+	s.Assert().Equal(approval.ErrCodeBusinessKindFixed, s.ReadResult(s.MakeRPCRequestWithToken(assign("meeting"), s.token)).Code,
+		"A flow's kind must never change once set")
+}
+
 func (s *FlowResourceTestSuite) TestDeployFlow() {
 	flowID := s.createFlow("test-flow-deploy", "Deploy Test")
 	versionID := s.deployFlow(flowID, simpleFlowDef())

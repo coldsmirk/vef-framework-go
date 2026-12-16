@@ -196,6 +196,7 @@
   "approval_flow_code_required": "Flow code is required",
   "approval_flow_code_mismatch": "Flows of business kind {{.kind}} must use the code {{.code}}",
   "approval_flow_code_reserved": "Flow code {{.code}} is reserved for business kind {{.kind}}",
+  "approval_business_kind_fixed": "The flow already serves business kind {{.kind}}, which cannot change",
   "approval_invalid_storage_mode": "Invalid storage mode; must be \"json\" or \"table\"",
   "approval_form_table_name_required": "Set the flow's storage table name before using table storage",
   "approval_form_table_name_invalid": "Invalid storage table name: use lowercase letters, digits and single underscores, starting with a letter, at most 24 characters",

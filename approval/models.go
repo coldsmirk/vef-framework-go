@@ -56,9 +56,11 @@ type Flow struct {
 	IsActive               bool                 `json:"isActive" bun:"is_active"`
 	CurrentVersion         int                  `json:"currentVersion" bun:"current_version"`
 	InitiationWindow       *calendar.WindowRule `json:"initiationWindow,omitempty" bun:"initiation_window,type:jsonb,nullzero"`
-	// BusinessKind is the kind the flow serves, nil for a form flow. Like Code
-	// it is fixed at creation: a single-flow kind's flow takes the kind's code,
-	// and the kind's descriptor — not the flow — declares its business binding.
+	// BusinessKind is the kind the flow serves, nil for a form flow. Once set it
+	// never changes: it is chosen at creation, or assigned once to a flow without
+	// one (approval/flow.assign_business_kind). A single-flow kind's flow takes the
+	// kind's code, and the kind's descriptor — not the flow — declares its
+	// business binding.
 	BusinessKind *BusinessKind `json:"businessKind,omitempty" bun:"business_kind,nullzero"`
 	VoidPolicy   VoidPolicy    `json:"voidPolicy" bun:"void_policy,notnull,default:'disabled'"`
 	VoidFlowCode *string       `json:"voidFlowCode,omitempty" bun:"void_flow_code,nullzero"`

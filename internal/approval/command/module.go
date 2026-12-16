@@ -18,6 +18,7 @@ var Module = fx.Module(
 		NewPublishVersionHandler,
 		NewUpdateFlowHandler,
 		NewToggleFlowActiveHandler,
+		NewAssignFlowBusinessKindHandler,
 		// Commands — Task processing
 		NewApproveTaskHandler,
 		NewRejectTaskHandler,
@@ -51,6 +52,7 @@ func registerHandlers(
 	publishVersion *PublishVersionHandler,
 	updateFlow *UpdateFlowHandler,
 	toggleFlowActive *ToggleFlowActiveHandler,
+	assignFlowBusinessKind *AssignFlowBusinessKindHandler,
 	approveTask *ApproveTaskHandler,
 	rejectTask *RejectTaskHandler,
 	transferTask *TransferTaskHandler,
@@ -76,6 +78,7 @@ func registerHandlers(
 	cqrs.Register(bus, publishVersion)
 	cqrs.Register(bus, updateFlow)
 	cqrs.Register(bus, toggleFlowActive)
+	cqrs.Register(bus, assignFlowBusinessKind)
 
 	// Commands — Task processing
 	cqrs.Register(bus, approveTask)

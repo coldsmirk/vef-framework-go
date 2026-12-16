@@ -65,6 +65,7 @@ const (
 	ErrCodeFlowCodeMismatch          = 40050
 	ErrCodeFlowCodeReserved          = 40051
 	ErrCodeFlowCodeRequired          = 40052
+	ErrCodeBusinessKindFixed         = 40053
 
 	ErrCodeInstanceNotFound          = 40101
 	ErrCodeInstanceCompleted         = 40102
@@ -327,6 +328,16 @@ func ErrFlowCodeReserved(code string, kind BusinessKind) result.Error {
 	return result.Err(
 		i18n.T("approval_flow_code_reserved", map[string]any{"code": code, "kind": kind}),
 		result.WithCode(ErrCodeFlowCodeReserved),
+	)
+}
+
+// ErrBusinessKindFixed rejects giving a flow a business kind when it already
+// serves another one: business code starts a kind by its flows, and their
+// instances and write-back follow the kind, so a flow's kind never changes.
+func ErrBusinessKindFixed(kind BusinessKind) result.Error {
+	return result.Err(
+		i18n.T("approval_business_kind_fixed", map[string]any{"kind": kind}),
+		result.WithCode(ErrCodeBusinessKindFixed),
 	)
 }
 
