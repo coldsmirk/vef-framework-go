@@ -209,7 +209,7 @@ func TestScopedLifecycleHook(t *testing.T) {
 
 			r, err := business.NewRegistry(
 				[]approval.BusinessHandler{ScopedHook{RecordingHook: &RecordingHook{name: "scoped", log: &log}}},
-				func([]approval.FormFieldDefinition) error { return nil },
+				func(approval.BusinessKindDescriptor) error { return nil },
 			)
 			require.NoError(t, err, "Should register a handler with lifecycle hooks")
 

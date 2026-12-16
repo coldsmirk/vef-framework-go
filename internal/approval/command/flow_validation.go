@@ -4,24 +4,9 @@ import (
 	"text/template"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
-	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
-
-func validateBusinessKind(registry *business.Registry, kind *approval.BusinessKind, binding *approval.BusinessBindingConfig) error {
-	if kind != nil {
-		_, err := registry.Require(*kind)
-
-		return err
-	}
-
-	if binding != nil {
-		return approval.ErrBusinessKindRequired
-	}
-
-	return nil
-}
 
 // validateInitiatorRules enforces that a flow's initiation setting and its
 // initiator rules agree, and that every rule is executable.

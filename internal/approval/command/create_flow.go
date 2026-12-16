@@ -3,12 +3,12 @@ package command
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/calendar"
 	"github.com/coldsmirk/vef-framework-go/contextx"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/behavior"
-	"github.com/coldsmirk/vef-framework-go/internal/approval/binding"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
@@ -27,7 +27,9 @@ type CreateFlowCmd struct {
 	// tenant.
 	TenantID string
 	// IsShared offers the flow to every tenant (approval.Flow.IsShared).
-	IsShared               bool
+	IsShared bool
+	// Code names the flow in its tenant. A single-flow kind's flow takes the
+	// kind's declared code, so Code may be left empty for it.
 	Code                   string
 	Name                   string
 	CategoryID             string
@@ -35,7 +37,6 @@ type CreateFlowCmd struct {
 	Description            *string
 	Labels                 map[string]string
 	BusinessKind           *approval.BusinessKind
-	BusinessBinding        *approval.BusinessBindingConfig
 	AdminUserIDs           []string
 	IsAllInitiationAllowed bool
 	InstanceTitleTemplate  string
@@ -50,9 +51,8 @@ type CreateFlowCmd struct {
 
 // CreateFlowHandler handles the CreateFlowCmd command.
 type CreateFlowHandler struct {
-	business         *business.Registry
-	db               orm.DB
-	bindingValidator *binding.ConfigValidator
+	business *business.Registry
+	db       orm.DB
 	// initiatorKinds is the boot-registered initiator vocabulary with the
 	// input each kind requires. Save-time validation accepts exactly this set,
 	// so a host kind registered through vef.ProvideApprovalInitiatorResolver
@@ -64,16 +64,14 @@ type CreateFlowHandler struct {
 // NewCreateFlowHandler creates a new CreateFlowHandler.
 func NewCreateFlowHandler(
 	db orm.DB,
-	bindingValidator *binding.ConfigValidator,
 	initiators *strategy.CompositeInitiatorResolver,
 	registry *business.Registry,
 	projector *storage.Projector,
 ) *CreateFlowHandler {
 	return &CreateFlowHandler{
 		db: db, business: registry,
-		bindingValidator: bindingValidator,
-		initiatorKinds:   shared.SelectionIndex(initiators.Descriptors()),
-		projector:        projector,
+		initiatorKinds: shared.SelectionIndex(initiators.Descriptors()),
+		projector:      projector,
 	}
 }
 
@@ -81,11 +79,12 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 	db := contextx.DB(ctx, h.db)
 	tenantID := cmd.TenantID
 
-	if err := validateBusinessKind(h.business, cmd.BusinessKind, cmd.BusinessBinding); err != nil {
+	code, err := h.flowCode(cmd)
+	if err != nil {
 		return nil, err
 	}
 
-	policy, err := normalizeVoidPolicy(ctx, db, h.business, tenantID, cmd.Code, cmd.BusinessKind, cmd.VoidPolicy, cmd.VoidFlowCode)
+	policy, err := normalizeVoidPolicy(ctx, db, h.business, tenantID, code, cmd.BusinessKind, cmd.VoidPolicy, cmd.VoidFlowCode)
 	if err != nil {
 		return nil, err
 	}
@@ -104,17 +103,6 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 		return nil, err
 	}
 
-	businessBinding, err := binding.NormalizeConfig(cmd.BusinessBinding)
-	if err != nil {
-		return nil, err
-	}
-
-	if businessBinding != nil {
-		if err := h.bindingValidator.ValidateSchema(ctx, businessBinding); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := validateInstanceTitleTemplate(cmd.InstanceTitleTemplate); err != nil {
 		return nil, err
 	}
@@ -123,7 +111,7 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 		Model((*approval.Flow)(nil)).
 		Where(func(cb orm.ConditionBuilder) {
 			cb.Equals("tenant_id", tenantID).
-				Equals("code", cmd.Code)
+				Equals("code", code)
 		}).
 		Exists(ctx)
 	if err != nil {
@@ -135,7 +123,7 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 	}
 
 	if cmd.IsShared {
-		if err := requireFreeSharedCode(ctx, db, cmd.Code); err != nil {
+		if err := requireFreeSharedCode(ctx, db, code); err != nil {
 			return nil, err
 		}
 	}
@@ -148,14 +136,13 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 		TenantID:    tenantID,
 		IsShared:    cmd.IsShared,
 		CategoryID:  cmd.CategoryID,
-		Code:        cmd.Code,
+		Code:        code,
 		Name:        cmd.Name,
 		Icon:        cmd.Icon,
 		Description: cmd.Description,
 		Labels:      cmd.Labels,
 		VoidPolicy:  policy, VoidFlowCode: cmd.VoidFlowCode,
 		BusinessKind:           cmd.BusinessKind,
-		BusinessBinding:        businessBinding,
 		AdminUserIDs:           cmd.AdminUserIDs,
 		IsAllInitiationAllowed: cmd.IsAllInitiationAllowed,
 		InitiationWindow:       cmd.InitiationWindow,
@@ -195,6 +182,32 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 	)
 
 	return &flow, nil
+}
+
+// flowCode resolves the code the new flow takes: a single-flow kind's declared
+// code, which a supplied code must repeat, or else the supplied one, which may
+// not be a code a single-flow kind declares for itself.
+func (h *CreateFlowHandler) flowCode(cmd CreateFlowCmd) (string, error) {
+	if cmd.BusinessKind != nil {
+		if _, err := h.business.Require(*cmd.BusinessKind); err != nil {
+			return "", err
+		}
+	}
+
+	code := cmd.Code
+	if code == "" && cmd.BusinessKind != nil {
+		code = h.business.FlowCode(*cmd.BusinessKind)
+	}
+
+	if strings.TrimSpace(code) == "" {
+		return "", approval.ErrFlowCodeRequired
+	}
+
+	if err := h.business.CheckFlowIdentity(code, cmd.BusinessKind); err != nil {
+		return "", err
+	}
+
+	return code, nil
 }
 
 // requireFreeSharedCode rejects a shared flow whose code another shared flow

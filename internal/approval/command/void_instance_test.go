@@ -73,7 +73,7 @@ func (s *EventOrderTestSuite) TestVoidProjectionAndEvent() {
 	projection.StatusMapping = map[approval.InstanceStatus]string{approval.InstanceVoided: "reversed"}
 	projector := binding.NewProjector(binding.NewIdentityResolver(), binding.NewWriter(), nil)
 	version := &approval.FlowVersion{ID: target.FlowVersionID, BusinessBinding: projection, BusinessKind: target.BusinessKind}
-	s.Require().NoError(projector.Bind(s.ctx, s.db, flow, version, target), "Approved instance should own the projection")
+	s.Require().NoError(projector.Bind(s.ctx, s.db, version, target), "Approved instance should own the projection")
 	initial := &approval.BusinessProjection{ID: *target.BusinessProjectionID}
 	s.Require().NoError(s.db.NewSelect().Model(initial).WherePK().Scan(s.ctx), "Should load the projection as persisted at approval")
 
@@ -148,7 +148,7 @@ func (s *EventOrderTestSuite) TestVoidProjectionAndEvent() {
 	s.GreaterOrEqual(metrics.AvgCompletionSeconds, float64(0), "Average includes the voided instance's approval duration")
 	next := s.startOn("order-auto-flow", "owner")
 	next.BusinessRef = target.BusinessRef
-	s.Require().NoError(projector.Bind(s.ctx, s.db, flow, version, next), "A new instance can take over a voided owner")
+	s.Require().NoError(projector.Bind(s.ctx, s.db, version, next), "A new instance can take over a voided owner")
 	s.Require().NoError(s.db.NewSelect().Model(&p).WherePK().Scan(s.ctx), "Should reload the newly claimed projection")
 	s.Equal(next.ID, p.OwnerInstanceID, "New instance owns the same business target")
 }

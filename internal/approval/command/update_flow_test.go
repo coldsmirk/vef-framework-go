@@ -63,7 +63,7 @@ func (s *UpdateFlowTestSuite) SetupSuite() {
 	_, err = s.db.NewInsert().Model(initiator).Exec(s.ctx)
 	s.Require().NoError(err, "Should insert test initiator")
 
-	s.handler = command.NewUpdateFlowHandler(s.db, newTestBindingValidator(), mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), nil)
+	s.handler = command.NewUpdateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), nil)
 }
 
 func (s *UpdateFlowTestSuite) TearDownTest() {
@@ -78,7 +78,6 @@ func (s *UpdateFlowTestSuite) TearDownTest() {
 		Set("is_all_initiation_allowed", false).
 		Set("instance_title_template", "Original Template").
 		Set("business_kind", nil).
-		Set("business_binding", nil).
 		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).
 		Exec(s.ctx)
 	_, _ = s.db.NewDelete().
@@ -203,57 +202,6 @@ func (s *UpdateFlowTestSuite) TestUpdateFlowNotFound() {
 	s.Assert().ErrorIs(err, approval.ErrFlowNotFound, "Should return ErrFlowNotFound")
 }
 
-func (s *UpdateFlowTestSuite) TestUpdateFlowBindingDoesNotMutateRunningVersion() {
-	version := &approval.FlowVersion{FlowID: s.flowID, Version: 99, Status: approval.VersionDraft}
-	_, err := s.db.NewInsert().Model(version).Exec(s.ctx)
-	s.Require().NoError(err, "Should insert flow version for the running instance")
-
-	inst := &approval.Instance{
-		TenantID:      "tenant-1",
-		FlowID:        s.flowID,
-		FlowVersionID: version.ID,
-		Title:         "Running",
-		InstanceNo:    "BIND-GUARD-001",
-		ApplicantID:   "applicant-1",
-		Status:        approval.InstanceRunning,
-	}
-	_, err = s.db.NewInsert().Model(inst).Exec(s.ctx)
-	s.Require().NoError(err, "Should insert running instance")
-
-	// Clean up in FK-RESTRICT order (instance → version); flow/category are
-	// removed by TearDownSuite. Without this, deleting the flow later would fail.
-	defer func() {
-		_, _ = s.db.NewDelete().Model((*approval.Instance)(nil)).
-			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(inst.ID) }).Exec(s.ctx)
-		_, _ = s.db.NewDelete().Model((*approval.FlowVersion)(nil)).
-			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(version.ID) }).Exec(s.ctx)
-	}()
-
-	table, pk, status := "biz_orders", "id", "approval_status"
-	instanceCol := "apv_instance_id"
-	updated, err := s.handler.Handle(s.ctx, command.UpdateFlowCmd{
-		IsAllInitiationAllowed: true,
-		FlowID:                 s.flowID,
-		Name:                   "Renamed While Running",
-		BusinessKind:           new(approval.BusinessKind("order")),
-		BusinessBinding: &approval.BusinessBindingConfig{
-			TableName:        table,
-			KeyColumns:       []string{pk},
-			StatusColumn:     status,
-			InstanceIDColumn: &instanceCol,
-		},
-		InstanceTitleTemplate: "Original Template",
-	})
-	s.Require().NoError(err, "Flow binding edits should be allowed while old versions are in use")
-	s.Assert().Equal("Renamed While Running", updated.Name, "Should apply the non-binding edit")
-
-	var reloadedVersion approval.FlowVersion
-
-	reloadedVersion.ID = version.ID
-	s.Require().NoError(s.db.NewSelect().Model(&reloadedVersion).WherePK().Scan(s.ctx), "Should reload old flow version")
-	s.Assert().Nil(reloadedVersion.BusinessBinding, "Updating Flow must not rewrite an existing version snapshot")
-}
-
 func (s *UpdateFlowTestSuite) TestUpdateAllFields() {
 	icon := "all-fields-icon"
 	desc := "All fields description"
@@ -296,110 +244,52 @@ func (s *UpdateFlowTestSuite) TestUpdateAllFields() {
 	s.Require().Len(initiators, 2, "Should have two initiators")
 }
 
-func (s *UpdateFlowTestSuite) TestUpdateFlowToBusinessBinding() {
-	table := "t_orders"
-	pk := "id"
-	status := "approval_status"
-	instanceCol := "apv_instance_id"
+// TestUpdateFlowKeepsBusinessKind pins the kind as fixed at creation, like the
+// code: an update carries no kind, and saving leaves the stored one in place.
+func (s *UpdateFlowTestSuite) TestUpdateFlowKeepsBusinessKind() {
+	_, err := s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", "order").
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
+	s.Require().NoError(err, "Should make the flow a business flow")
 
 	result, err := s.handler.Handle(s.ctx, command.UpdateFlowCmd{
-		FlowID:       s.flowID,
-		Name:         "Now Business Bound",
-		BusinessKind: new(approval.BusinessKind("order")),
-		BusinessBinding: &approval.BusinessBindingConfig{
-			TableName:        table,
-			KeyColumns:       []string{pk},
-			StatusColumn:     status,
-			InstanceIDColumn: &instanceCol,
-		},
-		IsAllInitiationAllowed: true,
-		InstanceTitleTemplate:  "Template",
-	})
-	s.Require().NoError(err, "Should switch to a complete business binding")
-	s.Assert().Equal(new(approval.BusinessKind("order")), result.BusinessKind)
-
-	var flow approval.Flow
-
-	flow.ID = s.flowID
-	s.Require().NoError(s.db.NewSelect().Model(&flow).WherePK().Scan(s.ctx))
-	s.Assert().Equal(new(approval.BusinessKind("order")), flow.BusinessKind, "business_kind should persist")
-	s.Require().NotNil(flow.BusinessBinding)
-	s.Assert().Equal("approval_status", flow.BusinessBinding.StatusColumn, "statusColumn should persist")
-}
-
-func (s *UpdateFlowTestSuite) TestUpdateFlowBusinessBindingIncomplete() {
-	status := "approval_status"
-
-	_, err := s.handler.Handle(s.ctx, command.UpdateFlowCmd{
-		FlowID:       s.flowID,
-		Name:         "Half Bound",
-		BusinessKind: new(approval.BusinessKind("order")),
-		BusinessBinding: &approval.BusinessBindingConfig{
-			StatusColumn: status,
-		},
-		IsAllInitiationAllowed: true,
-		InstanceTitleTemplate:  "Template",
-	})
-	s.Require().Error(err, "An incomplete business binding on update should be rejected")
-	s.Assert().ErrorIs(err, approval.ErrBindingIncomplete)
-}
-
-func (s *UpdateFlowTestSuite) TestUpdateFlowBusinessToStandaloneClearsFields() {
-	table := "t_orders"
-	pk := "id"
-	status := "approval_status"
-	instanceCol := "apv_instance_id"
-	startedCol := "apv_started_at"
-	finishedCol := "apv_finished_at"
-
-	_, err := s.handler.Handle(s.ctx, command.UpdateFlowCmd{
-		FlowID:       s.flowID,
-		Name:         "Business",
-		BusinessKind: new(approval.BusinessKind("order")),
-		BusinessBinding: &approval.BusinessBindingConfig{
-			TableName:        table,
-			KeyColumns:       []string{pk},
-			StatusColumn:     status,
-			InstanceIDColumn: &instanceCol,
-			StartedAtColumn:  &startedCol,
-			FinishedAtColumn: &finishedCol,
-		},
-		IsAllInitiationAllowed: true,
-		InstanceTitleTemplate:  "Template",
-	})
-	s.Require().NoError(err, "Should set the business binding first")
-
-	// Switch back to standalone with the business fields omitted: the nullzero
-	// columns plus the Select list must clear them to NULL, not leave them set.
-	_, err = s.handler.Handle(s.ctx, command.UpdateFlowCmd{
 		FlowID:                 s.flowID,
-		Name:                   "Back To Standalone",
+		Name:                   "Renamed Business Flow",
 		IsAllInitiationAllowed: true,
 		InstanceTitleTemplate:  "Template",
 	})
-	s.Require().NoError(err, "Should switch back to standalone")
+	s.Require().NoError(err, "Should update a business flow")
+	s.Assert().Equal(new(approval.BusinessKind("order")), result.BusinessKind, "The returned flow should keep its kind")
 
 	var flow approval.Flow
 
 	flow.ID = s.flowID
-	s.Require().NoError(s.db.NewSelect().Model(&flow).WherePK().Scan(s.ctx))
-	s.Assert().Nil(flow.BusinessKind, "Form flow has no business kind")
-	s.Assert().Nil(flow.BusinessBinding, "business_binding should clear to NULL")
+	s.Require().NoError(s.db.NewSelect().Model(&flow).WherePK().Scan(s.ctx), "Should reload the flow")
+	s.Assert().Equal(new(approval.BusinessKind("order")), flow.BusinessKind, "The stored kind should be untouched")
+}
+
+// TestUpdateFlowRejectsBrokenIdentity pins that a flow saved before its kind
+// declared a code — which business code can never start — cannot be saved
+// again until it is replaced by a flow under the declared code.
+func (s *UpdateFlowTestSuite) TestUpdateFlowRejectsBrokenIdentity() {
+	leave := approval.BusinessKind("leave")
+	handler := command.NewUpdateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{
+		descriptor: approval.BusinessKindDescriptor{Kind: leave, Label: "Leave", FlowCode: "leave_approval"},
+	}), nil)
+
+	_, err := s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", string(leave)).
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
+	s.Require().NoError(err, "Should give the flow a single-flow kind under another code")
+
+	_, err = handler.Handle(s.ctx, command.UpdateFlowCmd{
+		FlowID:                 s.flowID,
+		Name:                   "Leave",
+		IsAllInitiationAllowed: true,
+		InstanceTitleTemplate:  "Template",
+	})
+	s.Assert().ErrorIs(err, approval.ErrFlowCodeMismatch(leave, "leave_approval"), "A flow its kind's code does not name must not be saved again")
 }
 
 func (s *UpdateFlowTestSuite) TestUpdateFlowRejectsInvalidEnums() {
-	s.Run("BusinessKind", func() {
-		_, err := s.handler.Handle(s.ctx, command.UpdateFlowCmd{
-			FlowID:                 s.flowID,
-			BusinessKind:           new(approval.BusinessKind("bogus")),
-			Name:                   "Enum Guard Flow",
-			IsAllInitiationAllowed: true,
-			InstanceTitleTemplate:  "t",
-		})
-		s.Require().ErrorIs(err, approval.ErrBusinessKindNotRegistered,
-			"Saving an unregistered business kind must fail")
-	})
-
 	// A restricted flow is what reaches the per-rule checks: rules alongside
 	// open initiation are refused as incoherent before any kind is examined.
 	s.Run("InitiatorKind", func() {

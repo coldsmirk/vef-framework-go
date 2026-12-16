@@ -21,7 +21,7 @@ import (
 // canonical example of a host resolver for non-single-key refs.
 type compositeRefResolver struct{}
 
-func (*compositeRefResolver) ResolveRecordKey(_ context.Context, _ *approval.Flow, instance *approval.Instance) (approval.BusinessRecordKey, error) {
+func (*compositeRefResolver) ResolveRecordKey(_ context.Context, _ *approval.BusinessBindingConfig, instance *approval.Instance) (approval.BusinessRecordKey, error) {
 	var ref struct {
 		ID string `json:"id"`
 	}
@@ -35,14 +35,14 @@ func (*compositeRefResolver) ResolveRecordKey(_ context.Context, _ *approval.Flo
 // failingResolver simulates a host resolver hitting a transient fault.
 type failingResolver struct{ err error }
 
-func (r *failingResolver) ResolveRecordKey(context.Context, *approval.Flow, *approval.Instance) (approval.BusinessRecordKey, error) {
+func (r *failingResolver) ResolveRecordKey(context.Context, *approval.BusinessBindingConfig, *approval.Instance) (approval.BusinessRecordKey, error) {
 	return nil, r.err
 }
 
 // emptyResolver resolves every ref to an empty record key.
 type emptyResolver struct{}
 
-func (*emptyResolver) ResolveRecordKey(context.Context, *approval.Flow, *approval.Instance) (approval.BusinessRecordKey, error) {
+func (*emptyResolver) ResolveRecordKey(context.Context, *approval.BusinessBindingConfig, *approval.Instance) (approval.BusinessRecordKey, error) {
 	return approval.BusinessRecordKey{}, nil
 }
 
@@ -58,11 +58,11 @@ func newTestWriter(resolver approval.BusinessRefResolver) *testWriter {
 func (w *testWriter) WriteBack(
 	ctx context.Context,
 	db orm.DB,
-	flow *approval.Flow,
+	cfg *approval.BusinessBindingConfig,
 	instance *approval.Instance,
 	_ approval.BindingTrigger,
 ) error {
-	if flow.BusinessBinding == nil {
+	if cfg == nil {
 		return nil
 	}
 
@@ -70,15 +70,12 @@ func (w *testWriter) WriteBack(
 		return nil
 	}
 
-	binding, err := NormalizeConfig(flow.BusinessBinding)
+	binding, err := NormalizeConfig(cfg)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBindingMisconfigured, err)
 	}
 
-	resolvedFlow := *flow
-	resolvedFlow.BusinessBinding = binding
-
-	recordKey, err := w.resolver.ResolveRecordKey(ctx, &resolvedFlow, instance)
+	recordKey, err := w.resolver.ResolveRecordKey(ctx, binding, instance)
 	if err != nil {
 		return err
 	}
@@ -115,37 +112,30 @@ func (w *testWriter) WriteBack(
 	return w.writer.Write(ctx, db, projection)
 }
 
-func newBusinessFlow(table, pk, status string) *approval.Flow {
-	instanceIDColumn := "apv_instance_id"
-	flow := &approval.Flow{
-		BusinessKind: new(approval.BusinessKind("order")),
-		BusinessBinding: &approval.BusinessBindingConfig{
-			TableName:        table,
-			KeyColumns:       []string{pk},
-			StatusColumn:     status,
-			InstanceIDColumn: &instanceIDColumn,
-		},
+func newBinding(table, pk, status string) *approval.BusinessBindingConfig {
+	return &approval.BusinessBindingConfig{
+		TableName:        table,
+		KeyColumns:       []string{pk},
+		StatusColumn:     status,
+		InstanceIDColumn: new("apv_instance_id"),
 	}
-	flow.ID = "flow-1"
-
-	return flow
 }
 
-// withLinkageColumns configures the optional write-back columns on the flow.
-func withLinkageColumns(flow *approval.Flow, instanceID, startedAt, finishedAt string) *approval.Flow {
+// withLinkageColumns configures the optional write-back columns on the binding.
+func withLinkageColumns(cfg *approval.BusinessBindingConfig, instanceID, startedAt, finishedAt string) *approval.BusinessBindingConfig {
 	if instanceID != "" {
-		flow.BusinessBinding.InstanceIDColumn = &instanceID
+		cfg.InstanceIDColumn = &instanceID
 	}
 
 	if startedAt != "" {
-		flow.BusinessBinding.StartedAtColumn = &startedAt
+		cfg.StartedAtColumn = &startedAt
 	}
 
 	if finishedAt != "" {
-		flow.BusinessBinding.FinishedAtColumn = &finishedAt
+		cfg.FinishedAtColumn = &finishedAt
 	}
 
-	return flow
+	return cfg
 }
 
 func newBoundInstance(ref string, status approval.InstanceStatus) *approval.Instance {
@@ -244,49 +234,47 @@ func fetchOrder(t *testing.T, db orm.DB) orderRow {
 }
 
 func TestWriterWriteBack(t *testing.T) {
-	t.Run("SkipsStandaloneFlows", func(t *testing.T) {
+	t.Run("SkipsUnboundKinds", func(t *testing.T) {
 		writer := newTestWriter(NewIdentityResolver())
-		flow := &approval.Flow{}
-
-		err := writer.WriteBack(t.Context(), nil, flow, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
-		assert.NoError(t, err, "Standalone flows must skip the write-back without touching the DB")
+		err := writer.WriteBack(t.Context(), nil, nil, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
+		assert.NoError(t, err, "Kinds without a binding must skip the write-back without touching the DB")
 	})
 
 	t.Run("SkipsInstancesWithoutRef", func(t *testing.T) {
 		writer := newTestWriter(NewIdentityResolver())
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
+		cfg := newBinding("biz_order", "id", "approval_status")
 
-		err := writer.WriteBack(t.Context(), nil, flow, &approval.Instance{Status: approval.InstanceApproved}, approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), nil, cfg, &approval.Instance{Status: approval.InstanceApproved}, approval.BindingTriggerCompleted)
 		assert.NoError(t, err, "Nil BusinessRef must skip the write-back")
 
 		blank := "   "
-		err = writer.WriteBack(t.Context(), nil, flow, &approval.Instance{BusinessRef: &blank, Status: approval.InstanceApproved}, approval.BindingTriggerCompleted)
+		err = writer.WriteBack(t.Context(), nil, cfg, &approval.Instance{BusinessRef: &blank, Status: approval.InstanceApproved}, approval.BindingTriggerCompleted)
 		assert.NoError(t, err, "Blank BusinessRef must skip the write-back")
 	})
 
 	t.Run("RejectsMissingConfiguration", func(t *testing.T) {
 		writer := newTestWriter(NewIdentityResolver())
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
-		flow.BusinessBinding.StatusColumn = ""
+		cfg := newBinding("biz_order", "id", "approval_status")
+		cfg.StatusColumn = ""
 
-		err := writer.WriteBack(t.Context(), nil, flow, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), nil, cfg, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
 		assert.ErrorIs(t, err, ErrBindingMisconfigured, "Missing status column must be misconfiguration, not a retryable fault")
 	})
 
 	t.Run("RejectsUnsafeIdentifiers", func(t *testing.T) {
 		writer := newTestWriter(NewIdentityResolver())
-		flow := newBusinessFlow("biz_order; DROP TABLE x", "id", "approval_status")
+		cfg := newBinding("biz_order; DROP TABLE x", "id", "approval_status")
 
-		err := writer.WriteBack(t.Context(), nil, flow, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), nil, cfg, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
 		require.ErrorIs(t, err, ErrBindingMisconfigured, "Unsafe identifiers must be rejected before interpolation")
 		assert.ErrorIs(t, err, approval.ErrInvalidBusinessIdentifier, "The API-safe identifier error should be preserved in the chain")
 	})
 
 	t.Run("RejectsUnsafeOptionalIdentifiers", func(t *testing.T) {
 		writer := newTestWriter(NewIdentityResolver())
-		flow := withLinkageColumns(newBusinessFlow("biz_order", "id", "approval_status"), "col; --", "", "")
+		cfg := withLinkageColumns(newBinding("biz_order", "id", "approval_status"), "col; --", "", "")
 
-		err := writer.WriteBack(t.Context(), nil, flow, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerStarted)
+		err := writer.WriteBack(t.Context(), nil, cfg, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerStarted)
 		require.ErrorIs(t, err, ErrBindingMisconfigured, "Optional linkage columns must pass the same identifier whitelist")
 		assert.ErrorIs(t, err, approval.ErrInvalidBusinessIdentifier, "The API-safe identifier error should be preserved in the chain")
 	})
@@ -298,10 +286,10 @@ func TestWriterWriteBack(t *testing.T) {
 		seedLinkage(t, db, "inst-0", "2020-01-01 00:00:00", "2020-01-02 00:00:00")
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := withLinkageColumns(newBusinessFlow("biz_order", "id", "approval_status"),
+		cfg := withLinkageColumns(newBinding("biz_order", "id", "approval_status"),
 			"apv_instance_id", "apv_started_at", "apv_finished_at")
 
-		err := writer.WriteBack(t.Context(), db, flow, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerStarted)
+		err := writer.WriteBack(t.Context(), db, cfg, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerStarted)
 		require.NoError(t, err, "Started write-back should succeed with all linkage columns configured")
 
 		row := fetchOrder(t, db)
@@ -317,9 +305,9 @@ func TestWriterWriteBack(t *testing.T) {
 		seedLinkage(t, db, "inst-0", "", "2020-01-02 00:00:00")
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
+		cfg := newBinding("biz_order", "id", "approval_status")
 
-		err := writer.WriteBack(t.Context(), db, flow, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerStarted)
+		err := writer.WriteBack(t.Context(), db, cfg, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerStarted)
 		require.NoError(t, err, "Started write-back should succeed without optional columns")
 
 		row := fetchOrder(t, db)
@@ -333,12 +321,12 @@ func TestWriterWriteBack(t *testing.T) {
 		setupBusinessTable(t, db)
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
-		flow.BusinessBinding.StatusMapping = map[approval.InstanceStatus]string{
+		cfg := newBinding("biz_order", "id", "approval_status")
+		cfg.StatusMapping = map[approval.InstanceStatus]string{
 			approval.InstanceRunning: "in_review",
 		}
 
-		err := writer.WriteBack(t.Context(), db, flow,
+		err := writer.WriteBack(t.Context(), db, cfg,
 			newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerStarted)
 		require.NoError(t, err, "Mapped status write-back should succeed")
 		assert.Equal(t, "in_review", fetchOrder(t, db).Status,
@@ -351,14 +339,14 @@ func TestWriterWriteBack(t *testing.T) {
 		seedLinkage(t, db, "inst-1", "2020-01-01 00:00:00", "")
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := withLinkageColumns(newBusinessFlow("biz_order", "id", "approval_status"),
+		cfg := withLinkageColumns(newBinding("biz_order", "id", "approval_status"),
 			"apv_instance_id", "apv_started_at", "apv_finished_at")
 
 		instance := newBoundInstance("ord-1", approval.InstanceApproved)
 		now := timex.Now()
 		instance.FinishedAt = &now
 
-		err := writer.WriteBack(t.Context(), db, flow, instance, approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), db, cfg, instance, approval.BindingTriggerCompleted)
 		require.NoError(t, err, "Completed write-back should succeed")
 
 		row := fetchOrder(t, db)
@@ -374,7 +362,7 @@ func TestWriterWriteBack(t *testing.T) {
 		seedLinkage(t, db, "inst-1", "2020-01-01 00:00:00", "")
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := withLinkageColumns(newBusinessFlow("biz_order", "id", "approval_status"),
+		cfg := withLinkageColumns(newBinding("biz_order", "id", "approval_status"),
 			"apv_instance_id", "apv_started_at", "apv_finished_at")
 
 		// The engine stamps Instance.FinishedAt when a flow returns to the
@@ -384,7 +372,7 @@ func TestWriterWriteBack(t *testing.T) {
 		now := timex.Now()
 		instance.FinishedAt = &now
 
-		err := writer.WriteBack(t.Context(), db, flow, instance, approval.BindingTriggerReturned)
+		err := writer.WriteBack(t.Context(), db, cfg, instance, approval.BindingTriggerReturned)
 		require.NoError(t, err, "Returned write-back should succeed")
 
 		row := fetchOrder(t, db)
@@ -399,10 +387,10 @@ func TestWriterWriteBack(t *testing.T) {
 		seedLinkage(t, db, "inst-1", "2020-01-01 00:00:00", "")
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := withLinkageColumns(newBusinessFlow("biz_order", "id", "approval_status"),
+		cfg := withLinkageColumns(newBinding("biz_order", "id", "approval_status"),
 			"apv_instance_id", "apv_started_at", "apv_finished_at")
 
-		err := writer.WriteBack(t.Context(), db, flow, newBoundInstance("ord-1", approval.InstanceWithdrawn), approval.BindingTriggerWithdrawn)
+		err := writer.WriteBack(t.Context(), db, cfg, newBoundInstance("ord-1", approval.InstanceWithdrawn), approval.BindingTriggerWithdrawn)
 		require.NoError(t, err, "Withdrawn write-back should succeed")
 
 		row := fetchOrder(t, db)
@@ -417,12 +405,12 @@ func TestWriterWriteBack(t *testing.T) {
 		seedLinkage(t, db, "inst-1", "2020-01-01 00:00:00", "2020-01-02 00:00:00")
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := withLinkageColumns(newBusinessFlow("biz_order", "id", "approval_status"),
+		cfg := withLinkageColumns(newBinding("biz_order", "id", "approval_status"),
 			"apv_instance_id", "apv_started_at", "apv_finished_at")
 
 		// resubmit_instance clears Instance.FinishedAt before the event fires;
 		// the projection must propagate the NULL.
-		err := writer.WriteBack(t.Context(), db, flow, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerResubmitted)
+		err := writer.WriteBack(t.Context(), db, cfg, newBoundInstance("ord-1", approval.InstanceRunning), approval.BindingTriggerResubmitted)
 		require.NoError(t, err, "Resubmitted write-back should succeed")
 
 		row := fetchOrder(t, db)
@@ -437,10 +425,10 @@ func TestWriterWriteBack(t *testing.T) {
 		setupBusinessTable(t, db)
 
 		writer := newTestWriter(new(compositeRefResolver))
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
+		cfg := newBinding("biz_order", "id", "approval_status")
 		instance := newBoundInstance(`{"id":"ord-1","region":"cn"}`, approval.InstanceRejected)
 
-		err := writer.WriteBack(t.Context(), db, flow, instance, approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), db, cfg, instance, approval.BindingTriggerCompleted)
 		require.NoError(t, err, "A host resolver should unlock composite refs for the built-in write-back")
 		assert.Equal(t, "rejected", fetchOrder(t, db).Status, "The row located through the resolved key should be updated")
 	})
@@ -457,8 +445,8 @@ func TestWriterWriteBack(t *testing.T) {
 		require.NoError(t, err, "Test setup should seed the keyword-named table")
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := withLinkageColumns(newBusinessFlow("group", "from", "select"), "owner", "", "")
-		err = writer.WriteBack(t.Context(), db, flow,
+		cfg := withLinkageColumns(newBinding("group", "from", "select"), "owner", "", "")
+		err = writer.WriteBack(t.Context(), db, cfg,
 			newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
 		require.NoError(t, err, "ORM builders should quote dynamic table and column identifiers")
 
@@ -472,20 +460,16 @@ func TestWriterWriteBack(t *testing.T) {
 	t.Run("WritesByCompositeUniqueKey", func(t *testing.T) {
 		db := testx.NewTestDB(t)
 		table := setupCompositeBusinessTable(t, db, true)
-		flow := &approval.Flow{
-			BusinessKind: new(approval.BusinessKind("order")),
-			BusinessBinding: &approval.BusinessBindingConfig{
-				TableName:        table,
-				KeyColumns:       []string{"tenant_id", "order_no"},
-				StatusColumn:     "approval_status",
-				InstanceIDColumn: new("apv_instance_id"),
-			},
+		cfg := &approval.BusinessBindingConfig{
+			TableName:        table,
+			KeyColumns:       []string{"tenant_id", "order_no"},
+			StatusColumn:     "approval_status",
+			InstanceIDColumn: new("apv_instance_id"),
 		}
-		flow.ID = "flow-composite"
 
 		writer := newTestWriter(NewIdentityResolver())
 		instance := newBoundInstance(`{"tenant_id":"tenant-a","order_no":"ord-1"}`, approval.InstanceApproved)
-		err := writer.WriteBack(t.Context(), db, flow, instance, approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), db, cfg, instance, approval.BindingTriggerCompleted)
 		require.NoError(t, err, "Default resolver should decode a composite JSON business ref")
 
 		var status string
@@ -506,7 +490,7 @@ func TestWriterWriteBack(t *testing.T) {
 		setupBusinessTable(t, db)
 
 		writer := newTestWriter(NewIdentityResolver())
-		err := writer.WriteBack(t.Context(), db, newBusinessFlow("biz_order", "id", "approval_status"),
+		err := writer.WriteBack(t.Context(), db, newBinding("biz_order", "id", "approval_status"),
 			newBoundInstance("missing", approval.InstanceApproved), approval.BindingTriggerCompleted)
 		assert.ErrorIs(t, err, ErrBindingTargetMissing, "A missing business row must not be treated as a successful write-back")
 	})
@@ -518,19 +502,15 @@ func TestWriterWriteBack(t *testing.T) {
 			VALUES (2, 'tenant-a', 'ord-1', 'submitted')`).Exec(t.Context())
 		require.NoError(t, err, "test setup: seed duplicate business row")
 
-		flow := &approval.Flow{
-			BusinessKind: new(approval.BusinessKind("order")),
-			BusinessBinding: &approval.BusinessBindingConfig{
-				TableName:        table,
-				KeyColumns:       []string{"tenant_id", "order_no"},
-				StatusColumn:     "approval_status",
-				InstanceIDColumn: new("apv_instance_id"),
-			},
+		cfg := &approval.BusinessBindingConfig{
+			TableName:        table,
+			KeyColumns:       []string{"tenant_id", "order_no"},
+			StatusColumn:     "approval_status",
+			InstanceIDColumn: new("apv_instance_id"),
 		}
-		flow.ID = "flow-non-unique"
 
 		writer := newTestWriter(NewIdentityResolver())
-		err = writer.WriteBack(t.Context(), db, flow,
+		err = writer.WriteBack(t.Context(), db, cfg,
 			newBoundInstance(`{"tenant_id":"tenant-a","order_no":"ord-1"}`, approval.InstanceApproved),
 			approval.BindingTriggerCompleted)
 		assert.ErrorIs(t, err, ErrBindingTargetNotUnique, "Runtime drift must be detected before a multi-row update")
@@ -551,29 +531,29 @@ func TestWriterWriteBack(t *testing.T) {
 		setupBusinessTable(t, db)
 
 		writer := newTestWriter(NewIdentityResolver())
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
+		cfg := newBinding("biz_order", "id", "approval_status")
 		instance := newBoundInstance("ord-1", approval.InstanceApproved)
-		require.NoError(t, writer.WriteBack(t.Context(), db, flow, instance, approval.BindingTriggerCompleted),
+		require.NoError(t, writer.WriteBack(t.Context(), db, cfg, instance, approval.BindingTriggerCompleted),
 			"First write-back should succeed")
-		assert.NoError(t, writer.WriteBack(t.Context(), db, flow, instance, approval.BindingTriggerCompleted),
+		assert.NoError(t, writer.WriteBack(t.Context(), db, cfg, instance, approval.BindingTriggerCompleted),
 			"A no-change replay should still succeed")
 	})
 
 	t.Run("PropagatesResolverErrorsAsTransient", func(t *testing.T) {
 		cause := errors.New("mapping table unavailable")
 		writer := newTestWriter(&failingResolver{err: cause})
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
+		cfg := newBinding("biz_order", "id", "approval_status")
 
-		err := writer.WriteBack(t.Context(), nil, flow, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), nil, cfg, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
 		require.ErrorIs(t, err, cause, "Resolver errors must propagate for outbox retry")
 		assert.NotErrorIs(t, err, ErrBindingMisconfigured, "Resolver faults are transient, not misconfiguration")
 	})
 
 	t.Run("RejectsEmptyResolvedRecordKey", func(t *testing.T) {
 		writer := newTestWriter(new(emptyResolver))
-		flow := newBusinessFlow("biz_order", "id", "approval_status")
+		cfg := newBinding("biz_order", "id", "approval_status")
 
-		err := writer.WriteBack(t.Context(), nil, flow, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
+		err := writer.WriteBack(t.Context(), nil, cfg, newBoundInstance("ord-1", approval.InstanceApproved), approval.BindingTriggerCompleted)
 		assert.ErrorIs(t, err, ErrInvalidBusinessRef, "An empty resolved key can never match a row and must not be retried")
 	})
 }

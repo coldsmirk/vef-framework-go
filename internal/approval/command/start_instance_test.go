@@ -81,7 +81,9 @@ func (h StubBusinessHandler) View(ctx context.Context, db orm.DB, vc *approval.V
 }
 
 func testRegistry(h approval.BusinessHandler) *business.Registry {
-	r, err := business.NewRegistry([]approval.BusinessHandler{h}, service.NewFlowDefinitionService().ValidateFormFields)
+	r, err := business.NewRegistry([]approval.BusinessHandler{h}, func(d approval.BusinessKindDescriptor) error {
+		return service.NewFlowDefinitionService().ValidateFormFields(d.FormFields)
+	})
 	if err != nil {
 		panic(err)
 	}
@@ -319,29 +321,27 @@ func businessBindingForTable(table string) *approval.BusinessBindingConfig {
 	}
 }
 
-// flipFlowToBusinessBinding points the fixture flow and its published version
-// snapshot at table and returns a restore func for the standalone baseline.
+// flipFlowToBusinessBinding makes the fixture flow a business flow whose
+// published version froze a binding to table, and returns a restore func for
+// the form-flow baseline.
 func (s *StartInstanceTestSuite) flipFlowToBusinessBinding(table string) func() {
 	s.T().Helper()
 
-	flow := &approval.Flow{
-		BusinessKind:    new(approval.BusinessKind("order")),
-		BusinessBinding: businessBindingForTable(table),
-	}
-	flow.ID = s.fixture.FlowID
-	_, err := s.db.NewUpdate().Model(flow).Select("business_kind", "business_binding").WherePK().Exec(s.ctx)
-	s.Require().NoError(err, "Should flip the fixture flow to a business binding")
+	kind := approval.BusinessKind("order")
+	_, err := s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", kind).
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.fixture.FlowID) }).Exec(s.ctx)
+	s.Require().NoError(err, "Should make the fixture flow a business flow")
 	_, err = s.db.NewUpdate().
 		Model((*approval.FlowVersion)(nil)).
-		Set("business_kind", flow.BusinessKind).Set("business_binding", flow.BusinessBinding).
+		Set("business_kind", kind).Set("business_binding", businessBindingForTable(table)).
 		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.fixture.VersionID) }).
 		Exec(s.ctx)
-	s.Require().NoError(err, "Should set the published version binding snapshot")
+	s.Require().NoError(err, "Should freeze the binding into the published version")
 
 	return func() {
 		_, _ = s.db.NewUpdate().
 			Model((*approval.Flow)(nil)).
-			Set("business_kind", nil).Set("business_binding", nil).
+			Set("business_kind", nil).
 			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.fixture.FlowID) }).
 			Exec(s.ctx)
 		_, _ = s.db.NewUpdate().
@@ -563,56 +563,6 @@ func (s *StartInstanceTestSuite) TestBusinessTargetOwnershipAndStaleInstanceFenc
 	s.Assert().Equal(second.ID, owner, "Stale instance must not overwrite the new owner fence")
 }
 
-func (s *StartInstanceTestSuite) TestPublishedVersionKeepsBindingSnapshotAfterFlowEdit() {
-	tables := []string{"biz_snapshot_old", "biz_snapshot_new"}
-	defer func() {
-		for _, table := range tables {
-			_, _ = s.db.NewRaw(`DROP TABLE ` + table).Exec(s.ctx)
-		}
-	}()
-
-	for _, table := range tables {
-		_, err := s.db.NewRaw(`CREATE TABLE ` + table + ` (
-			id VARCHAR(64) PRIMARY KEY,
-			approval_status VARCHAR(32),
-			apv_instance_id VARCHAR(32),
-			apv_started_at TIMESTAMP,
-			apv_finished_at TIMESTAMP
-		)`).Exec(s.ctx)
-
-		s.Require().NoError(err, "Should create business table %s", table)
-
-		_, err = s.db.NewRaw(`INSERT INTO ` + table + ` (id, approval_status)
-			VALUES ('ord-snapshot', 'submitted')`).Exec(s.ctx)
-		s.Require().NoError(err, "Should seed business table %s", table)
-	}
-
-	restore := s.flipFlowToBusinessBinding("biz_snapshot_old")
-	defer restore()
-
-	flow := &approval.Flow{BusinessKind: new(approval.BusinessKind("order")), BusinessBinding: businessBindingForTable("biz_snapshot_new")}
-	flow.ID = s.fixture.FlowID
-	_, err := s.db.NewUpdate().Model(flow).Select("business_kind", "business_binding").WherePK().Exec(s.ctx)
-	s.Require().NoError(err, "Should edit the mutable flow binding without touching its published version")
-
-	ref := "ord-snapshot"
-	_, err = s.handler.Handle(s.ctx, command.StartInstanceCmd{
-		FlowCode:    "apv-cmd-test-flow",
-		Applicant:   approval.UserInfo{ID: "snapshot-user", Name: "Snapshot User"},
-		BusinessRef: &ref,
-		Caller:      approval.SystemCaller,
-	})
-	s.Require().NoError(err, "Instance should start against the published binding snapshot")
-
-	var oldStatus, newStatus string
-	s.Require().NoError(s.db.NewRaw(`SELECT approval_status FROM biz_snapshot_old WHERE id = 'ord-snapshot'`).Scan(s.ctx, &oldStatus),
-		"Should read the version-pinned business row")
-	s.Require().NoError(s.db.NewRaw(`SELECT approval_status FROM biz_snapshot_new WHERE id = 'ord-snapshot'`).Scan(s.ctx, &newStatus),
-		"Should read the mutable-flow business row")
-	s.Assert().Equal("running", oldStatus, "Published version should continue writing its binding snapshot")
-	s.Assert().Equal("submitted", newStatus, "Mutable flow edit should not redirect an existing version")
-}
-
 func (s *StartInstanceTestSuite) TestEventualImmediateCompletionProjectsOnlyLatestState() {
 	_, err := s.db.NewRaw(`CREATE TABLE biz_eventual_final (
 		id VARCHAR(64) PRIMARY KEY,
@@ -631,12 +581,12 @@ func (s *StartInstanceTestSuite) TestEventualImmediateCompletionProjectsOnlyLate
 
 	fixture := deployAndPublishFlow(s.T(), s.ctx, s.db, "binding-eventual-final", simpleFlowDef())
 	businessBinding := businessBindingForTable("biz_eventual_final")
-	flow := &approval.Flow{BusinessKind: new(approval.BusinessKind("order")), BusinessBinding: businessBinding}
-	flow.ID = fixture.FlowID
-	_, err = s.db.NewUpdate().Model(flow).Select("business_kind", "business_binding").WherePK().Exec(s.ctx)
-	s.Require().NoError(err, "Should configure the immediate-completion flow binding")
+	kind := approval.BusinessKind("order")
+	_, err = s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", kind).
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(fixture.FlowID) }).Exec(s.ctx)
+	s.Require().NoError(err, "Should make the immediate-completion flow a business flow")
 	_, err = s.db.NewUpdate().Model((*approval.FlowVersion)(nil)).
-		Set("business_kind", flow.BusinessKind).Set("business_binding", businessBinding).
+		Set("business_kind", kind).Set("business_binding", businessBinding).
 		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(fixture.VersionID) }).Exec(s.ctx)
 	s.Require().NoError(err, "Should configure the published binding snapshot")
 

@@ -213,7 +213,7 @@ func (h *StartInstanceHandler) Handle(ctx context.Context, cmd StartInstanceCmd)
 	// may already carry configuration for a later version; existing published
 	// versions deliberately keep the snapshot captured at deploy.
 	if version.BusinessBinding != nil && h.bindingProjector != nil {
-		if err := h.bindingProjector.Bind(ctx, db, flow, version, instance); err != nil {
+		if err := h.bindingProjector.Bind(ctx, db, version, instance); err != nil {
 			return nil, fmt.Errorf("bind business projection on start: %w", err)
 		}
 	}

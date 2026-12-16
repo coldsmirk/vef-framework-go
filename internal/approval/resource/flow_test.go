@@ -34,18 +34,31 @@ func TestFlowResource(t *testing.T) {
 type OrderHandler struct {
 	approval.BusinessHandler
 
-	kind approval.BusinessKind
+	kind     approval.BusinessKind
+	flowCode string
+	binding  *approval.BusinessBindingConfig
 }
 
 func (h OrderHandler) Describe() approval.BusinessKindDescriptor {
-	return approval.BusinessKindDescriptor{Kind: h.kind, Label: string(h.kind)}
+	return approval.BusinessKindDescriptor{Kind: h.kind, Label: string(h.kind), FlowCode: h.flowCode, Binding: h.binding}
+}
+
+// orderBinding writes back to resource_binding_order, keyed by its composite
+// unique key, so deploy checks a declaration against a live schema.
+var orderBinding = &approval.BusinessBindingConfig{
+	TableName:        "resource_binding_order",
+	KeyColumns:       []string{"tenant_id", "order_no"},
+	StatusColumn:     "approval_status",
+	InstanceIDColumn: new("approval_instance_id"),
 }
 
 func (s *FlowResourceTestSuite) SetupSuite() {
 	s.ctx = context.Background()
 	s.db, s.token = setupResourceApp(
 		&s.Suite,
-		vef.ProvideApprovalBusinessHandler(func() approval.BusinessHandler { return OrderHandler{kind: "order"} }),
+		vef.ProvideApprovalBusinessHandler(func() approval.BusinessHandler {
+			return OrderHandler{kind: "order", flowCode: "order_approval", binding: orderBinding}
+		}),
 		vef.ProvideApprovalBusinessHandler(func(approval.ParticipationReader) approval.BusinessHandler { return OrderHandler{kind: "meeting"} }),
 	)
 
@@ -167,37 +180,57 @@ func (s *FlowResourceTestSuite) TestCreateFlow() {
 	s.Assert().NotEmpty(data["id"], "Should generate an ID")
 }
 
-func (s *FlowResourceTestSuite) TestCreateBusinessBoundFlow() {
+// TestCreateSingleFlowKindFlow pins the kind's contract on the wire: the flow
+// of a single-flow kind takes the declared code without being sent one, and
+// deploying it freezes the declared binding once a live schema accepts it.
+func (s *FlowResourceTestSuite) TestCreateSingleFlowKindFlow() {
 	resp := s.MakeRPCRequestWithToken(api.Request{
 		Resource: "approval/flow",
 		Action:   "create",
 		Version:  "v1",
 		Params: map[string]any{
 			"tenantId":               "default",
-			"code":                   "test-flow-business-binding",
-			"name":                   "Business Binding Flow",
+			"name":                   "Order Approval",
 			"categoryId":             s.categoryID,
 			"businessKind":           "order",
 			"isAllInitiationAllowed": true,
-			"businessBinding": map[string]any{
-				"tableName":        "resource_binding_order",
-				"keyColumns":       []string{"tenant_id", "order_no"},
-				"statusColumn":     "approval_status",
-				"instanceIdColumn": "approval_instance_id",
-			},
-			"instanceTitleTemplate": "Order {{.instanceNo}}",
+			"instanceTitleTemplate":  "Order {{.instanceNo}}",
 		},
 	}, s.token)
 
-	s.Require().Equal(http.StatusOK, resp.StatusCode, "Business-bound flow create RPC should return HTTP 200")
+	s.Require().Equal(http.StatusOK, resp.StatusCode, "Business flow create RPC should return HTTP 200")
 	res := s.ReadResult(resp)
-	s.Require().True(res.IsOk(), "A composite unique key should pass live schema validation")
+	s.Require().True(res.IsOk(), "A single-flow kind's flow needs no code of its own")
 
 	data := s.ReadDataAsMap(res.Data)
-	binding := s.ReadDataAsMap(data["businessBinding"])
-	s.Assert().Equal("resource_binding_order", binding["tableName"], "Response should expose the nested binding config")
-	s.Assert().ElementsMatch([]any{"order_no", "tenant_id"}, binding["keyColumns"],
-		"Response should expose the normalized composite key")
+	s.Assert().Equal("order_approval", data["code"], "The flow should take the kind's declared code")
+	s.Assert().NotContains(data, "businessBinding", "A flow carries no binding of its own")
+
+	versionID := s.deployFlow(data["id"].(string), simpleFlowDef())
+
+	var version approval.FlowVersion
+
+	version.ID = versionID
+	s.Require().NoError(s.db.NewSelect().Model(&version).WherePK().Scan(s.ctx), "Should load the deployed version")
+	s.Require().NotNil(version.BusinessBinding, "Deploy should freeze the declared binding")
+	s.Assert().Equal("resource_binding_order", version.BusinessBinding.TableName, "The version should write back to the declared table")
+	s.Assert().Equal([]string{"order_no", "tenant_id"}, version.BusinessBinding.KeyColumns,
+		"A composite unique key should pass live schema validation, normalized")
+
+	resp = s.MakeRPCRequestWithToken(api.Request{
+		Resource: "approval/flow",
+		Action:   "create",
+		Version:  "v1",
+		Params: map[string]any{
+			"tenantId":               "default",
+			"code":                   "order_approval",
+			"name":                   "Squatter",
+			"categoryId":             s.categoryID,
+			"isAllInitiationAllowed": true,
+			"instanceTitleTemplate":  "Squatter",
+		},
+	}, s.token)
+	s.Assert().Equal(approval.ErrCodeFlowCodeReserved, s.ReadResult(resp).Code, "A form flow must not take a kind's code")
 }
 
 func (s *FlowResourceTestSuite) TestDeployFlow() {
@@ -438,7 +471,11 @@ func (s *FlowResourceTestSuite) TestListBusinessKinds() {
 	s.Equal("approval.void_request", builtin["kind"], "The reserved kind should be discoverable")
 	s.Equal(false, builtin["isVoidable"], "A void request cannot be voided")
 	s.Equal("meeting", s.ReadDataAsMap(items[1])["kind"], "Descriptors should be sorted by kind")
-	s.Equal("order", s.ReadDataAsMap(items[2])["kind"], "The later kind should follow")
+	order := s.ReadDataAsMap(items[2])
+	s.Equal("order", order["kind"], "The later kind should follow")
+	s.Equal("order_approval", order["flowCode"], "A single-flow kind should expose its code")
+	s.Equal("resource_binding_order", s.ReadDataAsMap(order["binding"])["tableName"], "A kind should expose its declared binding")
+	s.NotContains(s.ReadDataAsMap(items[1]), "flowCode", "A multi-flow kind declares no code")
 }
 
 func (s *FlowResourceTestSuite) TestFormOnlyFilter() {

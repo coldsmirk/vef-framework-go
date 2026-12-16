@@ -91,7 +91,10 @@ func Migrate(ctx context.Context, db orm.DB, kind config.DBKind) error {
 		ExpectedTables: expectedTables,
 		Pre:            []func(ctx context.Context, db orm.DB) error{dropObsoleteTables},
 		AddedColumns:   addedColumns,
-		RetiredColumns: []sqlmigration.RetiredColumn{{Table: "apv_flow", Name: "binding_mode"}},
+		RetiredColumns: []sqlmigration.RetiredColumn{
+			{Table: "apv_flow", Name: "binding_mode"},
+			{Table: "apv_flow", Name: "business_binding"},
+		},
 	})
 }
 

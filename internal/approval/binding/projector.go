@@ -43,7 +43,6 @@ func NewProjector(
 func (p *Projector) Bind(
 	ctx context.Context,
 	db orm.DB,
-	flow *approval.Flow,
 	version *approval.FlowVersion,
 	instance *approval.Instance,
 ) error {
@@ -60,11 +59,7 @@ func (p *Projector) Bind(
 		return approval.ErrBusinessRefRequired
 	}
 
-	resolvedFlow := *flow
-	resolvedFlow.BusinessKind = version.BusinessKind
-	resolvedFlow.BusinessBinding = binding
-
-	recordKey, err := p.resolver.ResolveRecordKey(ctx, &resolvedFlow, instance)
+	recordKey, err := p.resolver.ResolveRecordKey(ctx, binding, instance)
 	if err != nil {
 		if errors.Is(err, ErrInvalidBusinessRef) {
 			return approval.ErrInvalidBusinessRef

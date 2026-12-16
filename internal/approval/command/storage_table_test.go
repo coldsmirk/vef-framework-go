@@ -92,7 +92,7 @@ func (s *StorageTableTestSuite) createFlow(code, tableName string) (*approval.Fl
 	_, err := s.db.NewInsert().Model(category).Exec(s.ctx)
 	s.Require().NoError(err, "Should insert category")
 
-	create := command.NewCreateFlowHandler(s.db, newTestBindingValidator(), mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), s.projector)
+	create := command.NewCreateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), s.projector)
 
 	return create.Handle(s.ctx, command.CreateFlowCmd{
 		TenantID:               "default",
@@ -118,7 +118,7 @@ func (s *StorageTableTestSuite) deploy(
 	schema json.RawMessage,
 	rules ...approval.FieldMigration,
 ) (*approval.FlowVersion, error) {
-	deploy := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), nil, s.projector)
+	deploy := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), nil, s.projector, newTestBindingValidator())
 
 	return deploy.Handle(s.ctx, command.DeployFlowCmd{
 		FlowID:         flowID,
@@ -390,7 +390,7 @@ func (s *StorageTableTestSuite) TestTableNameLockedOnceTablesExist() {
 	flow := s.mustCreateFlow("tbl-locked", "locked")
 	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
 
-	update := command.NewUpdateFlowHandler(s.db, newTestBindingValidator(), mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), s.projector)
+	update := command.NewUpdateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), s.projector)
 	cmd := command.UpdateFlowCmd{
 		FlowID:                 flow.ID,
 		Name:                   flow.Name,

@@ -18,18 +18,6 @@ var builtinInitiatorKinds = map[approval.InitiatorKind]approval.SelectionMode{
 	approval.InitiatorDepartment: approval.SelectionDepartment,
 }
 
-func TestValidateBusinessKind(t *testing.T) {
-	t.Run("FormFlow", func(t *testing.T) {
-		assert.NoError(t, validateBusinessKind(nil, nil, nil), "Form flows need no handler")
-	})
-	t.Run("UnknownKind", func(t *testing.T) {
-		assert.ErrorIs(t, validateBusinessKind(nil, new(approval.BusinessKind("unknown")), nil), approval.ErrBusinessKindNotRegistered, "Unknown kinds must fail")
-	})
-	t.Run("BindingRequiresKind", func(t *testing.T) {
-		assert.ErrorIs(t, validateBusinessKind(nil, nil, new(approval.BusinessBindingConfig)), approval.ErrBusinessKindRequired, "Bindings need a registered business kind")
-	})
-}
-
 func TestValidateInitiatorRules(t *testing.T) {
 	t.Parallel()
 

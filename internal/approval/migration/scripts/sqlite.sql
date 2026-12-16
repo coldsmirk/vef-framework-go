@@ -52,7 +52,6 @@ CREATE TABLE IF NOT EXISTS apv_flow (
     business_kind VARCHAR(64),
     void_policy VARCHAR(16) NOT NULL DEFAULT 'disabled',
     void_flow_code VARCHAR(64),
-    business_binding TEXT,
     -- Permission config
     admin_user_ids TEXT NOT NULL DEFAULT '[]',
     is_all_initiation_allowed BOOLEAN NOT NULL DEFAULT 1,

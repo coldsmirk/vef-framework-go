@@ -49,17 +49,19 @@ type Flow struct {
 	// equality filtering in the flow list queries; it never interprets values.
 	// Keys are restricted at save time to a JSON-path-safe charset — see
 	// validateFlowLabels.
-	Labels                 map[string]string      `json:"labels,omitempty" bun:"labels,type:jsonb,nullzero"`
-	BusinessBinding        *BusinessBindingConfig `json:"businessBinding,omitempty" bun:"business_binding,type:jsonb,nullzero"`
-	AdminUserIDs           []string               `json:"adminUserIds" bun:"admin_user_ids,type:jsonb"`
-	IsAllInitiationAllowed bool                   `json:"isAllInitiationAllowed" bun:"is_all_initiation_allowed"`
-	InstanceTitleTemplate  string                 `json:"instanceTitleTemplate" bun:"instance_title_template"`
-	IsActive               bool                   `json:"isActive" bun:"is_active"`
-	CurrentVersion         int                    `json:"currentVersion" bun:"current_version"`
-	InitiationWindow       *calendar.WindowRule   `json:"initiationWindow,omitempty" bun:"initiation_window,type:jsonb,nullzero"`
-	BusinessKind           *BusinessKind          `json:"businessKind,omitempty" bun:"business_kind,nullzero"`
-	VoidPolicy             VoidPolicy             `json:"voidPolicy" bun:"void_policy,notnull,default:'disabled'"`
-	VoidFlowCode           *string                `json:"voidFlowCode,omitempty" bun:"void_flow_code,nullzero"`
+	Labels                 map[string]string    `json:"labels,omitempty" bun:"labels,type:jsonb,nullzero"`
+	AdminUserIDs           []string             `json:"adminUserIds" bun:"admin_user_ids,type:jsonb"`
+	IsAllInitiationAllowed bool                 `json:"isAllInitiationAllowed" bun:"is_all_initiation_allowed"`
+	InstanceTitleTemplate  string               `json:"instanceTitleTemplate" bun:"instance_title_template"`
+	IsActive               bool                 `json:"isActive" bun:"is_active"`
+	CurrentVersion         int                  `json:"currentVersion" bun:"current_version"`
+	InitiationWindow       *calendar.WindowRule `json:"initiationWindow,omitempty" bun:"initiation_window,type:jsonb,nullzero"`
+	// BusinessKind is the kind the flow serves, nil for a form flow. Like Code
+	// it is fixed at creation: a single-flow kind's flow takes the kind's code,
+	// and the kind's descriptor — not the flow — declares its business binding.
+	BusinessKind *BusinessKind `json:"businessKind,omitempty" bun:"business_kind,nullzero"`
+	VoidPolicy   VoidPolicy    `json:"voidPolicy" bun:"void_policy,notnull,default:'disabled'"`
+	VoidFlowCode *string       `json:"voidFlowCode,omitempty" bun:"void_flow_code,nullzero"`
 }
 
 // FlowCategory represents a category for grouping flows.
@@ -102,8 +104,10 @@ type FlowVersion struct {
 	FormFields  []FormFieldDefinition `json:"formFields" bun:"form_fields,type:jsonb,nullzero"`
 	PublishedAt *timex.DateTime       `json:"publishedAt" bun:"published_at,nullzero"`
 	PublishedBy *string               `json:"publishedBy" bun:"published_by,nullzero"`
-	// BusinessBinding is the immutable binding snapshot captured when the
-	// version is deployed. Runtime instances never read the mutable Flow copy.
+	// BusinessBinding freezes the kind's declared binding
+	// (BusinessKindDescriptor.Binding) when the version is deployed, so a
+	// running instance keeps writing back the way it started even after the
+	// declaration changes.
 	BusinessBinding *BusinessBindingConfig `json:"businessBinding,omitempty" bun:"business_binding,type:jsonb,nullzero"`
 	BusinessKind    *BusinessKind          `json:"businessKind,omitempty" bun:"business_kind,nullzero"`
 	// FormMigration is how a table-storage version's data derives from its

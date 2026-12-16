@@ -208,13 +208,11 @@ func (s *TerminateInstanceTestSuite) TestSynchronousProjectionFailureRollsBackFi
 		StatusColumn:     "approval_status",
 		InstanceIDColumn: &instanceIDColumn,
 	}
-	flow := &approval.Flow{BusinessKind: new(approval.BusinessKind("order")), BusinessBinding: businessBinding}
-	flow.ID = s.fixture.FlowID
 	version := &approval.FlowVersion{BusinessBinding: businessBinding}
 	version.ID = s.fixture.VersionID
 
 	projector := binding.NewProjector(binding.NewIdentityResolver(), binding.NewWriter(), nil)
-	s.Require().NoError(projector.Bind(s.ctx, s.db, flow, version, instance),
+	s.Require().NoError(projector.Bind(s.ctx, s.db, version, instance),
 		"Initial synchronous projection should claim the business row")
 
 	_, err = s.db.NewRaw(`DROP TABLE biz_terminate_projection`).Exec(s.ctx)

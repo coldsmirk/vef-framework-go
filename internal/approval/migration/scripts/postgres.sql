@@ -59,7 +59,6 @@ CREATE TABLE IF NOT EXISTS apv_flow (
     business_kind VARCHAR(64),
     void_policy VARCHAR(16) NOT NULL DEFAULT 'disabled',
     void_flow_code VARCHAR(64),
-    business_binding JSONB,
     -- Permission config
     admin_user_ids JSONB NOT NULL DEFAULT '[]',
     is_all_initiation_allowed BOOLEAN NOT NULL DEFAULT true,
@@ -88,7 +87,6 @@ COMMENT ON COLUMN apv_flow.icon IS 'Icon';
 COMMENT ON COLUMN apv_flow.description IS 'Description';
 COMMENT ON COLUMN apv_flow.labels IS 'Labels';
 COMMENT ON COLUMN apv_flow.business_kind IS 'Business Kind';
-COMMENT ON COLUMN apv_flow.business_binding IS 'Business Binding';
 COMMENT ON COLUMN apv_flow.admin_user_ids IS 'Admins';
 COMMENT ON COLUMN apv_flow.is_all_initiation_allowed IS 'Open Start';
 COMMENT ON COLUMN apv_flow.initiation_window IS 'Initiation Window';

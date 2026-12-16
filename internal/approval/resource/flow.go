@@ -85,22 +85,25 @@ type CreateFlowParams struct {
 	TenantID string `json:"tenantId" validate:"required"`
 	// IsShared offers the flow to every tenant beside its own flows; it is
 	// fixed at creation.
-	IsShared               bool                            `json:"isShared"`
-	Code                   string                          `json:"code" validate:"required"`
-	Name                   string                          `json:"name" validate:"required"`
-	CategoryID             string                          `json:"categoryId" validate:"required"`
-	Icon                   *string                         `json:"icon"`
-	Description            *string                         `json:"description"`
-	Labels                 map[string]string               `json:"labels"`
-	BusinessKind           *approval.BusinessKind          `json:"businessKind"`
-	BusinessBinding        *approval.BusinessBindingConfig `json:"businessBinding"`
-	AdminUserIDs           []string                        `json:"adminUserIds"`
-	IsAllInitiationAllowed bool                            `json:"isAllInitiationAllowed"`
-	InstanceTitleTemplate  string                          `json:"instanceTitleTemplate"`
-	Initiators             []CreateInitiatorParams         `json:"initiators"`
-	VoidPolicy             approval.VoidPolicy             `json:"voidPolicy"`
-	VoidFlowCode           *string                         `json:"voidFlowCode"`
-	InitiationWindow       *calendar.WindowRule            `json:"initiationWindow"`
+	IsShared bool `json:"isShared"`
+	// Code names the flow in its tenant. It may be omitted for a kind that
+	// declares its flows' code (BusinessKindDescriptor.FlowCode).
+	Code        string            `json:"code"`
+	Name        string            `json:"name" validate:"required"`
+	CategoryID  string            `json:"categoryId" validate:"required"`
+	Icon        *string           `json:"icon"`
+	Description *string           `json:"description"`
+	Labels      map[string]string `json:"labels"`
+	// BusinessKind is the kind the flow serves, omitted for a form flow; it is
+	// fixed at creation.
+	BusinessKind           *approval.BusinessKind  `json:"businessKind"`
+	AdminUserIDs           []string                `json:"adminUserIds"`
+	IsAllInitiationAllowed bool                    `json:"isAllInitiationAllowed"`
+	InstanceTitleTemplate  string                  `json:"instanceTitleTemplate"`
+	Initiators             []CreateInitiatorParams `json:"initiators"`
+	VoidPolicy             approval.VoidPolicy     `json:"voidPolicy"`
+	VoidFlowCode           *string                 `json:"voidFlowCode"`
+	InitiationWindow       *calendar.WindowRule    `json:"initiationWindow"`
 	// FormTableName names the flow's projection tables under table storage.
 	FormTableName string `json:"formTableName"`
 }
@@ -134,7 +137,6 @@ func (r *FlowResource) Create(ctx fiber.Ctx, params CreateFlowParams) error {
 			Description:            params.Description,
 			Labels:                 params.Labels,
 			BusinessKind:           params.BusinessKind,
-			BusinessBinding:        params.BusinessBinding,
 			AdminUserIDs:           params.AdminUserIDs,
 			IsAllInitiationAllowed: params.IsAllInitiationAllowed,
 			InstanceTitleTemplate:  params.InstanceTitleTemplate,
@@ -362,20 +364,18 @@ func (r *FlowResource) FindFlows(ctx fiber.Ctx, params FindFlowsParams) error {
 type UpdateFlowParams struct {
 	api.P
 
-	FlowID                 string                          `json:"flowId" validate:"required"`
-	Name                   string                          `json:"name" validate:"required"`
-	Icon                   *string                         `json:"icon"`
-	Description            *string                         `json:"description"`
-	Labels                 map[string]string               `json:"labels"`
-	BusinessKind           *approval.BusinessKind          `json:"businessKind"`
-	BusinessBinding        *approval.BusinessBindingConfig `json:"businessBinding"`
-	AdminUserIDs           []string                        `json:"adminUserIds"`
-	IsAllInitiationAllowed bool                            `json:"isAllInitiationAllowed"`
-	InstanceTitleTemplate  string                          `json:"instanceTitleTemplate" validate:"required"`
-	Initiators             []CreateInitiatorParams         `json:"initiators"`
-	VoidPolicy             approval.VoidPolicy             `json:"voidPolicy"`
-	VoidFlowCode           *string                         `json:"voidFlowCode"`
-	InitiationWindow       *calendar.WindowRule            `json:"initiationWindow"`
+	FlowID                 string                  `json:"flowId" validate:"required"`
+	Name                   string                  `json:"name" validate:"required"`
+	Icon                   *string                 `json:"icon"`
+	Description            *string                 `json:"description"`
+	Labels                 map[string]string       `json:"labels"`
+	AdminUserIDs           []string                `json:"adminUserIds"`
+	IsAllInitiationAllowed bool                    `json:"isAllInitiationAllowed"`
+	InstanceTitleTemplate  string                  `json:"instanceTitleTemplate" validate:"required"`
+	Initiators             []CreateInitiatorParams `json:"initiators"`
+	VoidPolicy             approval.VoidPolicy     `json:"voidPolicy"`
+	VoidFlowCode           *string                 `json:"voidFlowCode"`
+	InitiationWindow       *calendar.WindowRule    `json:"initiationWindow"`
 	// FormTableName names the flow's projection tables under table storage;
 	// it is fixed once they exist.
 	FormTableName string `json:"formTableName"`
@@ -400,8 +400,6 @@ func (r *FlowResource) Update(ctx fiber.Ctx, params UpdateFlowParams) error {
 			Icon:                   params.Icon,
 			Description:            params.Description,
 			Labels:                 params.Labels,
-			BusinessKind:           params.BusinessKind,
-			BusinessBinding:        params.BusinessBinding,
 			AdminUserIDs:           params.AdminUserIDs,
 			IsAllInitiationAllowed: params.IsAllInitiationAllowed,
 			InstanceTitleTemplate:  params.InstanceTitleTemplate,

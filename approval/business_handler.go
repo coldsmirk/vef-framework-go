@@ -11,6 +11,11 @@ import (
 // BusinessHandler; flows select it through Flow.BusinessKind.
 type BusinessKind string
 
+// BusinessKindDescriptor is the contract a kind declares in code. A flow of
+// the kind only configures the approval route; everything the business code
+// depends on — the fields it snapshots, the code it starts approvals by, the
+// columns approval state is written back to — comes from here, so a designer
+// never re-enters it and the host never has to check what was entered.
 type BusinessKindDescriptor struct {
 	Kind  BusinessKind `json:"kind"`
 	Label string       `json:"label"`
@@ -18,6 +23,18 @@ type BusinessKindDescriptor struct {
 	// snapshots onto the instance: what conditions, form-field assignees,
 	// title templates and field permissions may reference.
 	FormFields []FormFieldDefinition `json:"formFields"`
+	// FlowCode makes the kind single-flow: each tenant runs one flow of the
+	// kind, coded FlowCode, and business code starts approvals by that code.
+	// A flow of the kind takes the code at creation, and no flow of another
+	// kind may use it. Left empty, several flows of the kind may exist, each
+	// under a code its designer chooses, and the host decides which one a
+	// record goes to — a borrowing route per audience, say.
+	FlowCode string `json:"flowCode,omitempty"`
+	// Binding declares how approval state is written back to the kind's
+	// business records; nil when the kind writes nothing back. Deploy checks it
+	// against the database schema and freezes it into the version, as it does
+	// FormFields, so a running instance keeps the binding it started with.
+	Binding *BusinessBindingConfig `json:"binding,omitempty"`
 }
 
 type BusinessHandler interface {

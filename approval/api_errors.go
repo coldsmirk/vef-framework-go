@@ -62,6 +62,9 @@ const (
 	ErrCodeFormMigrationInvalid      = 40047
 	ErrCodeFormMigrationStale        = 40048
 	ErrCodeFormTableNotApplicable    = 40049
+	ErrCodeFlowCodeMismatch          = 40050
+	ErrCodeFlowCodeReserved          = 40051
+	ErrCodeFlowCodeRequired          = 40052
 
 	ErrCodeInstanceNotFound          = 40101
 	ErrCodeInstanceCompleted         = 40102
@@ -188,6 +191,9 @@ var (
 	// every shared flow, so two with one code would leave a code naming two
 	// flows in a tenant that defines neither.
 	ErrSharedFlowCodeExists = result.Err(i18n.T("approval_shared_flow_code_exists"), result.WithCode(ErrCodeSharedFlowCodeExists))
+	// ErrFlowCodeRequired rejects a flow without a code whose kind declares
+	// none to take.
+	ErrFlowCodeRequired = result.Err(i18n.T("approval_flow_code_required"), result.WithCode(ErrCodeFlowCodeRequired))
 	// ErrInvalidStorageMode rejects a deploy whose storage mode is neither
 	// "json" nor "table". The mode is fixed for the version's lifetime and
 	// drives whether a dedicated physical form table is generated at publish,
@@ -301,6 +307,26 @@ func ErrBindingTableMissing(table string) result.Error {
 	return result.Err(
 		i18n.T("approval_binding_table_missing", map[string]any{"table": table}),
 		result.WithCode(ErrCodeBindingSchemaInvalid),
+	)
+}
+
+// ErrFlowCodeMismatch rejects a flow of a single-flow kind whose code is not
+// the one the kind declares (BusinessKindDescriptor.FlowCode): business code
+// starts the kind by that code, so a flow under another one is never reached.
+func ErrFlowCodeMismatch(kind BusinessKind, code string) result.Error {
+	return result.Err(
+		i18n.T("approval_flow_code_mismatch", map[string]any{"kind": kind, "code": code}),
+		result.WithCode(ErrCodeFlowCodeMismatch),
+	)
+}
+
+// ErrFlowCodeReserved rejects a flow taking a code a single-flow kind declares
+// when the flow is not of that kind: business code starting the kind would
+// reach it instead of a flow its handler serves.
+func ErrFlowCodeReserved(code string, kind BusinessKind) result.Error {
+	return result.Err(
+		i18n.T("approval_flow_code_reserved", map[string]any{"code": code, "kind": kind}),
+		result.WithCode(ErrCodeFlowCodeReserved),
 	)
 }
 

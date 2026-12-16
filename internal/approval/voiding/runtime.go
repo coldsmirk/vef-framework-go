@@ -5,6 +5,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/event"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/binding"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/engine"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/service"
@@ -24,7 +25,15 @@ type Runtime struct {
 func NewRuntime(hosts []approval.BusinessHandler, defs *service.FlowDefinitionService, projector engine.InstanceProjector, hooks []approval.InstanceLifecycleHook, bus event.Bus) (Runtime, error) {
 	request := &RequestHandler{}
 
-	registry, err := business.NewRegistry(hosts, defs.ValidateFormFields, request)
+	registry, err := business.NewRegistry(hosts, func(d approval.BusinessKindDescriptor) error {
+		if err := defs.ValidateFormFields(d.FormFields); err != nil {
+			return err
+		}
+
+		_, err := binding.NormalizeConfig(d.Binding)
+
+		return err
+	}, request)
 	if err != nil {
 		return Runtime{}, err
 	}

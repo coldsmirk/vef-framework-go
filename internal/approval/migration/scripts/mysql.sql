@@ -47,7 +47,6 @@ CREATE TABLE IF NOT EXISTS apv_flow (
     business_kind VARCHAR(64) COMMENT 'Business Kind',
     void_policy VARCHAR(16) NOT NULL DEFAULT 'disabled',
     void_flow_code VARCHAR(64),
-    business_binding JSON COMMENT 'Business Binding',
     -- Permission config
     admin_user_ids JSON NOT NULL DEFAULT (JSON_ARRAY()) COMMENT 'Admins',
     is_all_initiation_allowed BOOLEAN NOT NULL DEFAULT true COMMENT 'Open Start',

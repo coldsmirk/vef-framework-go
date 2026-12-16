@@ -41,21 +41,21 @@ const (
 
 // BusinessRefResolver turns the opaque Instance.BusinessRef into the record
 // key the engine-owned write-back matches against. The returned key must name
-// exactly the flow's configured BusinessBinding.KeyColumns. The default
-// resolver treats a single-column ref verbatim and decodes a multi-column ref
-// from a JSON object. Hosts with another ref shape register a custom resolver.
+// exactly the binding's KeyColumns. The default resolver treats a
+// single-column ref verbatim and decodes a multi-column ref from a JSON
+// object. Hosts with another ref shape register a custom resolver.
 //
 // Hosts register an implementation via vef.SupplyBusinessRefResolver.
 type BusinessRefResolver interface {
-	// ResolveRecordKey extracts the configured business record key from the
-	// instance's BusinessRef, which is never blank here. The instance carries
-	// the tenant it runs in and the applicant, so a resolver can scope the key
-	// to that tenant — a shared flow's binding serves every tenant, and its
-	// Flow.TenantID is the owning tenant, not the instance's — and refuse a
-	// reference the applicant may not bind; the ref may come straight from the
-	// client. Returning an error fails the start, ErrInvalidBusinessRef for a
-	// malformed reference.
-	ResolveRecordKey(ctx context.Context, flow *Flow, instance *Instance) (BusinessRecordKey, error)
+	// ResolveRecordKey extracts the business record key from the instance's
+	// BusinessRef, which is never blank here. binding is the instance's
+	// version's frozen binding, already normalized. The instance carries its
+	// kind, the tenant it runs in and the applicant, so a resolver can scope
+	// the key to that tenant — a shared flow serves every tenant — and refuse
+	// a reference the applicant may not bind; the ref may come straight from
+	// the client. Returning an error fails the start, ErrInvalidBusinessRef
+	// for a malformed reference.
+	ResolveRecordKey(ctx context.Context, binding *BusinessBindingConfig, instance *Instance) (BusinessRecordKey, error)
 }
 
 // BindingTrigger identifies the lifecycle moment associated with a failed

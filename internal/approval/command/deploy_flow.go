@@ -49,52 +49,53 @@ type ccProvider interface {
 
 // DeployFlowHandler handles the DeployFlowCmd command.
 type DeployFlowHandler struct {
-	business   *business.Registry
-	db         orm.DB
-	flowDefSvc *service.FlowDefinitionService
-	formParser approval.FormSchemaParser
-	projector  *storage.Projector
+	business         *business.Registry
+	db               orm.DB
+	flowDefSvc       *service.FlowDefinitionService
+	formParser       approval.FormSchemaParser
+	projector        *storage.Projector
+	bindingValidator *binding.ConfigValidator
 }
 
 // NewDeployFlowHandler creates a new DeployFlowHandler. projector checks a
-// table-storage version's conversion rules against the published version.
+// table-storage version's conversion rules against the published version;
+// bindingValidator checks a kind's declared binding against the schema.
 func NewDeployFlowHandler(
 	db orm.DB,
 	flowDefSvc *service.FlowDefinitionService,
 	formParser approval.FormSchemaParser,
 	registry *business.Registry,
 	projector *storage.Projector,
+	bindingValidator *binding.ConfigValidator,
 ) *DeployFlowHandler {
-	return &DeployFlowHandler{business: registry, db: db, flowDefSvc: flowDefSvc, formParser: formParser, projector: projector}
+	return &DeployFlowHandler{
+		business: registry, db: db, flowDefSvc: flowDefSvc, formParser: formParser,
+		projector: projector, bindingValidator: bindingValidator,
+	}
 }
 
 // loadDeployFlow loads the flow a deploy targets, locking its row for the rest
 // of the transaction so concurrent deploys of one flow number their versions
 // one after the other.
-func loadDeployFlow(ctx context.Context, db orm.DB, flowID string) (approval.Flow, *approval.BusinessBindingConfig, error) {
+func loadDeployFlow(ctx context.Context, db orm.DB, flowID string) (approval.Flow, error) {
 	flow := approval.Flow{
 		ID: flowID,
 	}
 
 	if err := db.NewSelect().
 		Model(&flow).
-		Select("code", "name", "instance_title_template", "business_kind", "business_binding").
+		Select("code", "name", "instance_title_template", "business_kind").
 		WherePK().
 		ForUpdate().
 		Scan(ctx); err != nil {
 		if result.IsRecordNotFound(err) {
-			return approval.Flow{}, nil, approval.ErrFlowNotFound
+			return approval.Flow{}, approval.ErrFlowNotFound
 		}
 
-		return approval.Flow{}, nil, fmt.Errorf("load flow: %w", err)
+		return approval.Flow{}, fmt.Errorf("load flow: %w", err)
 	}
 
-	businessBinding, err := binding.NormalizeConfig(flow.BusinessBinding)
-	if err != nil {
-		return approval.Flow{}, nil, fmt.Errorf("normalize business binding snapshot: %w", err)
-	}
-
-	return flow, businessBinding, nil
+	return flow, nil
 }
 
 // nextVersionNumber numbers a new deployment after every version the flow
@@ -118,11 +119,13 @@ func nextVersionNumber(ctx context.Context, db orm.DB, flowID string) (int, erro
 }
 
 // deployment is what validating a deploy yields: the parsed node data that
-// deploy persists verbatim, the form fields derived from the schema, and the
-// resolved storage mode.
+// deploy persists verbatim, the form fields derived from the schema or
+// declared by the kind, the kind's binding to freeze, and the resolved
+// storage mode.
 type deployment struct {
 	nodeData    map[string]approval.NodeData
 	fields      []approval.FormFieldDefinition
+	binding     *approval.BusinessBindingConfig
 	storageMode approval.StorageMode
 }
 
@@ -134,9 +137,20 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFlowDesign, err)
 	}
 
-	// Derive the flat field list from the host-owned designer document; the
-	// schema itself stays opaque and is persisted verbatim below.
-	var fields []approval.FormFieldDefinition
+	// A flow saved before its kind declared a code, or before codes were
+	// checked, must not gain a version business code can never start.
+	if err := h.business.CheckFlowIdentity(flow.Code, flow.BusinessKind); err != nil {
+		return nil, err
+	}
+
+	// A business flow takes its fields and binding from the kind's declaration;
+	// a form flow derives its fields from the host-owned designer document,
+	// whose schema stays opaque and is persisted verbatim below.
+	var (
+		fields          []approval.FormFieldDefinition
+		businessBinding *approval.BusinessBindingConfig
+	)
+
 	if flow.BusinessKind != nil {
 		handler, err := h.business.Require(*flow.BusinessKind)
 		if err != nil {
@@ -162,12 +176,13 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 			}
 		}
 
-		fields = handler.Describe().FormFields
-	} else {
-		if flow.BusinessBinding != nil {
-			return nil, approval.ErrBusinessKindRequired
-		}
+		descriptor := handler.Describe()
+		fields = descriptor.FormFields
 
+		if businessBinding, err = h.declaredBinding(ctx, descriptor.Binding); err != nil {
+			return nil, err
+		}
+	} else {
 		fields, err = service.DeriveFormFields(ctx, h.formParser, cmd.FormSchema)
 		if err != nil {
 			return nil, err
@@ -217,7 +232,23 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 		}
 	}
 
-	return &deployment{nodeData: parsedNodeData, fields: fields, storageMode: storageMode}, nil
+	return &deployment{nodeData: parsedNodeData, fields: fields, binding: businessBinding, storageMode: storageMode}, nil
+}
+
+// declaredBinding normalizes a kind's declared binding — the registry already
+// refused one that cannot normalize — and checks it against the live schema,
+// which may have changed since boot.
+func (h *DeployFlowHandler) declaredBinding(ctx context.Context, declared *approval.BusinessBindingConfig) (*approval.BusinessBindingConfig, error) {
+	normalized, err := binding.NormalizeConfig(declared)
+	if err != nil || normalized == nil {
+		return normalized, err
+	}
+
+	if err := h.bindingValidator.ValidateSchema(ctx, normalized); err != nil {
+		return nil, err
+	}
+
+	return normalized, nil
 }
 
 // formMigration checks a table-storage version's conversion rules against the
@@ -253,7 +284,7 @@ func (h *DeployFlowHandler) formMigration(
 func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*approval.FlowVersion, error) {
 	db := contextx.DB(ctx, h.db)
 
-	flow, businessBinding, err := loadDeployFlow(ctx, db, cmd.FlowID)
+	flow, err := loadDeployFlow(ctx, db, cmd.FlowID)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +315,7 @@ func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*app
 		FlowSchema:      &cmd.FlowDefinition,
 		FormSchema:      cmd.FormSchema,
 		FormFields:      fields,
-		BusinessBinding: businessBinding,
+		BusinessBinding: planned.binding,
 		BusinessKind:    flow.BusinessKind,
 		FormMigration:   migration,
 	}

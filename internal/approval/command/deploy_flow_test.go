@@ -65,7 +65,7 @@ func (s *DeployFlowTestSuite) SetupSuite() {
 	s.Require().NoError(err, "Should insert test flow")
 
 	s.flowID = flow.ID
-	s.handler = command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{}), nil)
+	s.handler = command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{}), nil, newTestBindingValidator())
 }
 
 func (s *DeployFlowTestSuite) TearDownTest() {
@@ -141,58 +141,96 @@ func (s *DeployFlowTestSuite) TestDeploySuccess() {
 	s.Assert().Len(edges, 1, "Should insert one edge")
 }
 
-func (s *DeployFlowTestSuite) TestDeploySnapshotsBusinessBinding() {
-	instanceIDColumn := "apv_instance_id"
-	bindingConfig := &approval.BusinessBindingConfig{
-		TableName:        "biz_deploy_order",
-		KeyColumns:       []string{" order_no ", "tenant_id"},
-		StatusColumn:     "approval_status",
-		InstanceIDColumn: &instanceIDColumn,
-		StatusMapping: map[approval.InstanceStatus]string{
-			approval.InstanceRunning: "  in_review  ",
+// TestDeployFreezesDeclaredBinding pins where a version's binding comes from:
+// the kind's declaration, normalized and checked against the schema at
+// deploy, then frozen so a later change to the declaration leaves the version
+// — and every instance running on it — as it was.
+func (s *DeployFlowTestSuite) TestDeployFreezesDeclaredBinding() {
+	stub := &StubBusinessHandler{descriptor: approval.BusinessKindDescriptor{
+		Kind:  "order",
+		Label: "Order",
+		Binding: &approval.BusinessBindingConfig{
+			TableName:        "biz_deploy_order",
+			KeyColumns:       []string{" order_no ", "tenant_id"},
+			StatusColumn:     "approval_status",
+			InstanceIDColumn: new("apv_instance_id"),
+			StatusMapping:    map[approval.InstanceStatus]string{approval.InstanceRunning: "  in_review  "},
 		},
-	}
-	flow := &approval.Flow{BusinessKind: new(approval.BusinessKind("order")), BusinessBinding: bindingConfig}
-	flow.ID = s.flowID
-	_, err := s.db.NewUpdate().Model(flow).Select("business_kind", "business_binding").WherePK().Exec(s.ctx)
+	}}
+	handler := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(stub), nil, newTestBindingValidator())
 
-	s.Require().NoError(err, "Should configure the mutable flow binding before deploy")
+	_, err := s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", "order").
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
+	s.Require().NoError(err, "Should make the flow a business flow")
+
 	defer func() {
-		_, _ = s.db.NewUpdate().Model((*approval.Flow)(nil)).
-			Set("business_kind", nil).
-			Set("business_binding", nil).
+		_, _ = s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", nil).
 			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
 	}()
 
-	version, err := s.handler.Handle(s.ctx, command.DeployFlowCmd{
-		FlowID:         s.flowID,
-		FlowDefinition: simpleFlowDef(),
-	})
-	s.Require().NoError(err, "Deploy should snapshot a complete business binding")
-	s.Require().NotNil(version.BusinessBinding, "Deployed version should carry its binding snapshot")
+	version, err := handler.Handle(s.ctx, command.DeployFlowCmd{FlowID: s.flowID, FlowDefinition: simpleFlowDef()})
+	s.Require().NoError(err, "Deploy should freeze the kind's binding")
+	s.Require().NotNil(version.BusinessBinding, "Deployed version should carry the declared binding")
 	s.Assert().Equal([]string{"order_no", "tenant_id"}, version.BusinessBinding.KeyColumns,
-		"Deployed binding snapshot should use normalized key order")
+		"Frozen binding should use normalized key order")
 	s.Assert().Equal("in_review", version.BusinessBinding.StatusMapping[approval.InstanceRunning],
-		"Deployed binding snapshot should use normalized status mapping")
+		"Frozen binding should use the normalized status mapping")
 
-	replacement := &approval.BusinessBindingConfig{
+	stub.descriptor.Binding = &approval.BusinessBindingConfig{
 		TableName:        "biz_replacement_order",
 		KeyColumns:       []string{"id"},
-		StatusColumn:     "state",
-		InstanceIDColumn: &instanceIDColumn,
+		StatusColumn:     "approval_status",
+		InstanceIDColumn: new("apv_instance_id"),
 	}
-	_, err = s.db.NewUpdate().Model((*approval.Flow)(nil)).
-		Set("business_binding", replacement).
-		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
-	s.Require().NoError(err, "Should edit the mutable flow after deploy")
 
 	reloaded := new(approval.FlowVersion)
 	reloaded.ID = version.ID
-	s.Require().NoError(s.db.NewSelect().Model(reloaded).WherePK().Scan(s.ctx),
-		"Should reload the deployed version snapshot")
-	s.Require().NotNil(reloaded.BusinessBinding, "Persisted version should retain its binding snapshot")
+	s.Require().NoError(s.db.NewSelect().Model(reloaded).WherePK().Scan(s.ctx), "Should reload the deployed version")
+	s.Require().NotNil(reloaded.BusinessBinding, "Persisted version should retain its binding")
 	s.Assert().Equal("biz_deploy_order", reloaded.BusinessBinding.TableName,
-		"Mutable flow edits should not rewrite an existing version snapshot")
+		"A changed declaration must not rewrite a deployed version")
+
+	s.Run("RejectsBindingTheSchemaLacks", func() {
+		stub.descriptor.Binding = &approval.BusinessBindingConfig{
+			TableName:        "biz_deploy_order",
+			KeyColumns:       []string{"id"},
+			StatusColumn:     "state",
+			InstanceIDColumn: new("apv_instance_id"),
+		}
+		_, err := handler.Handle(s.ctx, command.DeployFlowCmd{FlowID: s.flowID, FlowDefinition: simpleFlowDef()})
+		s.Assert().ErrorIs(err, approval.ErrBindingColumnMissing("state"), "Deploy checks the declaration against the live schema")
+	})
+
+	s.Run("FormFlowFreezesNoBinding", func() {
+		_, err := s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", nil).
+			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
+		s.Require().NoError(err, "Should make the flow a form flow")
+
+		version, err := handler.Handle(s.ctx, command.DeployFlowCmd{FlowID: s.flowID, FlowDefinition: simpleFlowDef()})
+		s.Require().NoError(err, "A form flow deploys")
+		s.Assert().Nil(version.BusinessBinding, "A form flow writes nothing back")
+	})
+}
+
+// TestDeployRejectsBrokenIdentity pins that a flow whose code its kind does not
+// allow — saved before the kind declared one — gains no new version.
+func (s *DeployFlowTestSuite) TestDeployRejectsBrokenIdentity() {
+	leave := approval.BusinessKind("leave")
+	handler := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{
+		descriptor: approval.BusinessKindDescriptor{Kind: leave, Label: "Leave", FlowCode: "leave_approval"},
+	}), nil, newTestBindingValidator())
+
+	defer func() {
+		_, _ = s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", nil).
+			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
+	}()
+
+	_, err := s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", string(leave)).
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)
+	s.Require().NoError(err, "Should give the flow a single-flow kind under another code")
+
+	_, err = handler.Handle(s.ctx, command.DeployFlowCmd{FlowID: s.flowID, FlowDefinition: simpleFlowDef()})
+	s.Assert().ErrorIs(err, approval.ErrFlowCodeMismatch(leave, "leave_approval"), "Business code could never start such a version")
 }
 
 func (s *DeployFlowTestSuite) TestDeployWithDescription() {
@@ -596,7 +634,7 @@ func (s *DeployFlowTestSuite) TestDeployParserErrorAbortsDeploy() {
 // form-design sentinel so it surfaces as an invalid-form-design outcome rather
 // than a raw 500.
 func (s *DeployFlowTestSuite) TestDeployHostParserBareErrorWrapsAsInvalidFormDesign() {
-	handler := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), new(BoomFormParser), nil, nil)
+	handler := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), new(BoomFormParser), nil, nil, newTestBindingValidator())
 
 	_, err := handler.Handle(s.ctx, command.DeployFlowCmd{
 		FlowID:         s.flowID,
@@ -688,7 +726,7 @@ func (s *DeployFlowTestSuite) TestDeployNumbersAfterEveryVersion() {
 
 func (s *DeployFlowTestSuite) TestBusinessCatalog() {
 	descriptor := approval.BusinessKindDescriptor{Kind: "order", Label: "Order", FormFields: []approval.FormFieldDefinition{{Key: "reason", Kind: approval.FieldInput, Label: "Reason"}}}
-	h := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{descriptor: descriptor}), nil)
+	h := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), testRegistry(StubBusinessHandler{descriptor: descriptor}), nil, newTestBindingValidator())
 	flow := &approval.Flow{ID: s.flowID, BusinessKind: &descriptor.Kind, InstanceTitleTemplate: "{{.formData.reason}}"}
 	_, err := s.db.NewUpdate().Model(flow).Select("business_kind", "instance_title_template").WherePK().Exec(s.ctx)
 

@@ -57,7 +57,7 @@ func (s *CreateFlowTestSuite) SetupSuite() {
 	s.Require().NoError(err, "Should insert test category")
 
 	s.categoryIDs = map[string]string{approval.DefaultTenantID: category.ID}
-	s.handler = command.NewCreateFlowHandler(s.db, newTestBindingValidator(), mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), nil)
+	s.handler = command.NewCreateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), nil)
 }
 
 func (s *CreateFlowTestSuite) TearDownSuite() {
@@ -292,124 +292,57 @@ func (s *CreateFlowTestSuite) TestCreateFlowWithInitiators() {
 	s.Assert().Equal([]string{"user-1", "user-2"}, initiators[1].IDs, "Should set second initiator IDs")
 }
 
-func (s *CreateFlowTestSuite) TestCreateFlowBusinessBindingComplete() {
-	table := "t_leave"
-	pk := "id"
-	status := "approval_status"
-	instanceCol := "apv_instance_id"
-
-	result, err := s.handler.Handle(s.ctx, command.CreateFlowCmd{
-		IsAllInitiationAllowed: true,
-		TenantID:               "tenant-binding",
-		Code:                   "business-complete",
-		Name:                   "Business Bound",
-		CategoryID:             s.categoryOf("tenant-binding"),
-		BusinessKind:           new(approval.BusinessKind("order")),
-		BusinessBinding: &approval.BusinessBindingConfig{
-			TableName:        table,
-			KeyColumns:       []string{pk},
-			StatusColumn:     status,
-			InstanceIDColumn: &instanceCol,
-		},
-		InstanceTitleTemplate: "Title",
-	})
-	s.Require().NoError(err, "A complete business binding should be accepted")
-	s.Assert().Equal(new(approval.BusinessKind("order")), result.BusinessKind)
-	s.Require().NotNil(result.BusinessBinding)
-	s.Assert().Equal("t_leave", result.BusinessBinding.TableName)
-}
-
-func (s *CreateFlowTestSuite) TestCreateFlowBusinessBindingIncomplete() {
-	pk := "id"
-	status := "approval_status"
-
-	// Business mode with a missing table must be rejected, not silently saved
-	// (it would no-op the status write-back on the first completed instance).
-	_, err := s.handler.Handle(s.ctx, command.CreateFlowCmd{
-		IsAllInitiationAllowed: true,
-		TenantID:               "tenant-binding-bad",
-		Code:                   "business-incomplete",
-		Name:                   "Half Bound",
-		CategoryID:             s.categoryOf("tenant-binding-bad"),
-		BusinessKind:           new(approval.BusinessKind("order")),
-		BusinessBinding: &approval.BusinessBindingConfig{
-			KeyColumns:   []string{pk},
-			StatusColumn: status,
-		},
-		InstanceTitleTemplate: "Title",
-	})
-	s.Require().Error(err, "An incomplete business binding should be rejected")
-	s.Assert().ErrorIs(err, approval.ErrBindingIncomplete)
-}
-
-func (s *CreateFlowTestSuite) TestCreateFlowLinkageColumns() {
-	table := "t_leave"
-	pk := "id"
-	status := "approval_status"
-	instanceCol := "apv_instance_id"
-
-	linkageCmd := func(code string) command.CreateFlowCmd {
+// TestCreateFlowCode pins how a flow gets its code: a single-flow kind's flow
+// takes the code the kind declares, and that code belongs to the kind alone.
+func (s *CreateFlowTestSuite) TestCreateFlowCode() {
+	leave := approval.BusinessKind("leave")
+	handler := command.NewCreateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{
+		descriptor: approval.BusinessKindDescriptor{Kind: leave, Label: "Leave", FlowCode: "leave_approval"},
+	}), nil)
+	cmd := func(tenant, code string, kind *approval.BusinessKind) command.CreateFlowCmd {
 		return command.CreateFlowCmd{
 			IsAllInitiationAllowed: true,
-			TenantID:               "tenant-linkage",
+			TenantID:               tenant,
 			Code:                   code,
-			Name:                   "Linkage Bound",
-			CategoryID:             s.categoryOf("tenant-linkage"),
-			BusinessKind:           new(approval.BusinessKind("order")),
-			BusinessBinding: &approval.BusinessBindingConfig{
-				TableName:        table,
-				KeyColumns:       []string{pk},
-				StatusColumn:     status,
-				InstanceIDColumn: &instanceCol,
-			},
-			InstanceTitleTemplate: "Title",
+			Name:                   "Leave",
+			CategoryID:             s.categoryOf(tenant),
+			BusinessKind:           kind,
+			InstanceTitleTemplate:  "Title",
 		}
 	}
 
-	s.Run("PersistsOptionalColumns", func() {
-		instanceCol, startedCol, finishedCol := "apv_instance_id", "apv_started_at", "apv_finished_at"
-
-		cmd := linkageCmd("linkage-full")
-		cmd.BusinessBinding.InstanceIDColumn = &instanceCol
-		cmd.BusinessBinding.StartedAtColumn = &startedCol
-		cmd.BusinessBinding.FinishedAtColumn = &finishedCol
-
-		result, err := s.handler.Handle(s.ctx, cmd)
-		s.Require().NoError(err, "Optional linkage columns should be accepted")
-
-		var flow approval.Flow
-
-		flow.ID = result.ID
-		s.Require().NoError(s.db.NewSelect().Model(&flow).WherePK().Scan(s.ctx), "Should reload the created flow")
-		s.Require().NotNil(flow.BusinessBinding, "business_binding should persist")
-		s.Require().NotNil(flow.BusinessBinding.InstanceIDColumn, "instanceIdColumn should persist")
-		s.Assert().Equal("apv_instance_id", *flow.BusinessBinding.InstanceIDColumn, "Instance-id column should round-trip")
-		s.Require().NotNil(flow.BusinessBinding.StartedAtColumn, "startedAtColumn should persist")
-		s.Assert().Equal("apv_started_at", *flow.BusinessBinding.StartedAtColumn, "Started-at column should round-trip")
-		s.Require().NotNil(flow.BusinessBinding.FinishedAtColumn, "finishedAtColumn should persist")
-		s.Assert().Equal("apv_finished_at", *flow.BusinessBinding.FinishedAtColumn, "Finished-at column should round-trip")
+	s.Run("SingleFlowKindTakesDeclaredCode", func() {
+		flow, err := handler.Handle(s.ctx, cmd("tenant-code-derived", "", &leave))
+		s.Require().NoError(err, "A single-flow kind's flow needs no code of its own")
+		s.Assert().Equal("leave_approval", flow.Code, "The flow should take the kind's declared code")
 	})
 
-	s.Run("RejectsUnsafeOptionalIdentifier", func() {
-		unsafe := "col; DROP TABLE x"
-
-		cmd := linkageCmd("linkage-unsafe")
-		cmd.BusinessBinding.InstanceIDColumn = &unsafe
-
-		_, err := s.handler.Handle(s.ctx, cmd)
-		s.Require().Error(err, "An unsafe optional identifier must be rejected")
-		s.Assert().ErrorIs(err, approval.ErrInvalidBusinessIdentifier, "Optional columns share the SQL-identifier whitelist")
+	s.Run("SingleFlowKindAcceptsItsCode", func() {
+		flow, err := handler.Handle(s.ctx, cmd("tenant-code-repeated", "leave_approval", &leave))
+		s.Require().NoError(err, "Repeating the declared code is accepted")
+		s.Assert().Equal("leave_approval", flow.Code, "The flow should keep the declared code")
 	})
 
-	s.Run("RejectsDuplicateWriteColumns", func() {
-		duplicate := status
+	s.Run("SingleFlowKindRejectsOtherCode", func() {
+		_, err := handler.Handle(s.ctx, cmd("tenant-code-other", "my_leave", &leave))
+		s.Assert().ErrorIs(err, approval.ErrFlowCodeMismatch(leave, "leave_approval"), "Business code starts the kind by its declared code only")
+	})
 
-		cmd := linkageCmd("linkage-duplicate")
-		cmd.BusinessBinding.FinishedAtColumn = &duplicate
+	s.Run("DeclaredCodeIsReserved", func() {
+		_, err := handler.Handle(s.ctx, cmd("tenant-code-reserved", "leave_approval", nil))
+		s.Assert().ErrorIs(err, approval.ErrFlowCodeReserved("leave_approval", leave), "A form flow must not take a kind's code")
+	})
 
-		_, err := s.handler.Handle(s.ctx, cmd)
-		s.Require().Error(err, "Two binding fields naming the same column must be rejected")
-		s.Assert().ErrorIs(err, approval.ErrBindingColumnsConflict, "Duplicate write columns would render SET col = ?, col = ?")
+	s.Run("RequiresCodeWhenKindDeclaresNone", func() {
+		for _, code := range []string{"", "  "} {
+			_, err := handler.Handle(s.ctx, cmd("tenant-code-missing", code, nil))
+			s.Assert().ErrorIs(err, approval.ErrFlowCodeRequired, "A form flow needs a code: %q", code)
+		}
+	})
+
+	s.Run("RejectsUnknownKind", func() {
+		_, err := handler.Handle(s.ctx, cmd("tenant-code-unknown", "x", new(approval.BusinessKind("unknown"))))
+		s.Assert().ErrorIs(err, approval.ErrBusinessKindNotRegistered, "A flow cannot serve an unregistered kind")
 	})
 }
 
