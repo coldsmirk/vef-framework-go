@@ -30,7 +30,12 @@ type SecurityConfig struct {
 	TokenExpires     time.Duration `config:"token_expires"`
 	RefreshNotBefore time.Duration `config:"refresh_not_before"`
 	LoginRateLimit   int           `config:"login_rate_limit"`
-	RefreshRateLimit int           `config:"refresh_rate_limit"`
+	// RefreshRateLimit bounds token refreshes per client address and
+	// vef.api.rate_limit period; zero applies vef.api.rate_limit itself. A
+	// refresh is anonymous, so everyone behind one address shares the budget,
+	// and a refused refresh ends the client's session: keep it well above the
+	// number of tabs and users an address may hold.
+	RefreshRateLimit int `config:"refresh_rate_limit"`
 	// IPWhitelists names the source-IP whitelists served by the framework's
 	// default security.IPWhitelistLoader; the built-in "ip" auth strategy
 	// resolves api.IPAuth(name) against them, and the no-arg api.IPAuth()

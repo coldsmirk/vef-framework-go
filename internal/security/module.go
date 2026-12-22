@@ -29,10 +29,6 @@ var Module = fx.Module(
 			cfg.LoginRateLimit = 6
 		}
 
-		if cfg.RefreshRateLimit <= 0 {
-			cfg.RefreshRateLimit = 1
-		}
-
 		return cfg
 	}),
 	fx.Decorate(

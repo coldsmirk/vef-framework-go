@@ -56,6 +56,7 @@ go run ./cmd/vef-lint ./...    # Repo-specific analyzers (auto-fix: -fix)
 ## Request Lifecycle (`/api`)
 
 Request parsing → Authentication (JWT/signature/IP/password) → Context enrichment (DB, logger, principal) → Authorization (`RequiredPermission`) → Rate limiting (default `vef.api.rate_limit`: 100 req/5min, keyed per operation × client, counted per node; per-endpoint override via `OperationSpec.RateLimit`) → Handler dispatch (30s timeout).
+The anonymous `security/auth` operations are keyed by client address alone. `login` and `resolve_challenge` guess a credential and default to 6 (`vef.security.login_rate_limit`). `refresh` presents a signed token nobody can guess, so it follows `vef.api.rate_limit` unless `vef.security.refresh_rate_limit` is set: everyone behind one proxy or NAT address, and every tab of one browser, shares that budget, and a refused refresh logs the client out (`TestRefreshRateLimitFlow`).
 RPC uses `POST /api`; REST routes are mounted under `/api/<resource>`.
 
 ## Data Access
