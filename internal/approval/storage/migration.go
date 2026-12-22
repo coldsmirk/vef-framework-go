@@ -190,7 +190,9 @@ func planDesign(
 		byKey[r.Key] = r
 	}
 
-	d := differ{rules: byKey, targets: map[string]ColumnShape{}, consumed: map[string]struct{}{}}
+	// An unchanged design reports an empty list: the preview endpoint sends
+	// the changes as they are, and a nil slice would reach clients as null.
+	d := differ{rules: byKey, targets: map[string]ColumnShape{}, consumed: map[string]struct{}{}, changes: []Change{}}
 	if base != nil {
 		d.base = indexFields(base.FormFields)
 	}

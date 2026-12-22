@@ -42,7 +42,7 @@ func TestPlanDesign(t *testing.T) {
 
 		plan, err := planDesign(engine, baseVersion(textField("a")), []approval.FormFieldDefinition{relabeled}, nil)
 		require.NoError(t, err, "Relabeling needs no rule")
-		assert.Empty(t, plan.changes, "A relabeled field is no change")
+		assert.Equal(t, []Change{}, plan.changes, "A relabeled field is no change, reported as an empty list rather than nil")
 	})
 
 	t.Run("AddedAndRemoved", func(t *testing.T) {

@@ -440,6 +440,35 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 	s.EqualValues(0, s.ReadDataAsMap(res.Data)["instanceCount"], "A flow without instances rebuilds empty tables")
 }
 
+// TestPreviewStorageSwitch covers moving a published JSON-storage flow to
+// table storage with its form untouched: the preview has nothing to report,
+// and says so with empty lists, which clients iterate without a null check.
+func (s *FlowResourceTestSuite) TestPreviewStorageSwitch() {
+	schema := json.RawMessage(`{"version":2,"presentations":{"pc":{"children":[` +
+		`{"id":"F1","type":"textarea","key":"reason","label":"Reason"}]}}}`)
+
+	flowID := s.createFlow("test-flow-storage-switch", "Storage Switch")
+
+	res := s.rpc("deploy", map[string]any{
+		"flowId":         flowID,
+		"storageMode":    "json",
+		"flowDefinition": toMap(simpleFlowDef()),
+		"formSchema":     schema,
+	})
+	s.Require().True(res.IsOk(), "Should deploy a JSON version: %s", res.Message)
+	versionID := s.ReadDataAsMap(res.Data)["id"]
+
+	res = s.rpc("publish_version", map[string]any{"versionId": versionID})
+	s.Require().True(res.IsOk(), "Should publish the JSON version: %s", res.Message)
+
+	res = s.rpc("preview_form_migration", map[string]any{"flowId": flowID, "formSchema": schema})
+	s.Require().True(res.IsOk(), "Should preview the switch: %s", res.Message)
+	preview := s.ReadDataAsMap(res.Data)
+	s.Equal(versionID, preview["baseVersionId"], "The preview is against the published JSON version")
+	s.Equal([]any{}, preview["changes"], "An untouched form reports an empty change list, not null")
+	s.Equal([]any{}, preview["failures"], "Nothing fails to convert, reported as an empty list, not null")
+}
+
 // TestDeployPreservesLargeIntegerInFormSchema is the end-to-end proof of the
 // number-preserving request binding (api.Params.UnmarshalJSON with UseNumber +
 // mapx hooks): a deploy whose formSchema carries an integer beyond 2^53 must

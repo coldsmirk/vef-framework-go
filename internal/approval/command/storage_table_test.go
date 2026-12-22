@@ -551,6 +551,19 @@ func (s *StorageTableTestSuite) TestSwitchToJSONDropsTables() {
 	s.Require().NoError(s.projector.SaveTableName(s.ctx, s.db, flow.ID, "tojson_again"), "The name is free again once the tables are gone")
 }
 
+func (s *StorageTableTestSuite) TestSwitchToTableFillsTables() {
+	flow := s.mustCreateFlow("tbl-from-json", "")
+	s.release(flow.ID, approval.StorageJSON, s.reasonSchema())
+
+	instance := s.start("tbl-from-json", map[string]any{"reason": "before", "amount": "1"})
+
+	s.Require().NoError(s.projector.SaveTableName(s.ctx, s.db, flow.ID, "fromjson"), "Should name the table of a JSON flow")
+	versionID := s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+
+	s.Equal(&versionID, s.formStorage(flow.ID).VersionID, "The new version is mirrored")
+	s.Equal(new("before"), s.text("apv_form_fromjson", "reason", instance.ID), "An instance started under JSON storage gets its row")
+}
+
 func (s *StorageTableTestSuite) TestStaleFlagResumesReprojection() {
 	flow := s.mustCreateFlow("tbl-stale", "stale")
 	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
