@@ -42,16 +42,22 @@ func TestTableNames(t *testing.T) {
 			"A child table joins the sanitized field key with the separator")
 	})
 
-	t.Run("LongestNamesFitTheIdentifierBound", func(t *testing.T) {
-		name := childTableName(strings.Repeat("a", tableNameMaxLen), strings.Repeat("b", 100))
-		assert.Len(t, name, identifierMaxLen, "The longest storage name with a long field key fills the bound exactly")
-		assert.NoError(t, approval.ValidateBusinessIdentifier(name), "The truncated name must be a safe identifier")
+	t.Run("FieldSegmentTakesWhatTheNameLeaves", func(t *testing.T) {
+		// Up to 24 characters the segment keeps the 28 it always had, so the
+		// tables existing flows have keep their names.
+		for length, room := range map[int]int{1: 28, 24: 28, 25: 27, 28: 24, tableNameMaxLen: 20} {
+			name := childTableName(strings.Repeat("a", length), strings.Repeat("b", 100))
+			assert.Equal(t, physicalTablePrefix+strings.Repeat("a", length)+childSeparator+strings.Repeat("b", room), name,
+				"A name of %d characters leaves a field segment %d", length, room)
+			assert.NoError(t, approval.ValidateBusinessIdentifier(name), "The truncated name must be a safe identifier")
+		}
 	})
 
 	t.Run("TruncationDropsTrailingUnderscores", func(t *testing.T) {
-		key := strings.Repeat("b", childSuffixBudget-1) + "_tail"
-		assert.Equal(t, strings.Repeat("b", childSuffixBudget-1), childTableSuffix(key),
-			"A cut landing after an underscore must not leave it dangling")
+		for _, name := range []string{"leave", strings.Repeat("a", tableNameMaxLen)} {
+			head := strings.Repeat("b", childSuffixRoom(name)-1)
+			assert.Equal(t, head, childTableSuffix(name, head+"_tail"), "A cut landing after an underscore must not leave it dangling")
+		}
 	})
 }
 

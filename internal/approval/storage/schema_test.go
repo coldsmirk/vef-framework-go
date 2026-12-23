@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,35 +22,35 @@ func fixedGrouping(key string) *approval.FixedRowGrouping {
 
 func TestValidateTableFormSchema(t *testing.T) {
 	t.Run("AcceptsCleanFields", func(t *testing.T) {
-		assert.NoError(t, ValidateTableFormSchema([]approval.FormFieldDefinition{
+		assert.NoError(t, ValidateTableFormSchema("leave", []approval.FormFieldDefinition{
 			{Key: "reason", Kind: approval.FieldTextarea},
 			{Key: "amount", Kind: approval.FieldNumber},
 		}), "Ordinary keys should map to columns")
 	})
 
 	t.Run("AcceptsNil", func(t *testing.T) {
-		assert.NoError(t, ValidateTableFormSchema(nil), "An empty form projects into the built-in columns alone")
+		assert.NoError(t, ValidateTableFormSchema("leave", nil), "An empty form projects into the built-in columns alone")
 	})
 
 	t.Run("RejectsLeadingDigit", func(t *testing.T) {
-		err := ValidateTableFormSchema([]approval.FormFieldDefinition{{Key: "123abc", Kind: approval.FieldInput}})
+		err := ValidateTableFormSchema("leave", []approval.FormFieldDefinition{{Key: "123abc", Kind: approval.FieldInput}})
 		assert.ErrorIs(t, err, ErrInvalidGeneratedIdentifier, "A key starting with a digit is no identifier")
 	})
 
 	t.Run("RejectsEmptySanitizedKey", func(t *testing.T) {
-		err := ValidateTableFormSchema([]approval.FormFieldDefinition{{Key: "   ", Kind: approval.FieldInput}})
+		err := ValidateTableFormSchema("leave", []approval.FormFieldDefinition{{Key: "   ", Kind: approval.FieldInput}})
 		assert.ErrorIs(t, err, ErrInvalidGeneratedIdentifier, "A key that sanitizes to nothing has no column")
 	})
 
 	t.Run("RejectsReservedColumns", func(t *testing.T) {
 		for _, key := range []string{"id", "instance_id", "flow_version_id", "row_index", "projected_at"} {
-			err := ValidateTableFormSchema([]approval.FormFieldDefinition{{Key: key, Kind: approval.FieldInput}})
+			err := ValidateTableFormSchema("leave", []approval.FormFieldDefinition{{Key: key, Kind: approval.FieldInput}})
 			assert.ErrorIs(t, err, ErrReservedColumnName, "Key %q must not shadow a built-in column", key)
 		}
 	})
 
 	t.Run("RejectsSanitizedDuplicates", func(t *testing.T) {
-		err := ValidateTableFormSchema([]approval.FormFieldDefinition{
+		err := ValidateTableFormSchema("leave", []approval.FormFieldDefinition{
 			{Key: "a.b", Kind: approval.FieldInput},
 			{Key: "a-b", Kind: approval.FieldInput},
 		})
@@ -57,7 +58,7 @@ func TestValidateTableFormSchema(t *testing.T) {
 	})
 
 	t.Run("RejectsUnknownColumnType", func(t *testing.T) {
-		err := ValidateTableFormSchema([]approval.FormFieldDefinition{{Key: "a", Kind: approval.FieldInput, ColumnType: "blob"}})
+		err := ValidateTableFormSchema("leave", []approval.FormFieldDefinition{{Key: "a", Kind: approval.FieldInput, ColumnType: "blob"}})
 		assert.ErrorIs(t, err, ErrInvalidColumnType, "An unknown column type has no mapping")
 	})
 }
@@ -67,7 +68,7 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 		fields := []approval.FormFieldDefinition{
 			{Key: "items", Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{{Key: "row_index", Kind: approval.FieldNumber}}},
 		}
-		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrReservedColumnName, "Child columns must not shadow row_index")
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", fields), ErrReservedColumnName, "Child columns must not shadow row_index")
 	})
 
 	t.Run("RejectsTableKeysSanitizingToSameName", func(t *testing.T) {
@@ -75,7 +76,7 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 			{Key: "line items", Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{{Key: "a", Kind: approval.FieldInput}}},
 			{Key: "line-items", Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{{Key: "a", Kind: approval.FieldInput}}},
 		}
-		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrDuplicateColumnName, "Two table fields must not share a child table")
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", fields), ErrDuplicateColumnName, "Two table fields must not share a child table")
 	})
 
 	t.Run("RejectsKeysCollidingAfterTruncation", func(t *testing.T) {
@@ -84,8 +85,19 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 			{Key: long("january"), Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{{Key: "a", Kind: approval.FieldInput}}},
 			{Key: long("february"), Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{{Key: "a", Kind: approval.FieldInput}}},
 		}
-		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrDuplicateColumnName,
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", fields), ErrDuplicateColumnName,
 			"Keys colliding after suffix truncation must fail at deploy")
+	})
+
+	t.Run("TruncationFollowsTheTableName", func(t *testing.T) {
+		fields := []approval.FormFieldDefinition{
+			tableField("expense_details_line_january", textField("a")),
+			tableField("expense_details_line_february", textField("a")),
+		}
+		assert.NoError(t, ValidateTableFormSchema(strings.Repeat("n", 24), fields), "Keys differing within 28 characters keep apart")
+
+		err := ValidateTableFormSchema(strings.Repeat("n", tableNameMaxLen), fields)
+		assert.ErrorIs(t, err, ErrDuplicateColumnName, "The longest name leaves 20 characters, where the keys are the same")
 	})
 
 	t.Run("AllowsSameColumnKeyAcrossTables", func(t *testing.T) {
@@ -94,7 +106,7 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 			{Key: "a", Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{{Key: "amount", Kind: approval.FieldNumber}}},
 			{Key: "b", Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{{Key: "amount", Kind: approval.FieldNumber}}},
 		}
-		assert.NoError(t, ValidateTableFormSchema(fields), "Column pools are per table")
+		assert.NoError(t, ValidateTableFormSchema("leave", fields), "Column pools are per table")
 	})
 
 	t.Run("RejectsColumnCollidingWithItemCell", func(t *testing.T) {
@@ -103,7 +115,7 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 			FixedRows: &approval.TableFixedRows{ItemKey: "item", Single: fixedItems()},
 			Columns:   []approval.FormFieldDefinition{{Key: "item_value", Kind: approval.FieldInput}},
 		}}
-		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrDuplicateColumnName,
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", fields), ErrDuplicateColumnName,
 			"A column colliding with <itemKey>_value must be rejected")
 	})
 
@@ -113,7 +125,7 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 			FixedRows: &approval.TableFixedRows{ItemKey: "item", Grouped: fixedGrouping("group")},
 			Columns:   []approval.FormFieldDefinition{{Key: "group_label", Kind: approval.FieldInput}},
 		}}
-		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrDuplicateColumnName,
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", fields), ErrDuplicateColumnName,
 			"A column colliding with <groupKey>_label must be rejected")
 	})
 
@@ -123,7 +135,7 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 			FixedRows: &approval.TableFixedRows{ItemKey: "check_key", Grouped: fixedGrouping("Check-Key")},
 			Columns:   []approval.FormFieldDefinition{{Key: "note", Kind: approval.FieldInput}},
 		}}
-		assert.ErrorIs(t, ValidateTableFormSchema(fields), ErrDuplicateColumnName,
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", fields), ErrDuplicateColumnName,
 			"A group key sanitizing to the item key's columns must be rejected")
 	})
 
@@ -132,12 +144,12 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 			Key: "checks", Kind: approval.FieldTable,
 			FixedRows: &approval.TableFixedRows{ItemKey: "123item", Single: fixedItems()},
 		}}
-		assert.ErrorIs(t, ValidateTableFormSchema(item), ErrInvalidGeneratedIdentifier, "An unmappable item key must be rejected")
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", item), ErrInvalidGeneratedIdentifier, "An unmappable item key must be rejected")
 
 		group := []approval.FormFieldDefinition{{
 			Key: "checks", Kind: approval.FieldTable,
 			FixedRows: &approval.TableFixedRows{ItemKey: "item", Grouped: fixedGrouping("9group")},
 		}}
-		assert.ErrorIs(t, ValidateTableFormSchema(group), ErrInvalidGeneratedIdentifier, "An unmappable group key must be rejected")
+		assert.ErrorIs(t, ValidateTableFormSchema("leave", group), ErrInvalidGeneratedIdentifier, "An unmappable group key must be rejected")
 	})
 }

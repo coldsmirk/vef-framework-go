@@ -135,9 +135,9 @@ func mustChain(t *testing.T, versions ...approval.FlowVersion) *chain {
 
 	var structure []projectedField
 
-	c := &chain{position: map[string]int{}}
+	c := &chain{tableName: "leave", position: map[string]int{}}
 	for i, version := range versions {
-		structure = succeed(structure, version.FormFields, version.FormMigration)
+		structure = succeed("leave", structure, version.FormFields, version.FormMigration)
 
 		s, err := compileStep(exprlang.New(), structure, version.FormMigration)
 		require.NoError(t, err, "The step should compile")
@@ -213,14 +213,14 @@ func TestChainLayout(t *testing.T) {
 	)
 
 	t.Run("RetiredFields", func(t *testing.T) {
-		tables, err := c.layout("leave", "", layoutRetiredFields)
+		tables, err := c.layout("", layoutRetiredFields)
 		require.NoError(t, err, "Clean fields derive tables")
 		assert.Equal(t, []string{"id", "instance_id", "flow_version_id", "reason", "note", "projected_at"}, columnNames(tables[0]),
 			"A field an earlier version had keeps its column")
 	})
 
 	t.Run("ActiveFields", func(t *testing.T) {
-		tables, err := c.layout("leave", "", layoutActiveFields)
+		tables, err := c.layout("", layoutActiveFields)
 		require.NoError(t, err, "Clean fields derive tables")
 		assert.Equal(t, []string{"id", "instance_id", "flow_version_id", "reason", "projected_at"}, columnNames(tables[0]),
 			"Tables built before retired fields kept their columns have none")
@@ -228,7 +228,7 @@ func TestChainLayout(t *testing.T) {
 
 	t.Run("RejectsInvalidFields", func(t *testing.T) {
 		invalid := mustChain(t, approval.FlowVersion{FormFields: []approval.FormFieldDefinition{textField("id")}})
-		_, err := invalid.layout("leave", "", currentLayout)
+		_, err := invalid.layout("", currentLayout)
 		assert.ErrorIs(t, err, ErrReservedColumnName, "Invalid fields cannot derive tables")
 	})
 }

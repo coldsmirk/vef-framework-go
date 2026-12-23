@@ -92,7 +92,7 @@ func TestPlanLayout(t *testing.T) {
 
 	t.Run("RetiredFieldsKeepColumnAndTable", func(t *testing.T) {
 		before := projectFields([]approval.FormFieldDefinition{textField("reason"), textField("note"), items})
-		after := succeed(before, []approval.FormFieldDefinition{textField("reason")}, nil)
+		after := succeed("leave", before, []approval.FormFieldDefinition{textField("reason")}, nil)
 
 		plan := planLayout(buildTables("leave", "Leave", before), buildTables("leave", "Leave", after))
 		assert.Equal(t, []string{"comment-column apv_form_leave.note", "comment apv_form_leave", "comment apv_form_leave__items"}, opSummary(plan),

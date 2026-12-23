@@ -218,12 +218,12 @@ func (p *Projector) align(
 	storage *approval.FormStorage,
 	version *approval.FlowVersion,
 ) (*Report, error) {
-	c, err := p.buildChain(ctx, p.db, version)
+	c, err := p.buildChain(ctx, p.db, storage.TableName, version)
 	if err != nil {
 		return nil, err
 	}
 
-	desired, err := c.layout(storage.TableName, flow.Name, currentLayout)
+	desired, err := c.layout(flow.Name, currentLayout)
 	if err != nil {
 		return nil, err
 	}
@@ -417,17 +417,17 @@ func (p *Projector) mirrorOf(ctx context.Context, db orm.DB, storage *approval.F
 		return nil, err
 	}
 
-	c, err := p.buildChain(ctx, db, target)
+	c, err := p.buildChain(ctx, db, storage.TableName, target)
 	if err != nil {
 		return nil, err
 	}
 
-	tables, err := c.layout(storage.TableName, "", storage.LayoutRevision)
+	tables, err := c.layout("", storage.LayoutRevision)
 	if err != nil {
 		return nil, err
 	}
 
-	m := &mirror{chain: c, tableName: storage.TableName, revision: storage.LayoutRevision, tables: tables}
+	m := &mirror{chain: c, revision: storage.LayoutRevision, tables: tables}
 
 	p.mu.Lock()
 	p.mirrors[storage.FlowID] = m
@@ -439,7 +439,7 @@ func (p *Projector) mirrorOf(ctx context.Context, db orm.DB, storage *approval.F
 // buildChain orders the flow's versions as they were published, the target
 // last — after them when it is not published yet — and derives each version's
 // structure and step from the one before.
-func (p *Projector) buildChain(ctx context.Context, db orm.DB, target *approval.FlowVersion) (*chain, error) {
+func (p *Projector) buildChain(ctx context.Context, db orm.DB, tableName string, target *approval.FlowVersion) (*chain, error) {
 	var versions []approval.FlowVersion
 	if err := db.NewSelect().
 		Model(&versions).
@@ -466,6 +466,7 @@ func (p *Projector) buildChain(ctx context.Context, db orm.DB, target *approval.
 	}
 
 	c := &chain{
+		tableName:  tableName,
 		targetID:   target.ID,
 		formFields: target.FormFields,
 		position:   make(map[string]int, len(ordered)),
@@ -475,7 +476,7 @@ func (p *Projector) buildChain(ctx context.Context, db orm.DB, target *approval.
 	var structure []projectedField
 
 	for i, version := range ordered {
-		structure = succeed(structure, version.FormFields, version.FormMigration)
+		structure = succeed(tableName, structure, version.FormFields, version.FormMigration)
 
 		s, err := compileStep(p.engine, structure, version.FormMigration)
 		if err != nil {

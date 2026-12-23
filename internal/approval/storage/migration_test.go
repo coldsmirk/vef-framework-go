@@ -31,7 +31,7 @@ func TestPlanDesign(t *testing.T) {
 	dateShape := ColumnShape{Type: approval.ColumnDate}
 
 	t.Run("WithoutBaseEverythingIsAdded", func(t *testing.T) {
-		plan, err := planDesign(engine, nil, []approval.FormFieldDefinition{textField("a")}, MigrationRules{})
+		plan, err := planDesign(engine, "leave", nil, []approval.FormFieldDefinition{textField("a")}, MigrationRules{})
 		require.NoError(t, err, "A first design needs no rules")
 		assert.Equal(t, []Change{{Key: "a", Kind: ChangeAdded, After: &textShape}}, plan.changes, "Every field is added")
 	})
@@ -40,13 +40,13 @@ func TestPlanDesign(t *testing.T) {
 		relabeled := textField("a")
 		relabeled.Label = "New label"
 
-		plan, err := planDesign(engine, published(textField("a")), []approval.FormFieldDefinition{relabeled}, MigrationRules{})
+		plan, err := planDesign(engine, "leave", published(textField("a")), []approval.FormFieldDefinition{relabeled}, MigrationRules{})
 		require.NoError(t, err, "Relabeling needs no rule")
 		assert.Equal(t, []Change{}, plan.changes, "A relabeled field is no change, reported as an empty list rather than nil")
 	})
 
 	t.Run("AddedAndRemoved", func(t *testing.T) {
-		plan, err := planDesign(engine, published(textField("old")), []approval.FormFieldDefinition{textField("new")}, MigrationRules{})
+		plan, err := planDesign(engine, "leave", published(textField("old")), []approval.FormFieldDefinition{textField("new")}, MigrationRules{})
 		require.NoError(t, err, "Adding and removing need no rules")
 		assert.Equal(t, []Change{
 			{Key: "new", Kind: ChangeAdded, After: &textShape},
@@ -56,25 +56,25 @@ func TestPlanDesign(t *testing.T) {
 	})
 
 	t.Run("IncompatibleRetypeRequiresExpression", func(t *testing.T) {
-		plan, err := planDesign(engine, published(textField("due")), []approval.FormFieldDefinition{dateField("due")}, MigrationRules{})
+		plan, err := planDesign(engine, "leave", published(textField("due")), []approval.FormFieldDefinition{dateField("due")}, MigrationRules{})
 		require.NoError(t, err, "The plan reports what is missing")
 		assert.Equal(t, []Change{{Key: "due", Kind: ChangeRetyped, Before: &textShape, After: &dateShape, IsRuleRequired: true}},
 			plan.changes, "Text to date is an incompatible retype")
 		assert.Equal(t, []string{"due"}, plan.missing, "The retype needs a rule")
 
-		plan, err = planDesign(engine, published(textField("due")), []approval.FormFieldDefinition{dateField("due")},
+		plan, err = planDesign(engine, "leave", published(textField("due")), []approval.FormFieldDefinition{dateField("due")},
 			converting(approval.FieldMigration{Key: "due", Default: "2000-01-01"}))
 		require.NoError(t, err, "A default alone is a valid rule")
 		assert.Equal(t, []string{"due"}, plan.missing, "A default alone does not say how values convert")
 
-		plan, err = planDesign(engine, published(textField("due")), []approval.FormFieldDefinition{dateField("due")},
+		plan, err = planDesign(engine, "leave", published(textField("due")), []approval.FormFieldDefinition{dateField("due")},
 			converting(approval.FieldMigration{Key: "due", Expr: `date(value, "2006/01/02")`}))
 		require.NoError(t, err, "An expression covers the retype")
 		assert.Empty(t, plan.missing, "Nothing is missing")
 	})
 
 	t.Run("CompatibleRetypeNeedsNoRule", func(t *testing.T) {
-		plan, err := planDesign(engine, published(stringField("name", 10)), []approval.FormFieldDefinition{stringField("name", 20)}, MigrationRules{})
+		plan, err := planDesign(engine, "leave", published(stringField("name", 10)), []approval.FormFieldDefinition{stringField("name", 20)}, MigrationRules{})
 		require.NoError(t, err, "Widening needs no rule")
 		require.Len(t, plan.changes, 1, "The widening is reported")
 		assert.Equal(t, ChangeRetyped, plan.changes[0].Kind, "A widened bound is a retype")
@@ -83,7 +83,7 @@ func TestPlanDesign(t *testing.T) {
 	})
 
 	t.Run("Rename", func(t *testing.T) {
-		plan, err := planDesign(engine, published(textField("reason")), []approval.FormFieldDefinition{textField("purpose")},
+		plan, err := planDesign(engine, "leave", published(textField("reason")), []approval.FormFieldDefinition{textField("purpose")},
 			converting(approval.FieldMigration{Key: "purpose", From: "reason"}))
 		require.NoError(t, err, "A rename reads an existing source")
 		assert.Equal(t, []Change{{Key: "purpose", Kind: ChangeRenamed, From: "reason", After: &textShape}}, plan.changes,
@@ -91,7 +91,7 @@ func TestPlanDesign(t *testing.T) {
 	})
 
 	t.Run("RenameWithRetype", func(t *testing.T) {
-		plan, err := planDesign(engine, published(textField("reason")), []approval.FormFieldDefinition{dateField("due")},
+		plan, err := planDesign(engine, "leave", published(textField("reason")), []approval.FormFieldDefinition{dateField("due")},
 			converting(approval.FieldMigration{Key: "due", From: "reason"}))
 		require.NoError(t, err, "The plan reports what is missing")
 		assert.Equal(t, []string{"due"}, plan.missing, "Renaming into an incompatible type also needs an expression")
@@ -102,7 +102,7 @@ func TestPlanDesign(t *testing.T) {
 		before := approval.FormFieldDefinition{Key: "lines", Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{textField("name"), textField("gone")}}
 		after := approval.FormFieldDefinition{Key: "items", Kind: approval.FieldTable, Columns: []approval.FormFieldDefinition{textField("title"), dateField("when")}}
 
-		plan, err := planDesign(engine, published(before), []approval.FormFieldDefinition{after},
+		plan, err := planDesign(engine, "leave", published(before), []approval.FormFieldDefinition{after},
 			converting(approval.FieldMigration{Key: "items", From: "lines"}, approval.FieldMigration{Key: "items.title", From: "name"}))
 		require.NoError(t, err, "Table and column renames read existing sources")
 		assert.Equal(t, []Change{
@@ -117,7 +117,7 @@ func TestPlanDesign(t *testing.T) {
 		base := published(textField("a"), textField("old"), tableField("t", textField("c"), textField("gone")))
 		fields := []approval.FormFieldDefinition{textField("a"), tableField("t", textField("c"))}
 
-		plan, err := planDesign(engine, base, fields, MigrationRules{Dropped: []string{"old", "t.gone"}})
+		plan, err := planDesign(engine, "leave", base, fields, MigrationRules{Dropped: []string{"old", "t.gone"}})
 		require.NoError(t, err, "A removed field may be dropped")
 		assert.Equal(t, []Change{{Key: "t.gone", Kind: ChangeRemoved}, {Key: "old", Kind: ChangeRemoved}}, plan.changes,
 			"Neither column is kept")
@@ -128,27 +128,28 @@ func TestPlanDesign(t *testing.T) {
 		note := textField("note")
 		note.Label = "Note"
 		base := succeed(
+			"leave",
 			published(textField("a"), note, tableField("t", textField("c"), textField("gone")), tableField("u", textField("c"))),
 			[]approval.FormFieldDefinition{textField("a"), tableField("t", textField("c"))}, nil,
 		)
 		fields := []approval.FormFieldDefinition{textField("a"), tableField("t", textField("c"))}
 		retired := []RetiredField{{Key: "t.gone", Label: "gone"}, {Key: "note", Label: "Note"}, {Key: "u", Label: "u", IsTable: true}}
 
-		plan, err := planDesign(engine, base, fields, MigrationRules{})
+		plan, err := planDesign(engine, "leave", base, fields, MigrationRules{})
 		require.NoError(t, err, "Fields retired before need no rules")
 		assert.Empty(t, plan.changes, "Staying retired is no change")
 		assert.Equal(t, retired, plan.retired, "Every kept column is listed, a retired detail table as one")
 
-		plan, err = planDesign(engine, base, fields, MigrationRules{Dropped: []string{"note", "t.gone", "u"}})
+		plan, err = planDesign(engine, "leave", base, fields, MigrationRules{Dropped: []string{"note", "t.gone", "u"}})
 		require.NoError(t, err, "A field retired before may be dropped")
 		assert.Empty(t, plan.changes, "Dropping it changes nothing of the form")
 		assert.Equal(t, retired, plan.retired, "It stays listed, so the choice can be taken back")
 	})
 
 	t.Run("Restored", func(t *testing.T) {
-		base := succeed(published(textField("a"), textField("due"), tableField("t", textField("c"))), []approval.FormFieldDefinition{textField("a")}, nil)
+		base := succeed("leave", published(textField("a"), textField("due"), tableField("t", textField("c"))), []approval.FormFieldDefinition{textField("a")}, nil)
 
-		plan, err := planDesign(engine, base, []approval.FormFieldDefinition{textField("a"), textField("due"), tableField("t", textField("c"), textField("d"))}, MigrationRules{})
+		plan, err := planDesign(engine, "leave", base, []approval.FormFieldDefinition{textField("a"), textField("due"), tableField("t", textField("c"), textField("d"))}, MigrationRules{})
 		require.NoError(t, err, "Restoring in the same shape needs no rule")
 		assert.Equal(t, []Change{
 			{Key: "due", Kind: ChangeRestored, After: &textShape},
@@ -157,7 +158,7 @@ func TestPlanDesign(t *testing.T) {
 		}, plan.changes, "The field and the detail table continue what was kept")
 		assert.Empty(t, plan.retired, "Nothing stays retired")
 
-		plan, err = planDesign(engine, base, []approval.FormFieldDefinition{textField("a"), dateField("due")}, MigrationRules{})
+		plan, err = planDesign(engine, "leave", base, []approval.FormFieldDefinition{textField("a"), dateField("due")}, MigrationRules{})
 		require.NoError(t, err, "The plan reports what is missing")
 		assert.Equal(t, []Change{{Key: "due", Kind: ChangeRestored, Before: &textShape, After: &dateShape, IsRuleRequired: true}}, plan.changes,
 			"Restoring in another type converts the kept values")
@@ -165,9 +166,9 @@ func TestPlanDesign(t *testing.T) {
 	})
 
 	t.Run("RenamedFromRetired", func(t *testing.T) {
-		base := succeed(published(textField("a"), textField("note")), []approval.FormFieldDefinition{textField("a")}, nil)
+		base := succeed("leave", published(textField("a"), textField("note")), []approval.FormFieldDefinition{textField("a")}, nil)
 
-		plan, err := planDesign(engine, base, []approval.FormFieldDefinition{textField("a"), textField("remark")},
+		plan, err := planDesign(engine, "leave", base, []approval.FormFieldDefinition{textField("a"), textField("remark")},
 			converting(approval.FieldMigration{Key: "remark", From: "note"}))
 		require.NoError(t, err, "A new field may take a retired one's values")
 		assert.Equal(t, []Change{{Key: "remark", Kind: ChangeRenamed, From: "note", After: &textShape}}, plan.changes, "It is a rename")
@@ -175,12 +176,12 @@ func TestPlanDesign(t *testing.T) {
 	})
 
 	t.Run("NameTaken", func(t *testing.T) {
-		plan, err := planDesign(engine, published(textField("Note")), []approval.FormFieldDefinition{textField("note")}, MigrationRules{})
+		plan, err := planDesign(engine, "leave", published(textField("Note")), []approval.FormFieldDefinition{textField("note")}, MigrationRules{})
 		require.NoError(t, err, "Two keys may share a column name one after the other")
 		assert.Contains(t, plan.changes, Change{Key: "Note", Kind: ChangeRemoved}, "The removed field's column cannot be kept")
 
-		base := succeed(published(textField("a"), textField("Note")), []approval.FormFieldDefinition{textField("a")}, nil)
-		plan, err = planDesign(engine, base, []approval.FormFieldDefinition{textField("a"), textField("note")}, MigrationRules{})
+		base := succeed("leave", published(textField("a"), textField("Note")), []approval.FormFieldDefinition{textField("a")}, nil)
+		plan, err = planDesign(engine, "leave", base, []approval.FormFieldDefinition{textField("a"), textField("note")}, MigrationRules{})
 		require.NoError(t, err, "The name may be a retired field's")
 		assert.Contains(t, plan.changes, Change{Key: "Note", Kind: ChangeRemoved}, "Losing a retired column is a change to report")
 		assert.Empty(t, plan.retired, "It is no longer retired")
@@ -191,7 +192,7 @@ func TestPlanDesign(t *testing.T) {
 		fields := []approval.FormFieldDefinition{textField("a"), textField("b2")}
 
 		for name, key := range map[string]string{"FieldStillThere": "a", "Unknown": "missing", "Renamed": "b", "ColumnOfRemovedTable": "t.c", "Empty": ""} {
-			_, err := planDesign(engine, base, fields, MigrationRules{
+			_, err := planDesign(engine, "leave", base, fields, MigrationRules{
 				Fields: []approval.FieldMigration{{Key: "b2", From: "b"}}, Dropped: []string{key},
 			})
 			assert.ErrorIs(t, err, approval.ErrFormMigrationInvalid, "Dropping %s must be refused", name)
@@ -219,7 +220,7 @@ func TestPlanDesign(t *testing.T) {
 		}
 
 		for name, rules := range cases {
-			_, err := planDesign(engine, base, fields, converting(rules...))
+			_, err := planDesign(engine, "leave", base, fields, converting(rules...))
 			assert.ErrorIs(t, err, approval.ErrFormMigrationInvalid, "Rule set %s must be refused", name)
 		}
 	})

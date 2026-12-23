@@ -197,7 +197,7 @@
   "approval_flow_code_mismatch": "业务类型 {{.kind}} 的流程编码必须为 {{.code}}",
   "approval_flow_code_reserved": "流程编码 {{.code}} 专属于业务类型 {{.kind}}",
   "approval_business_kind_fixed": "流程已属于业务类型 {{.kind}}，不能更改",
-  "approval_form_table_name_invalid": "存储表名不合法：只能使用小写字母、数字和单个下划线，以字母开头，最长 24 个字符",
+  "approval_form_table_name_invalid": "存储表名不合法：只能使用小写字母、数字和单个下划线，以字母开头，最长 32 个字符",
   "approval_form_table_name_taken": "存储表名已被其他流程或数据库中的表占用",
   "approval_form_table_enabled": "流程已启用独立存储表",
   "approval_form_table_not_enabled": "流程未启用独立存储表",

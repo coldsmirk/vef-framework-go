@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/stretchr/testify/suite"
 
@@ -646,6 +647,42 @@ func (s *StorageTableTestSuite) TestRetypeConvertsExistingAndInFlightData() {
 	s.Equal("2026-07-01", s.date("apv_form_retype", "due", parsable.ID), "An in-flight write converts through the chain")
 }
 
+// TestLongestTableName runs a flow with a detail table under the longest name:
+// the child table's name is cut to what fits, the same way by the build, the
+// writes of an approval action and the drop.
+func (s *StorageTableTestSuite) TestLongestTableName() {
+	const (
+		name  = "technical_application_restart_v2"
+		child = "apv_form_" + name + "__participating_staff"
+	)
+
+	s.Require().Len(name, 32, "The name should be as long as one can be")
+
+	form := func(keys ...string) json.RawMessage {
+		widgets := make([]formEditorWidget, len(keys))
+		for i, key := range keys {
+			widgets[i] = formEditorWidget{Type: "subform", Key: key, Label: key, Columns: []formEditorWidget{
+				{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
+			}}
+		}
+
+		return formEditorSchemaJSON(s.T(), widgets...)
+	}
+
+	flow := s.mustCreateFlow("tbl-longest", name)
+	s.release(flow.ID, form("participating_staff_members"))
+
+	instance := s.start("tbl-longest", map[string]any{"participating_staff_members": []any{map[string]any{"name": "Li"}}})
+	s.Equal(1, s.count("apv_form_"+name, instance.ID), "The main table holds the instance")
+	s.Equal(new("Li"), s.text(child, "name", instance.ID), "The child table, its name cut to 63 characters, holds the row")
+
+	_, err := s.deploy(flow.ID, form("participating_staff_members", "participating_staff_guests"))
+	s.ErrorIs(err, approval.ErrInvalidFormDesign, "Two detail tables cannot share the cut name")
+
+	s.Require().NoError(s.projector.Disable(s.ctx, flow.ID), "Should turn table storage off")
+	s.False(s.exists(child), "The child table is dropped")
+}
+
 // date reads one date column of an instance's main-table row.
 func (s *StorageTableTestSuite) date(table, column, instanceID string) string {
 	var value timex.Date
@@ -755,6 +792,17 @@ func (s *StorageTableTestSuite) TestEnableRefusals() {
 
 		_, err = s.projector.Enable(s.ctx, flow.ID, "reserved")
 		s.ErrorIs(err, approval.ErrInvalidFormDesign, "A field key that collides with a built-in column is refused")
+		s.Nil(s.formStorage(flow.ID), "A refusal leaves table storage off")
+	})
+
+	s.Run("TableNameTooLong", func() {
+		flow := s.mustCreateFlow("tbl-enable-long", "")
+		s.release(flow.ID, formEditorSchemaJSON(s.T(), formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
+			{Type: "textfield", Key: "name", Label: "Name"},
+		}}))
+
+		_, err := s.projector.Enable(s.ctx, flow.ID, strings.Repeat("n", 100))
+		s.ErrorIs(err, approval.ErrFormTableNameInvalid, "A name no detail table could stand beside is refused as such")
 		s.Nil(s.formStorage(flow.ID), "A refusal leaves table storage off")
 	})
 

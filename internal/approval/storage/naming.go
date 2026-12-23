@@ -17,17 +17,17 @@ const (
 	// physicalTablePrefix opens every projection table name. The prefix is the
 	// framework's namespace: hosts must not create tables under it.
 	physicalTablePrefix = "apv_form_"
-	// tableNameMaxLen bounds a flow's storage table name so that every child
-	// table name still fits identifierMaxLen.
-	tableNameMaxLen = 24
+	// tableNameMaxLen bounds a flow's storage table name, leaving a child
+	// table name room for its field segment within identifierMaxLen.
+	tableNameMaxLen = 32
 	// childSeparator joins the storage table name and a detail-table field in
 	// a child table name. Storage table names never contain it, so a main
 	// table can never be named like another flow's child table.
 	childSeparator = "__"
-	// childSuffixBudget is the room left for a child table's field segment.
-	// It is fixed against the longest storage table name, so validating a form
-	// does not depend on the name the flow happens to use.
-	childSuffixBudget = identifierMaxLen - len(physicalTablePrefix) - tableNameMaxLen - len(childSeparator)
+	// childSuffixMaxLen bounds a child table's field segment however short the
+	// storage table name is. Raising it would rename the child tables of longer
+	// field keys that existing flows have.
+	childSuffixMaxLen = 28
 )
 
 var (
@@ -58,16 +58,24 @@ func MainTableName(name string) string {
 // childTableName is the physical name of the child table projecting the
 // detail-table field fieldKey.
 func childTableName(name, fieldKey string) string {
-	return physicalTablePrefix + name + childSeparator + childTableSuffix(fieldKey)
+	return physicalTablePrefix + name + childSeparator + childTableSuffix(name, fieldKey)
 }
 
-// childTableSuffix sanitizes and truncates a detail-table field key into the
-// child table's field segment. Validation and generation share it, so what
-// validation approves is exactly what generation emits.
-func childTableSuffix(fieldKey string) string {
+// childSuffixRoom is how long a child table's field segment can be beside the
+// storage table name: what the name leaves of identifierMaxLen, up to
+// childSuffixMaxLen.
+func childSuffixRoom(name string) int {
+	return min(childSuffixMaxLen, identifierMaxLen-len(physicalTablePrefix)-len(name)-len(childSeparator))
+}
+
+// childTableSuffix sanitizes a detail-table field key into the child table's
+// field segment, cut to the room the storage table name leaves. Validation and
+// generation share it, so what validation approves is exactly what generation
+// emits.
+func childTableSuffix(name, fieldKey string) string {
 	suffix := sanitizeForIdentifier(fieldKey)
-	if len(suffix) > childSuffixBudget {
-		suffix = strings.TrimRight(suffix[:childSuffixBudget], "_")
+	if room := childSuffixRoom(name); len(suffix) > room {
+		suffix = strings.TrimRight(suffix[:room], "_")
 	}
 
 	return suffix

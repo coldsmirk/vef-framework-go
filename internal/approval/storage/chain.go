@@ -220,7 +220,10 @@ func asRows(key string, value any, misfit misfitFunc) []map[string]any {
 // version. Versions are ordered as they were published, the target last; each
 // holds the step from its predecessor.
 type chain struct {
-	targetID string
+	// tableName is the flow's storage table name, which the versions'
+	// structures depend on (see succeed) and the tables are named after.
+	tableName string
+	targetID  string
 	// formFields are the target's own fields, as its form declares them.
 	formFields []approval.FormFieldDefinition
 	position   map[string]int
@@ -247,8 +250,8 @@ const (
 
 // layout derives the tables mirroring the target. The target's own fields are
 // checked here, since their keys become identifiers in DDL.
-func (c *chain) layout(tableName, flowName string, revision int) ([]tableSpec, error) {
-	if err := ValidateTableFormSchema(c.formFields); err != nil {
+func (c *chain) layout(flowName string, revision int) ([]tableSpec, error) {
+	if err := ValidateTableFormSchema(c.tableName, c.formFields); err != nil {
 		return nil, err
 	}
 
@@ -257,7 +260,7 @@ func (c *chain) layout(tableName, flowName string, revision int) ([]tableSpec, e
 		fields = activeFields(fields)
 	}
 
-	return buildTables(tableName, flowName, fields), nil
+	return buildTables(c.tableName, flowName, fields), nil
 }
 
 // mirror is the chain into the version a flow's tables mirror, with those
@@ -265,9 +268,8 @@ func (c *chain) layout(tableName, flowName string, revision int) ([]tableSpec, e
 type mirror struct {
 	*chain
 
-	tableName string
-	revision  int
-	tables    []tableSpec
+	revision int
+	tables   []tableSpec
 }
 
 // isOf reports whether the mirror describes a flow's tables as they stand.

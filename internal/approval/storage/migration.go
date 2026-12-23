@@ -105,16 +105,16 @@ func (p *migrationPlan) baseVersionID() string {
 }
 
 // ValidateMigration checks a design's conversion rules against the published
-// version — every rule well formed, every incompatible type change covered —
-// and returns what the new version of a flow with table storage records.
+// version of the flow that has the storage — every rule well formed, every
+// incompatible type change covered — and returns what the new version records.
 func (p *Projector) ValidateMigration(
 	ctx context.Context,
 	db orm.DB,
-	flowID string,
+	storage *approval.FormStorage,
 	fields []approval.FormFieldDefinition,
 	rules MigrationRules,
 ) (*approval.FormMigration, error) {
-	plan, err := p.planMigration(ctx, db, flowID, fields, rules)
+	plan, err := p.planMigration(ctx, db, storage.FlowID, storage.TableName, fields, rules)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,17 @@ func (p *Projector) Preview(
 	fields []approval.FormFieldDefinition,
 	rules MigrationRules,
 ) (*Preview, error) {
-	plan, err := p.planMigration(ctx, p.db, flowID, fields, rules)
+	storage, err := LoadStorage(ctx, p.db, flowID)
+	if err != nil {
+		return nil, err
+	}
+
+	var tableName string
+	if storage != nil {
+		tableName = storage.TableName
+	}
+
+	plan, err := p.planMigration(ctx, p.db, flowID, tableName, fields, rules)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +184,7 @@ func (p *Projector) planMigration(
 	ctx context.Context,
 	db orm.DB,
 	flowID string,
+	tableName string,
 	fields []approval.FormFieldDefinition,
 	rules MigrationRules,
 ) (*migrationPlan, error) {
@@ -183,15 +194,15 @@ func (p *Projector) planMigration(
 	}
 
 	if published == nil {
-		return planDesign(p.engine, nil, fields, rules)
+		return planDesign(p.engine, tableName, nil, fields, rules)
 	}
 
-	base, err := p.buildChain(ctx, db, published)
+	base, err := p.buildChain(ctx, db, tableName, published)
 	if err != nil {
 		return nil, err
 	}
 
-	plan, err := planDesign(p.engine, base.fields(), fields, rules)
+	plan, err := planDesign(p.engine, tableName, base.fields(), fields, rules)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +220,7 @@ func (p *Projector) planMigration(
 // field the design does not have.
 func planDesign(
 	engine expression.Engine,
+	tableName string,
 	base []projectedField,
 	fields []approval.FormFieldDefinition,
 	rules MigrationRules,
@@ -223,7 +235,7 @@ func planDesign(
 	}
 
 	migration := rules.against("")
-	structure := succeed(base, fields, migration)
+	structure := succeed(tableName, base, fields, migration)
 	d := newDiffer(base, structure, byKey, rules.Dropped)
 
 	for _, field := range activeFields(structure) {

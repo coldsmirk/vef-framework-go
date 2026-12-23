@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -164,16 +165,29 @@ func TestSucceed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var structure []projectedField
 			for _, v := range tc.versions {
-				structure = succeed(structure, v.fields, v.migration)
+				structure = succeed("leave", structure, v.fields, v.migration)
 			}
 
 			assert.Equal(t, tc.want, outline(structure), "The structure of the last version")
 		})
 	}
 
+	t.Run("DetailTableRetiresWhereItsNameStaysFree", func(t *testing.T) {
+		january, february := tableField("expense_details_line_january"), tableField("expense_details_line_february")
+
+		for name, want := range map[string][]string{
+			strings.Repeat("n", 24):              {february.Key, "(" + january.Key + ")"},
+			strings.Repeat("n", tableNameMaxLen): {february.Key},
+		} {
+			before := succeed(name, nil, []approval.FormFieldDefinition{january}, nil)
+			after := succeed(name, before, []approval.FormFieldDefinition{february}, nil)
+			assert.Equal(t, want, outline(after), "Under a name of %d characters", len(name))
+		}
+	})
+
 	t.Run("KeepsTheEarlierStructure", func(t *testing.T) {
-		before := succeed(nil, []approval.FormFieldDefinition{textField("a"), tableField("t", textField("c"), textField("d"))}, nil)
-		after := succeed(before, []approval.FormFieldDefinition{tableField("t", textField("c"))}, nil)
+		before := succeed("leave", nil, []approval.FormFieldDefinition{textField("a"), tableField("t", textField("c"), textField("d"))}, nil)
+		after := succeed("leave", before, []approval.FormFieldDefinition{tableField("t", textField("c"))}, nil)
 
 		require.Equal(t, []string{"t", "t.c", "t.(d)", "(a)"}, outline(after), "Two fields retire")
 		assert.Equal(t, []string{"a", "t", "t.c", "t.d"}, outline(before), "Deriving a version leaves the one before it as it was")
@@ -182,6 +196,7 @@ func TestSucceed(t *testing.T) {
 
 func TestActiveFields(t *testing.T) {
 	structure := succeed(
+		"leave",
 		projectFields([]approval.FormFieldDefinition{textField("a"), tableField("t", textField("c"), textField("d")), tableField("u")}),
 		[]approval.FormFieldDefinition{tableField("t", textField("c"))}, nil,
 	)

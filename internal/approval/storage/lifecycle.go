@@ -63,10 +63,16 @@ func (p *Projector) Reserve(ctx context.Context, db orm.DB, flow *approval.Flow,
 // way leaves table storage on, to be finished by Rebuild or taken back by
 // Disable.
 func (p *Projector) Enable(ctx context.Context, flowID, tableName string) (*Report, error) {
+	// Checked before the published form is, whose detail tables' names depend
+	// on it.
+	if err := ValidateTableName(tableName); err != nil {
+		return nil, err
+	}
+
 	report := newReport()
 
 	err := p.withFlowLock(ctx, flowID, func(ctx context.Context) error {
-		version, err := loadProjectable(ctx, p.db, flowID)
+		version, err := loadProjectable(ctx, p.db, flowID, tableName)
 		if err != nil {
 			return err
 		}
@@ -118,7 +124,9 @@ func (p *Projector) PreviewEnable(ctx context.Context, flowID string) (*Report, 
 		return nil, approval.ErrFormTableNotApplicable
 	}
 
-	version, err := loadProjectable(ctx, p.db, flowID)
+	// Only the values matter here, so the tables need no name; Enable checks
+	// the detail tables' names once one is chosen.
+	version, err := loadProjectable(ctx, p.db, flowID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -128,14 +136,12 @@ func (p *Projector) PreviewEnable(ctx context.Context, flowID string) (*Report, 
 		return report, nil
 	}
 
-	c, err := p.buildChain(ctx, p.db, version)
+	c, err := p.buildChain(ctx, p.db, "", version)
 	if err != nil {
 		return nil, err
 	}
 
-	// The rows are bound only to see which values fit, so the tables need no
-	// name.
-	tables, err := c.layout("", "", currentLayout)
+	tables, err := c.layout("", currentLayout)
 	if err != nil {
 		return nil, err
 	}
@@ -253,12 +259,12 @@ func (p *Projector) dropTables(
 	}
 
 	if published != nil {
-		c, err := p.buildChain(ctx, p.db, published)
+		c, err := p.buildChain(ctx, p.db, storage.TableName, published)
 		if err != nil {
 			return err
 		}
 
-		built, err := c.layout(storage.TableName, "", currentLayout)
+		built, err := c.layout("", currentLayout)
 		if err != nil {
 			return err
 		}
@@ -278,14 +284,15 @@ func (p *Projector) dropTables(
 }
 
 // loadProjectable loads the published version table storage would mirror, nil
-// when none is, and refuses one whose fields cannot become columns.
-func loadProjectable(ctx context.Context, db orm.DB, flowID string) (*approval.FlowVersion, error) {
+// when none is, and refuses one whose fields cannot become columns or child
+// tables under the given storage table name.
+func loadProjectable(ctx context.Context, db orm.DB, flowID, tableName string) (*approval.FlowVersion, error) {
 	version, err := loadPublishedVersion(ctx, db, flowID)
 	if err != nil || version == nil {
 		return nil, err
 	}
 
-	if err := ValidateTableFormSchema(version.FormFields); err != nil {
+	if err := ValidateTableFormSchema(tableName, version.FormFields); err != nil {
 		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFormDesign, err)
 	}
 

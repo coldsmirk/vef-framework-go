@@ -206,7 +206,7 @@ func builtinColumn(role columnRole) columnSpec {
 // dataColumns are the columns a scalar field or detail-table row key projects
 // into: its own, or a fixed-row cell's code and name.
 func dataColumns(field projectedField) []columnSpec {
-	names := physicalNames(field)
+	names := fieldColumns(field)
 	if field.Class != classCell {
 		return []columnSpec{{Name: names[0], Shape: field.Shape, SourceKey: field.Key, Label: commentLabel(field, field.Label)}}
 	}

@@ -255,11 +255,11 @@ func (h *DeployFlowHandler) formMigration(
 		return nil, nil
 	}
 
-	if err := storage.ValidateTableFormSchema(fields); err != nil {
+	if err := storage.ValidateTableFormSchema(formStorage.TableName, fields); err != nil {
 		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFormDesign, err)
 	}
 
-	return h.projector.ValidateMigration(ctx, db, flowID, fields, rules)
+	return h.projector.ValidateMigration(ctx, db, formStorage, fields, rules)
 }
 
 func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*approval.FlowVersion, error) {

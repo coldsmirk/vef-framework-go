@@ -197,7 +197,7 @@
   "approval_flow_code_mismatch": "Flows of business kind {{.kind}} must use the code {{.code}}",
   "approval_flow_code_reserved": "Flow code {{.code}} is reserved for business kind {{.kind}}",
   "approval_business_kind_fixed": "The flow already serves business kind {{.kind}}, which cannot change",
-  "approval_form_table_name_invalid": "Invalid storage table name: use lowercase letters, digits and single underscores, starting with a letter, at most 24 characters",
+  "approval_form_table_name_invalid": "Invalid storage table name: use lowercase letters, digits and single underscores, starting with a letter, at most 32 characters",
   "approval_form_table_name_taken": "The storage table name is already used by another flow or an existing table",
   "approval_form_table_enabled": "The flow already has storage tables",
   "approval_form_table_not_enabled": "The flow has no storage tables",
