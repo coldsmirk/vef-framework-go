@@ -10,6 +10,8 @@ import (
 	"github.com/coldsmirk/vef-framework-go/api"
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/command"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/query"
+	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/result"
 	"github.com/coldsmirk/vef-framework-go/security"
@@ -84,7 +86,9 @@ func resolveActor(
 type InstanceResource struct {
 	api.Resource
 
-	svc                approval.Service
+	svc approval.Service
+	// bus serves queries only; every write goes through svc.
+	bus                cqrs.Bus
 	departmentResolver approval.PrincipalDepartmentResolver
 	tenantResolver     approval.PrincipalTenantResolver
 	globalsResolver    approval.InstanceGlobalsResolver
@@ -93,18 +97,23 @@ type InstanceResource struct {
 // NewInstanceResource creates a new instance resource.
 func NewInstanceResource(
 	svc approval.Service,
+	bus cqrs.Bus,
 	departmentResolver approval.PrincipalDepartmentResolver,
 	tenantResolver approval.PrincipalTenantResolver,
 	globalsResolver approval.InstanceGlobalsResolver,
 ) api.Resource {
 	return &InstanceResource{
 		svc:                svc,
+		bus:                bus,
 		departmentResolver: departmentResolver,
 		tenantResolver:     tenantResolver,
 		globalsResolver:    globalsResolver,
 		Resource: api.NewRPCResource(
 			"approval/instance",
 			api.WithOperations(
+				// Who may follow an instance depends on the instance, so the
+				// handler decides it and no permission stands in front.
+				api.OperationSpec{Action: "get_progress"},
 				// Submission and the per-task decision are the two highest-value
 				// state changes — keep audit on so framework-level IP/UA/RequestID
 				// land beside the business action_log.
@@ -136,6 +145,33 @@ func NewInstanceResource(
 			),
 		),
 	}
+}
+
+// GetProgressParams names the instance to follow.
+type GetProgressParams struct {
+	api.P
+
+	InstanceID string `json:"instanceId" validate:"required"`
+}
+
+// GetProgress returns the course of an instance to its participants and to
+// whoever its business kind lets see the record behind it.
+func (r *InstanceResource) GetProgress(ctx fiber.Ctx, principal *security.Principal, params GetProgressParams) error {
+	caller, err := resolveCaller(ctx.Context(), r.tenantResolver, principal)
+	if err != nil {
+		return err
+	}
+
+	progress, err := cqrs.Send[query.GetInstanceProgressQuery, *approval.InstanceProgress](ctx.Context(), r.bus, query.GetInstanceProgressQuery{
+		InstanceID: params.InstanceID,
+		Principal:  principal,
+		Caller:     caller,
+	})
+	if err != nil {
+		return err
+	}
+
+	return result.Ok(progress).Response(ctx)
 }
 
 // StartParams contains the parameters for starting a new instance.

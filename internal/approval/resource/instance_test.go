@@ -1089,6 +1089,32 @@ func (s *InstanceResourceTestSuite) TestQuery() {
 	})
 }
 
+// TestGetProgress follows an instance as its approver, as someone the business
+// kind lets see the record, and as someone neither admits.
+func (s *InstanceResourceTestSuite) TestGetProgress() {
+	booking := s.createAndPublishFlow("progress-booking", "Booking", approvalFlowDef(), nil, "booking")
+	id := s.startInstance(booking.FlowCode, map[string]any{"room": "301"})["id"].(string)
+	deskToken := s.GenerateToken(newTenantUser("desk-1", "Front Desk", "front-desk"))
+
+	for name, token := range map[string]string{"Participant": s.token, "RecordViewer": deskToken} {
+		s.Run(name, func() {
+			res := s.rpcCall("get_progress", map[string]any{"instanceId": id}, token)
+			s.Require().True(res.IsOk(), "Should follow the instance: %v", res)
+
+			progress := s.ReadDataAsMap(res.Data)
+			s.Equal(id, s.ReadDataAsMap(progress["instance"])["instanceId"], "Should return the requested instance")
+			s.NotEmpty(progress["timeline"], "Should carry the timeline")
+			s.NotEmpty(s.ReadDataAsMap(progress["flowGraph"])["nodes"], "Should carry the flow graph")
+			s.Len(progress, 3, "Progress carries nothing beside the instance, its timeline and its graph")
+		})
+	}
+
+	s.assertErrorCode(s.rpcCall("get_progress", map[string]any{"instanceId": id}, s.otherUserToken), approval.ErrCodeAccessDenied, "Neither participation nor the kind admits this user")
+
+	detail := s.voidRPC("my", "get_instance_detail", api.Params{"instanceId": id}, deskToken)
+	s.assertErrorCode(detail, approval.ErrCodeAccessDenied, "Seeing the progress does not open the detail with its form")
+}
+
 func (s *InstanceResourceTestSuite) TestConditionRouting() {
 	s.Run("HighAmountFullLifecycle", func() {
 		data := s.startInstance(s.complex.FlowCode, map[string]any{"amount": 2000})

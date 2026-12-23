@@ -19,6 +19,7 @@ var Module = fx.Module(
 		NewFindMyCCRecordsHandler,
 		NewGetMyPendingCountsHandler,
 		NewGetMyInstanceDetailHandler,
+		NewGetInstanceProgressHandler,
 		NewFindAvailableFlowsHandler,
 		NewGetStartFormHandler,
 		NewFindAdminInstancesHandler,
@@ -49,6 +50,7 @@ func registerHandlers(
 	findMyCCRecords *FindMyCCRecordsHandler,
 	getMyPendingCounts *GetMyPendingCountsHandler,
 	getMyInstanceDetail *GetMyInstanceDetailHandler,
+	getInstanceProgress *GetInstanceProgressHandler,
 	findAvailableFlows *FindAvailableFlowsHandler,
 	getStartForm *GetStartFormHandler,
 	findAdminInstances *FindAdminInstancesHandler,
@@ -72,6 +74,7 @@ func registerHandlers(
 	cqrs.Register(bus, findMyCCRecords)
 	cqrs.Register(bus, getMyPendingCounts)
 	cqrs.Register(bus, getMyInstanceDetail)
+	cqrs.Register(bus, getInstanceProgress)
 	cqrs.Register(bus, findAvailableFlows)
 	cqrs.Register(bus, getStartForm)
 	cqrs.Register(bus, findAdminInstances)

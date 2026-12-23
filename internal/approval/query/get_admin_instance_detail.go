@@ -57,21 +57,22 @@ func (h *GetAdminInstanceDetailHandler) Handle(ctx context.Context, query GetAdm
 
 	detail := &admin.InstanceDetail{
 		Instance: admin.InstanceDetailInfo{
-			InstanceID:    instance.ID,
-			InstanceNo:    instance.InstanceNo,
-			Title:         instance.Title,
-			TenantID:      instance.TenantID,
-			FlowID:        instance.FlowID,
-			FlowCode:      instance.FlowCode,
-			FlowName:      flow.Name,
-			FlowVersionID: instance.FlowVersionID,
-			Labels:        flow.Labels,
-			Applicant:     instance.Applicant(),
-			Status:        string(instance.Status),
-			CurrentNodeID: instance.CurrentNodeID,
-			BusinessRef:   instance.BusinessRef,
-			BusinessKind:  instance.BusinessKind,
-			VoidPolicy:    flow.VoidPolicy, VoidFlowCode: flow.VoidFlowCode,
+			InstanceID:      instance.ID,
+			InstanceNo:      instance.InstanceNo,
+			Title:           instance.Title,
+			TenantID:        instance.TenantID,
+			FlowID:          instance.FlowID,
+			FlowCode:        instance.FlowCode,
+			FlowName:        flow.Name,
+			FlowVersionID:   instance.FlowVersionID,
+			Labels:          flow.Labels,
+			Applicant:       instance.Applicant(),
+			Status:          string(instance.Status),
+			CurrentNodeID:   instance.CurrentNodeID,
+			CurrentNodeName: bundle.currentNodeName(),
+			BusinessRef:     instance.BusinessRef,
+			BusinessKind:    instance.BusinessKind,
+			VoidPolicy:      flow.VoidPolicy, VoidFlowCode: flow.VoidFlowCode,
 			FormData:   instance.FormData,
 			Globals:    h.formGlobals.Visible(instance.FlowCode, instance.Globals),
 			CreatedAt:  instance.CreatedAt,
@@ -80,12 +81,6 @@ func (h *GetAdminInstanceDetailHandler) Handle(ctx context.Context, query GetAdm
 		FormSchema: bundle.FormSchema,
 		Timeline:   buildInstanceTimeline(bundle),
 		FlowGraph:  buildInstanceFlowGraph(bundle),
-	}
-
-	if instance.CurrentNodeID != nil {
-		if name, ok := bundle.NodeNameMap[*instance.CurrentNodeID]; ok {
-			detail.Instance.CurrentNodeName = &name
-		}
 	}
 
 	detail.VoidRecord, detail.VoidRequest, err = loadVoidDetail(ctx, db, &instance)

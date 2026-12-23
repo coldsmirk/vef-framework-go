@@ -1,6 +1,7 @@
 package business
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -132,6 +133,31 @@ func (r *Registry) Descriptors() []approval.BusinessKindDescriptor {
 	}
 
 	return ds
+}
+
+// CanViewProgress asks the kind behind the instance whether someone outside its
+// approval may follow it. An instance started before its flow had a kind is
+// answered for by the kind the flow has since taken. One no registered kind
+// speaks for — a form flow, or a kind whose module is not assembled — stays
+// with its participants.
+func (r *Registry) CanViewProgress(ctx context.Context, db orm.DB, flow *approval.Flow, pc *approval.ProgressContext) (bool, error) {
+	if pc.Instance.BusinessRef == nil {
+		return false, nil
+	}
+
+	kind := cmp.Or(pc.Instance.BusinessKind, flow.BusinessKind)
+	if kind == nil {
+		return false, nil
+	}
+
+	h, _ := r.Lookup(*kind)
+
+	authorizer, ok := h.(approval.ProgressAuthorizer)
+	if !ok {
+		return false, nil
+	}
+
+	return authorizer.CanViewProgress(ctx, db, pc)
 }
 
 func (r *Registry) View(ctx context.Context, db orm.DB, vc *approval.ViewContext) (any, error) {

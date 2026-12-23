@@ -38,6 +38,7 @@ func TestRegisterHandlers(t *testing.T) {
 		new(FindMyCCRecordsHandler),
 		new(GetMyPendingCountsHandler),
 		new(GetMyInstanceDetailHandler),
+		new(GetInstanceProgressHandler),
 		new(FindAvailableFlowsHandler),
 		new(GetStartFormHandler),
 		new(FindAdminInstancesHandler),
@@ -114,6 +115,13 @@ func TestRegisterHandlers(t *testing.T) {
 			defer recoverDispatch(&err)
 
 			_, err = cqrs.Send[GetMyInstanceDetailQuery, *my.InstanceDetail](context.Background(), bus, GetMyInstanceDetailQuery{})
+
+			return err
+		}},
+		{"GetInstanceProgress", func() (err error) {
+			defer recoverDispatch(&err)
+
+			_, err = cqrs.Send[GetInstanceProgressQuery, *approval.InstanceProgress](context.Background(), bus, GetInstanceProgressQuery{})
 
 			return err
 		}},

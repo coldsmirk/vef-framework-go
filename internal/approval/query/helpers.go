@@ -8,6 +8,7 @@ import (
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/approval/admin"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/service"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/page"
 	"github.com/coldsmirk/vef-framework-go/result"
@@ -37,10 +38,10 @@ func applyLabelsFilter(cb orm.ConditionBuilder, labels map[string]string) {
 }
 
 // instanceDetailBundle holds the full set of related records needed to build an
-// instance-detail DTO. Both GetAdminInstanceDetailHandler and
-// GetMyInstanceDetailHandler load the same record set; this struct lets them
-// share a single loadInstanceDetailBundle helper and apply their own auth gate
-// and DTO projection on top.
+// instance-detail DTO. The admin detail, the self-service detail and the progress
+// view load the same record set; this struct lets them share a single
+// loadInstanceDetailBundle helper and apply their own auth gate and DTO
+// projection on top.
 type instanceDetailBundle struct {
 	Instance    approval.Instance
 	Flow        approval.Flow
@@ -69,6 +70,27 @@ type instanceDetailBundle struct {
 	// pinned to the same version, used to build the read-only progress graph.
 	// Nil when the version has no graph or is missing.
 	FlowSchema *approval.FlowDefinition
+}
+
+// participation reports how the user takes part in the instance.
+func (b *instanceDetailBundle) participation(userID string) *approval.Participation {
+	hasCC := slices.ContainsFunc(b.CCRecords, func(record approval.CCRecord) bool { return record.CCUserID == userID })
+
+	return service.ResolveParticipation(&b.Instance, b.Tasks, hasCC, userID)
+}
+
+// currentNodeName names the node the instance sits on, nil when it sits on none.
+func (b *instanceDetailBundle) currentNodeName() *string {
+	if b.Instance.CurrentNodeID == nil {
+		return nil
+	}
+
+	name, ok := b.NodeNameMap[*b.Instance.CurrentNodeID]
+	if !ok {
+		return nil
+	}
+
+	return &name
 }
 
 // loadInstanceDetailBundle loads the instance identified by instanceID together

@@ -3,6 +3,7 @@ package resource_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -16,6 +17,11 @@ import (
 type BookingHandler struct {
 	blocked  atomic.Bool
 	released sync.Map
+}
+
+// CanViewProgress opens a booking's approval to the front desk.
+func (*BookingHandler) CanViewProgress(_ context.Context, _ orm.DB, pc *approval.ProgressContext) (bool, error) {
+	return slices.Contains(pc.Principal.Roles, "front-desk"), nil
 }
 
 func (*BookingHandler) Describe() approval.BusinessKindDescriptor {

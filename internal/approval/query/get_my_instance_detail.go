@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"slices"
 
 	"github.com/coldsmirk/go-collections"
 
@@ -47,10 +46,7 @@ func (h *GetMyInstanceDetailHandler) Handle(ctx context.Context, query GetMyInst
 		return nil, err
 	}
 
-	// Check participant membership.
-	hasCC := slices.ContainsFunc(bundle.CCRecords, func(record approval.CCRecord) bool { return record.CCUserID == query.Viewer.ID })
-
-	participation := service.ResolveParticipation(&bundle.Instance, bundle.Tasks, hasCC, query.Viewer.ID)
+	participation := bundle.participation(query.Viewer.ID)
 	if !participation.IsParticipant() {
 		return nil, approval.ErrAccessDenied
 	}
@@ -65,20 +61,21 @@ func (h *GetMyInstanceDetailHandler) Handle(ctx context.Context, query GetMyInst
 
 	detail := &my.InstanceDetail{
 		Instance: my.InstanceInfo{
-			InstanceID:    instance.ID,
-			InstanceNo:    instance.InstanceNo,
-			Title:         instance.Title,
-			FlowID:        instance.FlowID,
-			FlowCode:      instance.FlowCode,
-			FlowName:      flow.Name,
-			FlowIcon:      flow.Icon,
-			Labels:        flow.Labels,
-			Applicant:     instance.Applicant(),
-			Status:        string(instance.Status),
-			CurrentNodeID: instance.CurrentNodeID,
-			BusinessRef:   instance.BusinessRef,
-			BusinessKind:  instance.BusinessKind,
-			VoidPolicy:    flow.VoidPolicy, VoidFlowCode: flow.VoidFlowCode,
+			InstanceID:      instance.ID,
+			InstanceNo:      instance.InstanceNo,
+			Title:           instance.Title,
+			FlowID:          instance.FlowID,
+			FlowCode:        instance.FlowCode,
+			FlowName:        flow.Name,
+			FlowIcon:        flow.Icon,
+			Labels:          flow.Labels,
+			Applicant:       instance.Applicant(),
+			Status:          string(instance.Status),
+			CurrentNodeID:   instance.CurrentNodeID,
+			CurrentNodeName: bundle.currentNodeName(),
+			BusinessRef:     instance.BusinessRef,
+			BusinessKind:    instance.BusinessKind,
+			VoidPolicy:      flow.VoidPolicy, VoidFlowCode: flow.VoidFlowCode,
 			FormData:   stripHiddenFormData(instance.FormData, fieldPermissions),
 			Globals:    h.formGlobals.Visible(instance.FlowCode, instance.Globals),
 			CreatedAt:  instance.CreatedAt,
@@ -90,12 +87,6 @@ func (h *GetMyInstanceDetailHandler) Handle(ctx context.Context, query GetMyInst
 		AvailableActions: h.computeActions(instance, bundle.Tasks, bundle.FlowNodes, query.Viewer.ID),
 		FieldPermissions: fieldPermissions,
 		MyTask:           buildViewerTask(bundle, query.Viewer.ID),
-	}
-
-	if instance.CurrentNodeID != nil {
-		if name, ok := bundle.NodeNameMap[*instance.CurrentNodeID]; ok {
-			detail.Instance.CurrentNodeName = &name
-		}
 	}
 
 	detail.VoidRecord, detail.VoidRequest, err = loadVoidDetail(ctx, db, &instance)
