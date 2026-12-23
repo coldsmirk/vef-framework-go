@@ -41,6 +41,18 @@ type DataPermissionResolver interface {
 	ResolveDataScope(ctx context.Context, principal *Principal, permission string) (DataScope, error)
 }
 
+// RecordAccessChecker decides whether a principal may read a single record by
+// the rule that narrows the record's list: a permission and the data scope
+// granted with it. Use it where a record gates something else — the progress of
+// its approval, a file it holds — so the gate cannot drift from the list.
+type RecordAccessChecker interface {
+	// CanRead reports whether the principal holds the permission and the query,
+	// narrowed by the permission's data scope, still finds a row. The query
+	// selects the record from a model, whose columns the scope reads, and is
+	// spent by the call.
+	CanRead(ctx context.Context, principal *Principal, permission string, query orm.SelectQuery) (bool, error)
+}
+
 // DataPermissionApplier applies data permission filters to database queries.
 // Wraps the resolution and application of DataScope into a single operation.
 type DataPermissionApplier interface {

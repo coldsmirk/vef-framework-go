@@ -104,6 +104,7 @@ var Module = fx.Module(
 			NewRBACDataPermissionResolver,
 			fx.ParamTags(`optional:"true"`),
 		),
+		NewRecordAccessChecker,
 		fx.Annotate(
 			NewAuthResource,
 			fx.ResultTags(`group:"vef:api:resources"`),
