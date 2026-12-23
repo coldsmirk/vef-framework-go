@@ -33,8 +33,9 @@ type ddlOp struct {
 // layoutPlan is what moving the tables from one layout to another takes.
 type layoutPlan struct {
 	ops []ddlOp
-	// recreated reports that an existing column was dropped and added again
-	// with another shape, so existing rows must be refilled.
+	// recreated reports that an existing column or child table was dropped and
+	// added again for other values — another shape or another field — so
+	// existing rows must be refilled.
 	recreated bool
 }
 
@@ -54,6 +55,14 @@ func planLayout(current, desired []tableSpec) layoutPlan {
 		wanted[table.Name] = struct{}{}
 
 		old, ok := existing[table.Name]
+		if ok && old.FieldKey != table.FieldKey {
+			// Two detail-table keys may share a physical name; the rows of one
+			// are not the other's.
+			plan.ops = append(plan.ops, ddlOp{kind: opDropTable, table: old})
+			plan.recreated = true
+			ok = false
+		}
+
 		if !ok {
 			plan.ops = append(plan.ops, ddlOp{kind: opCreateTable, table: table})
 
@@ -80,7 +89,7 @@ func (p *layoutPlan) planColumns(old, table tableSpec) {
 		}
 
 		next, ok := table.column(column.Name)
-		if !ok || next.Shape != column.Shape {
+		if !ok || !column.continues(next) {
 			p.ops = append(p.ops, ddlOp{kind: opDropColumn, table: table, column: column})
 			p.recreated = p.recreated || ok
 		}
@@ -94,7 +103,7 @@ func (p *layoutPlan) planColumns(old, table tableSpec) {
 		prev, ok := old.column(column.Name)
 
 		switch {
-		case !ok || prev.Shape != column.Shape:
+		case !ok || !prev.continues(column):
 			p.ops = append(p.ops, ddlOp{kind: opAddColumn, table: table, column: column})
 		case prev.Label != column.Label:
 			p.ops = append(p.ops, ddlOp{kind: opColumnComment, table: table, column: column})

@@ -39,13 +39,13 @@ type Projector struct {
 	engine expression.Engine
 	locker lock.Locker
 
-	mu     sync.Mutex
-	chains map[string]*chain
+	mu      sync.Mutex
+	mirrors map[string]*mirror
 }
 
 // NewProjector creates a Projector for the primary data source's dialect.
 func NewProjector(db orm.DB, kind config.DBKind, engine expression.Engine, locker lock.Locker) *Projector {
-	return &Projector{db: db, kind: kind, engine: engine, locker: locker, chains: map[string]*chain{}}
+	return &Projector{db: db, kind: kind, engine: engine, locker: locker, mirrors: map[string]*mirror{}}
 }
 
 // Report summarizes a reprojection: how many instances it wrote and which
@@ -139,7 +139,7 @@ func (p *Projector) SyncInstanceProjection(ctx context.Context, db orm.DB, insta
 		return err
 	}
 
-	c, err := p.chainFor(ctx, db, storage)
+	m, err := p.mirrorOf(ctx, db, storage)
 	if err != nil {
 		return err
 	}
@@ -148,14 +148,14 @@ func (p *Projector) SyncInstanceProjection(ctx context.Context, db orm.DB, insta
 		logger.Warnf("Form projection of instance %s: the value of %q does not fit its column and is written as NULL", instance.ID, key)
 	}
 
-	data, ok := c.project(ctx, instance.FlowVersionID, instance.FormData, misfit)
+	data, ok := m.project(ctx, instance.FlowVersionID, instance.FormData, misfit)
 	if !ok {
 		logger.Warnf("Form projection of instance %s skipped: version %s is newer than the projection tables", instance.ID, instance.FlowVersionID)
 
 		return nil
 	}
 
-	return writeProjection(ctx, db, c.tables, []projected{{
+	return writeProjection(ctx, db, m.tables, []projected{{
 		instanceID: instance.ID,
 		versionID:  instance.FlowVersionID,
 		data:       data,
@@ -218,7 +218,12 @@ func (p *Projector) align(
 	storage *approval.FormStorage,
 	version *approval.FlowVersion,
 ) (*Report, error) {
-	desired, err := buildTables(storage.TableName, flow.Name, version.FormFields)
+	c, err := p.buildChain(ctx, p.db, version)
+	if err != nil {
+		return nil, err
+	}
+
+	desired, err := c.layout(storage.TableName, flow.Name, currentLayout)
 	if err != nil {
 		return nil, err
 	}
@@ -249,11 +254,12 @@ func (p *Projector) align(
 }
 
 // needsReprojection reports whether moving the tables to version changes
-// what existing rows hold: new tables, a recreated column, conversion rules,
-// or tables that do not mirror the version the rules were written against.
-// Adding or dropping fields, or relabeling them, changes no existing value.
+// what existing rows hold: new tables, tables built by earlier derivation
+// rules, a recreated column, conversion rules, or tables that do not mirror
+// the version the rules were written against. Adding, retiring, restoring,
+// dropping or relabeling fields changes no value that stays.
 func needsReprojection(storage *approval.FormStorage, version *approval.FlowVersion, plan layoutPlan) bool {
-	if storage.VersionID == nil {
+	if storage.VersionID == nil || storage.LayoutRevision != currentLayout {
 		return true
 	}
 
@@ -273,7 +279,7 @@ func needsReprojection(storage *approval.FormStorage, version *approval.FlowVers
 // that each lock their instance rows: an approval action writing the same
 // instance waits, and whichever writes last works from the current form data.
 func (p *Projector) reproject(ctx context.Context, storage *approval.FormStorage) (*Report, error) {
-	c, err := p.chainFor(ctx, p.db, storage)
+	m, err := p.mirrorOf(ctx, p.db, storage)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +299,7 @@ func (p *Projector) reproject(ctx context.Context, storage *approval.FormStorage
 				return err
 			}
 
-			return writeProjection(ctx, tx, c.tables, c.projectAll(ctx, instances, failures))
+			return writeProjection(ctx, tx, m.tables, m.projectAll(ctx, instances, failures))
 		}); err != nil {
 			return nil, err
 		}
@@ -310,7 +316,7 @@ func (p *Projector) reproject(ctx context.Context, storage *approval.FormStorage
 		Model((*approval.FormStorage)(nil)).
 		Set("is_stale", false).
 		Where(func(cb orm.ConditionBuilder) {
-			cb.PKEquals(storage.ID).Equals("version_id", c.targetID)
+			cb.PKEquals(storage.ID).Equals("version_id", m.targetID)
 		}).
 		Exec(ctx); err != nil {
 		return nil, fmt.Errorf("mark form storage current: %w", err)
@@ -368,19 +374,18 @@ func nextInstances(
 	return instances, nil
 }
 
-// mirroredTables derives the tables as they stand: the layout of the
-// mirrored version, nil when none is built.
+// mirroredTables derives the tables as they stand, nil when none is built.
 func (p *Projector) mirroredTables(ctx context.Context, storage *approval.FormStorage) ([]tableSpec, error) {
 	if storage.VersionID == nil {
 		return nil, nil
 	}
 
-	mirrored, err := loadVersion(ctx, p.db, *storage.VersionID)
+	m, err := p.mirrorOf(ctx, p.db, storage)
 	if err != nil {
 		return nil, err
 	}
 
-	return buildTables(storage.TableName, "", mirrored.FormFields)
+	return m.tables, nil
 }
 
 // ddlScope runs DDL with the storage record it implies. PostgreSQL and SQLite
@@ -395,15 +400,15 @@ func (p *Projector) ddlScope(ctx context.Context, fn func(context.Context, orm.D
 	return p.db.RunInTx(ctx, fn)
 }
 
-// chainFor returns the conversion chain into the structure a flow's tables
-// mirror, cached per flow until the mirrored version changes. Versions never
-// change once deployed, so a cached chain cannot go stale on another node.
-func (p *Projector) chainFor(ctx context.Context, db orm.DB, storage *approval.FormStorage) (*chain, error) {
+// mirrorOf returns the conversion chain into the structure a flow's tables
+// mirror, cached per flow until the tables change. Versions never change once
+// deployed, so a cached mirror cannot go stale on another node.
+func (p *Projector) mirrorOf(ctx context.Context, db orm.DB, storage *approval.FormStorage) (*mirror, error) {
 	p.mu.Lock()
-	cached := p.chains[storage.FlowID]
+	cached := p.mirrors[storage.FlowID]
 	p.mu.Unlock()
 
-	if cached != nil && cached.targetID == *storage.VersionID && cached.tableName == storage.TableName {
+	if cached != nil && cached.isOf(storage) {
 		return cached, nil
 	}
 
@@ -417,22 +422,23 @@ func (p *Projector) chainFor(ctx context.Context, db orm.DB, storage *approval.F
 		return nil, err
 	}
 
-	if c.tables, err = buildTables(storage.TableName, "", target.FormFields); err != nil {
+	tables, err := c.layout(storage.TableName, "", storage.LayoutRevision)
+	if err != nil {
 		return nil, err
 	}
 
-	c.tableName = storage.TableName
+	m := &mirror{chain: c, tableName: storage.TableName, revision: storage.LayoutRevision, tables: tables}
 
 	p.mu.Lock()
-	p.chains[storage.FlowID] = c
+	p.mirrors[storage.FlowID] = m
 	p.mu.Unlock()
 
-	return c, nil
+	return m, nil
 }
 
 // buildChain orders the flow's versions as they were published, the target
-// last — after them when it is not published yet — and compiles each
-// version's step.
+// last — after them when it is not published yet — and derives each version's
+// structure and step from the one before.
 func (p *Projector) buildChain(ctx context.Context, db orm.DB, target *approval.FlowVersion) (*chain, error) {
 	var versions []approval.FlowVersion
 	if err := db.NewSelect().
@@ -460,13 +466,18 @@ func (p *Projector) buildChain(ctx context.Context, db orm.DB, target *approval.
 	}
 
 	c := &chain{
-		targetID: target.ID,
-		position: make(map[string]int, len(ordered)),
-		steps:    make([]*step, len(ordered)),
+		targetID:   target.ID,
+		formFields: target.FormFields,
+		position:   make(map[string]int, len(ordered)),
+		steps:      make([]*step, len(ordered)),
 	}
 
+	var structure []projectedField
+
 	for i, version := range ordered {
-		s, err := compileStep(p.engine, version.FormFields, version.FormMigration)
+		structure = succeed(structure, version.FormFields, version.FormMigration)
+
+		s, err := compileStep(p.engine, structure, version.FormMigration)
 		if err != nil {
 			return nil, err
 		}
@@ -509,11 +520,12 @@ func checkBase(ctx context.Context, db orm.DB, storage *approval.FormStorage, ve
 }
 
 // recordMirror records which version's structure a flow's tables have — nil
-// for no tables — and whether rows are left to project into it.
+// for no tables — by the current derivation rules, and whether rows are left
+// to project into it.
 func recordMirror(ctx context.Context, db orm.DB, storage *approval.FormStorage, versionID *string, stale bool) error {
-	storage.VersionID, storage.IsStale = versionID, stale
+	storage.VersionID, storage.LayoutRevision, storage.IsStale = versionID, currentLayout, stale
 
-	if _, err := db.NewUpdate().Model(storage).Select("version_id", "is_stale").WherePK().Exec(ctx); err != nil {
+	if _, err := db.NewUpdate().Model(storage).Select("version_id", "layout_revision", "is_stale").WherePK().Exec(ctx); err != nil {
 		return fmt.Errorf("update form storage: %w", err)
 	}
 

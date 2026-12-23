@@ -170,18 +170,19 @@ func (r *FlowResource) Create(ctx fiber.Ctx, params CreateFlowParams) error {
 }
 
 // FormMigrationParams carries the conversion rules of a design for a flow with
-// table storage; the version they read is always the published one, resolved by
-// the server.
+// table storage, and the removed fields whose columns go for good; the version
+// they read is always the published one, resolved by the server.
 type FormMigrationParams struct {
-	Fields []approval.FieldMigration `json:"fields"`
+	Fields  []approval.FieldMigration `json:"fields"`
+	Dropped []string                  `json:"dropped"`
 }
 
-func (p *FormMigrationParams) fields() []approval.FieldMigration {
+func (p *FormMigrationParams) rules() storage.MigrationRules {
 	if p == nil {
-		return nil
+		return storage.MigrationRules{}
 	}
 
-	return p.Fields
+	return storage.MigrationRules{Fields: p.Fields, Dropped: p.Dropped}
 }
 
 // DeployFlowParams contains the parameters for deploying a flow definition.
@@ -207,7 +208,7 @@ func (r *FlowResource) Deploy(ctx fiber.Ctx, params DeployFlowParams) error {
 			Description:    params.Description,
 			FlowDefinition: params.FlowDefinition,
 			FormSchema:     params.FormSchema,
-			FormMigration:  params.FormMigration.fields(),
+			FormMigration:  params.FormMigration.rules(),
 		},
 	)
 	if err != nil {
@@ -236,7 +237,7 @@ func (r *FlowResource) PreviewFormMigration(ctx fiber.Ctx, params PreviewFormMig
 		query.PreviewFormMigrationQuery{
 			FlowID:        params.FlowID,
 			FormSchema:    params.FormSchema,
-			FormMigration: params.FormMigration.fields(),
+			FormMigration: params.FormMigration.rules(),
 		},
 	)
 	if err != nil {

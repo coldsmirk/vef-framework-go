@@ -39,15 +39,14 @@ func TestLookupRowValue(t *testing.T) {
 }
 
 func TestRowArgs(t *testing.T) {
-	tables, err := buildTables("check", "", []approval.FormFieldDefinition{
+	tables := buildTables("check", "", projectFields([]approval.FormFieldDefinition{
 		{Key: "total", Kind: approval.FieldNumber, ColumnType: approval.ColumnInteger},
 		{
 			Key: "checks", Kind: approval.FieldTable,
 			FixedRows: &approval.TableFixedRows{ItemKey: "item", Single: fixedItems()},
 			Columns:   []approval.FormFieldDefinition{{Key: "qty", Kind: approval.FieldNumber, ColumnType: approval.ColumnInteger}},
 		},
-	})
-	require.NoError(t, err, "The fields should derive tables")
+	}))
 
 	m := misfits{}
 	item := projected{instanceID: "inst-1", versionID: "ver-1", misfit: m.record}
@@ -73,8 +72,7 @@ func TestRowArgs(t *testing.T) {
 }
 
 func TestTableRows(t *testing.T) {
-	tables, err := buildTables("t", "", []approval.FormFieldDefinition{{Key: "items", Kind: approval.FieldTable}})
-	require.NoError(t, err, "The fields should derive tables")
+	tables := buildTables("t", "", projectFields([]approval.FormFieldDefinition{{Key: "items", Kind: approval.FieldTable}}))
 
 	data := map[string]any{"items": []any{map[string]any{"a": 1.0}}}
 

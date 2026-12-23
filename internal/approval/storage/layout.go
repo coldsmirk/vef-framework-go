@@ -1,8 +1,6 @@
 package storage
 
 import (
-	"cmp"
-
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/i18n"
 )
@@ -39,10 +37,6 @@ func (s ColumnShape) accepts(before ColumnShape) bool {
 		return false
 	}
 }
-
-// cellShape is the shape a fixed-row {value, label} cell carries through a
-// conversion; it projects into two text columns.
-var cellShape = ColumnShape{Type: approval.ColumnJSON}
 
 // shapeOf resolves the column shape a form field projects into. The field's
 // explicit column type wins; a field without one falls back by kind.
@@ -90,33 +84,6 @@ func shapeOf(field approval.FormFieldDefinition) ColumnShape {
 	}
 }
 
-// rowKey is one key of a detail-table row a conversion carries: a column, or
-// a fixed-row group or item cell.
-type rowKey struct {
-	Key   string
-	Shape ColumnShape
-}
-
-// rowKeys lists the keys of a detail-table field's rows: the fixed-row cells
-// first, then the columns.
-func rowKeys(field approval.FormFieldDefinition) []rowKey {
-	keys := make([]rowKey, 0, len(field.Columns)+2)
-
-	if field.FixedRows != nil {
-		if field.FixedRows.Grouped != nil {
-			keys = append(keys, rowKey{Key: field.FixedRows.Grouped.Key, Shape: cellShape})
-		}
-
-		keys = append(keys, rowKey{Key: field.FixedRows.ItemKey, Shape: cellShape})
-	}
-
-	for _, column := range field.Columns {
-		keys = append(keys, rowKey{Key: column.Key, Shape: shapeOf(column)})
-	}
-
-	return keys
-}
-
 // columnRole tells a built-in column from a data column.
 type columnRole int
 
@@ -139,6 +106,12 @@ type columnSpec struct {
 	SourceKey string
 	// Label is the column comment.
 	Label string
+}
+
+// continues reports whether next holds the same values as c: the same field in
+// the same shape. Two field keys may share a column name.
+func (c columnSpec) continues(next columnSpec) bool {
+	return c.SourceKey == next.SourceKey && c.Shape == next.Shape
 }
 
 // tableSpec is one physical projection table: the main table (FieldKey
@@ -164,15 +137,11 @@ func (t tableSpec) column(name string) (columnSpec, bool) {
 	return columnSpec{}, false
 }
 
-// buildTables derives a flow's projection tables from the form fields of the
+// buildTables derives a flow's projection tables from the structure of the
 // version they mirror: the main table holds one row per instance with a
-// column per scalar field, and each detail-table field gets a child table
-// with one row per detail line. flowName labels the tables in comments.
-func buildTables(tableName, flowName string, fields []approval.FormFieldDefinition) ([]tableSpec, error) {
-	if err := ValidateTableFormSchema(fields); err != nil {
-		return nil, err
-	}
-
+// column per scalar field, and each detail table gets a child table with one
+// row per detail line. flowName labels the tables in comments.
+func buildTables(tableName, flowName string, fields []projectedField) []tableSpec {
 	main := tableSpec{
 		Name:    MainTableName(tableName),
 		Label:   flowName,
@@ -181,43 +150,34 @@ func buildTables(tableName, flowName string, fields []approval.FormFieldDefiniti
 	tables := []tableSpec{main}
 
 	for _, field := range fields {
-		if field.Kind == approval.FieldTable {
+		if field.Class == classTable {
 			tables = append(tables, buildChildTable(tableName, flowName, field))
 
 			continue
 		}
 
-		tables[0].Columns = append(tables[0].Columns, dataColumn(field))
+		tables[0].Columns = append(tables[0].Columns, dataColumns(field)...)
 	}
 
 	tables[0].Columns = append(tables[0].Columns, builtinColumn(roleProjectedAt))
 
-	return tables, nil
+	return tables
 }
 
-func buildChildTable(tableName, flowName string, field approval.FormFieldDefinition) tableSpec {
-	label := fieldLabel(field)
+func buildChildTable(tableName, flowName string, field projectedField) tableSpec {
 	child := tableSpec{
 		Name:     childTableName(tableName, field.Key),
 		FieldKey: field.Key,
-		Label:    label,
+		Label:    commentLabel(field, field.Label),
 		Columns:  []columnSpec{builtinColumn(roleID), builtinColumn(roleInstanceID), builtinColumn(roleRowIndex)},
 	}
 
 	if flowName != "" {
-		child.Label = flowName + " - " + label
-	}
-
-	if rows := field.FixedRows; rows != nil {
-		if rows.Grouped != nil {
-			child.Columns = append(child.Columns, cellColumns(rows.Grouped.Key, i18n.T("approval_form_table_column_group"))...)
-		}
-
-		child.Columns = append(child.Columns, cellColumns(rows.ItemKey, cmp.Or(rows.ItemTitle, rows.ItemKey))...)
+		child.Label = flowName + " - " + child.Label
 	}
 
 	for _, column := range field.Columns {
-		child.Columns = append(child.Columns, dataColumn(column))
+		child.Columns = append(child.Columns, dataColumns(column)...)
 	}
 
 	child.Columns = append(child.Columns, builtinColumn(roleProjectedAt))
@@ -243,26 +203,29 @@ func builtinColumn(role columnRole) columnSpec {
 	return columnSpec{Name: column.name, Role: role, Label: i18n.T(column.message)}
 }
 
-func dataColumn(field approval.FormFieldDefinition) columnSpec {
-	return columnSpec{
-		Name:      sanitizeForIdentifier(field.Key),
-		Shape:     shapeOf(field),
-		SourceKey: field.Key,
-		Label:     fieldLabel(field),
+// dataColumns are the columns a scalar field or detail-table row key projects
+// into: its own, or a fixed-row cell's code and name.
+func dataColumns(field projectedField) []columnSpec {
+	names := physicalNames(field)
+	if field.Class != classCell {
+		return []columnSpec{{Name: names[0], Shape: field.Shape, SourceKey: field.Key, Label: commentLabel(field, field.Label)}}
 	}
-}
 
-func cellColumns(cellKey, label string) []columnSpec {
-	valueCol, labelCol := fixedRowColumnNames(cellKey)
 	text := ColumnShape{Type: approval.ColumnText}
-	data := map[string]any{"label": label}
+	data := map[string]any{"label": field.Label}
 
 	return []columnSpec{
-		{Name: valueCol, Shape: text, SourceKey: cellKey + ".value", Label: i18n.T("approval_form_table_column_cell_value", data)},
-		{Name: labelCol, Shape: text, SourceKey: cellKey + ".label", Label: i18n.T("approval_form_table_column_cell_label", data)},
+		{Name: names[0], Shape: text, SourceKey: field.Key + ".value", Label: commentLabel(field, i18n.T("approval_form_table_column_cell_value", data))},
+		{Name: names[1], Shape: text, SourceKey: field.Key + ".label", Label: commentLabel(field, i18n.T("approval_form_table_column_cell_label", data))},
 	}
 }
 
-func fieldLabel(field approval.FormFieldDefinition) string {
-	return cmp.Or(field.Label, field.Key)
+// commentLabel is a label as the comment of a field's column or table shows
+// it: a retired field's says so, since new rows leave it NULL.
+func commentLabel(field projectedField, label string) string {
+	if !field.IsRetired {
+		return label
+	}
+
+	return i18n.T("approval_form_table_column_retired", map[string]any{"label": label})
 }

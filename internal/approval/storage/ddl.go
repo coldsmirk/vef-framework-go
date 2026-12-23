@@ -9,7 +9,7 @@ import (
 
 // The DDL renderers interpolate table and column names: buildTables composes
 // them only from a validated storage table name and field keys that passed
-// ValidateTableFormSchema. Comments are user text and go through
+// ValidateTableFormSchema or, for a retired field, namePool.admit. Comments are user text and go through
 // quoteComment, since DDL cannot bind arguments.
 
 // createTableStatements renders the CREATE TABLE of a projection table and,

@@ -122,8 +122,10 @@ type FlowVersion struct {
 // the source of truth every read path uses. The tables are the structured,
 // queryable copy for reports — apv_form_<TableName> for the main table and
 // apv_form_<TableName>__<field> for each detail-table field — and always hold
-// every instance of the flow projected into the structure of VersionID. A flow
-// without one stores form data in apv_instance.form_data alone.
+// every instance of the flow projected into the structure of VersionID: its own
+// fields, and those of earlier versions it no longer has, whose columns stay
+// (see FormMigration.Dropped). A flow without one stores form data in
+// apv_instance.form_data alone.
 type FormStorage struct {
 	orm.BaseModel `bun:"table:apv_form_storage,alias:afst"`
 	orm.FullAuditedModel
@@ -135,6 +137,10 @@ type FormStorage struct {
 	// VersionID is the version whose structure the tables mirror; nil until
 	// they are built, which a flow's first publish does.
 	VersionID *string `json:"versionId" bun:"version_id,nullzero"`
+	// LayoutRevision is the revision of the rules the tables were derived by.
+	// The framework keeps it, so tables an earlier release built are written
+	// as they are until the next publish or rebuild aligns them.
+	LayoutRevision int `json:"-" bun:"layout_revision"`
 	// IsStale reports that the tables already have VersionID's structure but
 	// not every existing instance has been projected into it yet.
 	IsStale bool `json:"isStale" bun:"is_stale"`

@@ -19,7 +19,7 @@ type PreviewFormMigrationQuery struct {
 
 	FlowID        string
 	FormSchema    json.RawMessage
-	FormMigration []approval.FieldMigration
+	FormMigration storage.MigrationRules
 }
 
 // PreviewFormMigrationHandler handles the PreviewFormMigrationQuery.

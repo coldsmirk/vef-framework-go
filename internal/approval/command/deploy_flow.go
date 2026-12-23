@@ -31,7 +31,7 @@ type DeployFlowCmd struct {
 	FormSchema     json.RawMessage
 	// FormMigration is how the version's data derives from the published
 	// version's, for a flow with table storage; see approval.FormMigration.
-	FormMigration []approval.FieldMigration
+	FormMigration storage.MigrationRules
 }
 
 // assigneeProvider is the interface for accessing assignees from typed node data.
@@ -240,7 +240,7 @@ func (h *DeployFlowHandler) formMigration(
 	db orm.DB,
 	flowID string,
 	fields []approval.FormFieldDefinition,
-	rules []approval.FieldMigration,
+	rules storage.MigrationRules,
 ) (*approval.FormMigration, error) {
 	formStorage, err := storage.LoadStorage(ctx, db, flowID)
 	if err != nil {
@@ -248,7 +248,7 @@ func (h *DeployFlowHandler) formMigration(
 	}
 
 	if formStorage == nil {
-		if len(rules) > 0 {
+		if !rules.IsEmpty() {
 			return nil, fmt.Errorf("%w: the flow has no storage tables to convert into", approval.ErrFormMigrationInvalid)
 		}
 

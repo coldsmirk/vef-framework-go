@@ -526,6 +526,8 @@ CREATE TABLE IF NOT EXISTS apv_form_storage (
     table_name VARCHAR(32) NOT NULL,
     -- Version whose structure the tables mirror; NULL = no table exists
     version_id VARCHAR(32),
+    -- Revision of the rules the tables were derived by
+    layout_revision INTEGER NOT NULL DEFAULT 1,
     -- Structure already mirrors version_id, existing rows not all reprojected yet
     is_stale BOOLEAN NOT NULL DEFAULT 0,
     CONSTRAINT uk_apv_form_storage__flow_id UNIQUE (flow_id),

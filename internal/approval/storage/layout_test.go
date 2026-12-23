@@ -91,11 +91,10 @@ func TestShapeOf(t *testing.T) {
 
 func TestBuildTables(t *testing.T) {
 	t.Run("MainTable", func(t *testing.T) {
-		tables, err := buildTables("leave", "Leave", []approval.FormFieldDefinition{
+		tables := buildTables("leave", "Leave", projectFields([]approval.FormFieldDefinition{
 			{Key: "reason", Kind: approval.FieldTextarea, Label: "Reason"},
 			{Key: "Start Date", Kind: approval.FieldDate},
-		})
-		require.NoError(t, err, "Clean fields should derive tables")
+		}))
 		require.Len(t, tables, 1, "A form without detail tables has a main table alone")
 
 		main := tables[0]
@@ -123,12 +122,11 @@ func TestBuildTables(t *testing.T) {
 	})
 
 	t.Run("ChildTable", func(t *testing.T) {
-		tables, err := buildTables("leave", "Leave", []approval.FormFieldDefinition{
+		tables := buildTables("leave", "Leave", projectFields([]approval.FormFieldDefinition{
 			{Key: "items", Kind: approval.FieldTable, Label: "Items", Columns: []approval.FormFieldDefinition{
 				{Key: "name", Kind: approval.FieldInput, Label: "Name"},
 			}},
-		})
-		require.NoError(t, err, "Detail tables should derive child tables")
+		}))
 		require.Len(t, tables, 2, "One main and one child table")
 
 		child := tables[1]
@@ -145,18 +143,16 @@ func TestBuildTables(t *testing.T) {
 	})
 
 	t.Run("ChildLabelWithoutFlowName", func(t *testing.T) {
-		tables, err := buildTables("leave", "", []approval.FormFieldDefinition{{Key: "items", Kind: approval.FieldTable}})
-		require.NoError(t, err, "Detail tables should derive child tables")
+		tables := buildTables("leave", "", projectFields([]approval.FormFieldDefinition{{Key: "items", Kind: approval.FieldTable}}))
 		assert.Equal(t, "items", tables[1].Label, "Without a flow name the child is labeled by its field")
 	})
 
 	t.Run("GroupedFixedRows", func(t *testing.T) {
-		tables, err := buildTables("check", "Check", []approval.FormFieldDefinition{{
+		tables := buildTables("check", "Check", projectFields([]approval.FormFieldDefinition{{
 			Key: "checks", Kind: approval.FieldTable,
 			FixedRows: &approval.TableFixedRows{ItemKey: "checkItem", ItemTitle: "Item", Grouped: fixedGrouping("checkGroup")},
 			Columns:   []approval.FormFieldDefinition{{Key: "owner", Kind: approval.FieldInput}},
-		}})
-		require.NoError(t, err, "Grouped fixed rows should derive a child table")
+		}}))
 
 		child := tables[1]
 		assert.Equal(t,
@@ -178,22 +174,40 @@ func TestBuildTables(t *testing.T) {
 			group.Label, "The group cell, which has no title, is labeled as the group rather than by its key")
 	})
 
-	t.Run("RejectsInvalidFields", func(t *testing.T) {
-		_, err := buildTables("leave", "", []approval.FormFieldDefinition{{Key: "id", Kind: approval.FieldInput}})
-		assert.ErrorIs(t, err, ErrReservedColumnName, "Invalid fields cannot derive tables")
-	})
-}
+	t.Run("RetiredFields", func(t *testing.T) {
+		retired := func(field projectedField) projectedField {
+			field.IsRetired = true
 
-func TestRowKeys(t *testing.T) {
-	keys := rowKeys(approval.FormFieldDefinition{
-		Key: "checks", Kind: approval.FieldTable,
-		FixedRows: &approval.TableFixedRows{ItemKey: "item", Grouped: fixedGrouping("group")},
-		Columns:   []approval.FormFieldDefinition{{Key: "qty", Kind: approval.FieldNumber}},
-	})
+			return field
+		}
+		label := func(s string) string {
+			return i18n.T("approval_form_table_column_retired", map[string]any{"label": s})
+		}
 
-	assert.Equal(t, []rowKey{
-		{Key: "group", Shape: cellShape},
-		{Key: "item", Shape: cellShape},
-		{Key: "qty", Shape: ColumnShape{Type: approval.ColumnDecimal, Scale: legacyNumberScale}},
-	}, keys, "Cells come first and carry as JSON, then the columns")
+		items := projectFields([]approval.FormFieldDefinition{{Key: "items", Kind: approval.FieldTable, Label: "Items"}})[0]
+		items.Columns = []projectedField{
+			{Key: "name", Label: "Name", Shape: ColumnShape{Type: approval.ColumnText}},
+			retired(projectedField{Key: "group", Label: "Group", Class: classCell, Shape: cellShape}),
+		}
+
+		tables := buildTables("leave", "Leave", []projectedField{
+			items,
+			retired(projectedField{Key: "note", Label: "Note", Shape: ColumnShape{Type: approval.ColumnText}}),
+			retired(projectedField{Key: "costs", Label: "Costs", Class: classTable}),
+		})
+		require.Len(t, tables, 3, "A retired detail table keeps its child table")
+
+		note, ok := tables[0].column("note")
+		require.True(t, ok, "A retired field keeps its column")
+		assert.Equal(t, label("Note"), note.Label, "The comment says the field is retired")
+
+		name, _ := tables[1].column("name")
+		assert.Equal(t, "Name", name.Label, "A field the form has is labeled as it is")
+
+		value, ok := tables[1].column("group_value")
+		require.True(t, ok, "A retired cell keeps both its columns")
+		assert.Equal(t, label(i18n.T("approval_form_table_column_cell_value", map[string]any{"label": "Group"})), value.Label,
+			"The cell's own comment is marked retired")
+		assert.Equal(t, "Leave - "+label("Costs"), tables[2].Label, "The child table's comment says the detail table is retired")
+	})
 }

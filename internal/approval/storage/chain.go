@@ -23,16 +23,16 @@ type rule struct {
 // step converts form data shaped by the version before it in a chain into
 // the shape of one version: each of the version's fields takes its rule's
 // source (by default the same key), evaluated through the rule's expression
-// and checked against the field's column shape. Fields the version does not
-// have are dropped.
+// and checked against the field's column shape. A retired field carries its
+// value on as it was; anything else is dropped.
 type step struct {
-	fields []approval.FormFieldDefinition
+	fields []projectedField
 	rules  map[string]*rule
 }
 
-// compileStep compiles one version's conversion step from its fields and the
-// rules recorded at deploy; a version without rules converts by key.
-func compileStep(engine expression.Engine, fields []approval.FormFieldDefinition, migration *approval.FormMigration) (*step, error) {
+// compileStep compiles one version's conversion step from its structure and
+// the rules recorded at deploy; a version without rules converts by key.
+func compileStep(engine expression.Engine, fields []projectedField, migration *approval.FormMigration) (*step, error) {
 	s := &step{fields: fields, rules: map[string]*rule{}}
 	if migration == nil {
 		return s, nil
@@ -60,10 +60,16 @@ func (s *step) apply(ctx context.Context, data map[string]any, misfit misfitFunc
 	out := make(map[string]any, len(s.fields))
 
 	for _, field := range s.fields {
+		if field.IsRetired {
+			carry(out, data, field.Key)
+
+			continue
+		}
+
 		r := s.rules[field.Key]
 		value, present := data[sourceKey(field.Key, r)]
 
-		if field.Kind == approval.FieldTable {
+		if field.Class == classTable {
 			if present {
 				out[field.Key] = s.applyRows(ctx, field, value, misfit)
 			}
@@ -71,7 +77,7 @@ func (s *step) apply(ctx context.Context, data map[string]any, misfit misfitFunc
 			continue
 		}
 
-		if converted, ok := convert(ctx, field.Key, shapeOf(field), r, value, present, data, misfit); ok {
+		if converted, ok := convert(ctx, field.Key, field.Shape, r, value, present, data, misfit); ok {
 			out[field.Key] = converted
 		}
 	}
@@ -79,21 +85,26 @@ func (s *step) apply(ctx context.Context, data map[string]any, misfit misfitFunc
 	return out
 }
 
-func (s *step) applyRows(ctx context.Context, field approval.FormFieldDefinition, value any, misfit misfitFunc) []any {
+func (s *step) applyRows(ctx context.Context, field projectedField, value any, misfit misfitFunc) []any {
 	rows := asRows(field.Key, value, misfit)
-	keys := rowKeys(field)
 	out := make([]any, 0, len(rows))
 
 	for _, row := range rows {
-		converted := make(map[string]any, len(keys))
+		converted := make(map[string]any, len(field.Columns))
 
-		for _, k := range keys {
-			key := field.Key + "." + k.Key
+		for _, column := range field.Columns {
+			if column.IsRetired {
+				carry(converted, row, column.Key)
+
+				continue
+			}
+
+			key := field.Key + "." + column.Key
 			r := s.rules[key]
-			v, present := row[sourceKey(k.Key, r)]
+			v, present := row[sourceKey(column.Key, r)]
 
-			if c, ok := convert(ctx, key, k.Shape, r, v, present, row, misfit); ok {
-				converted[k.Key] = c
+			if c, ok := convert(ctx, key, column.Shape, r, v, present, row, misfit); ok {
+				converted[column.Key] = c
 			}
 		}
 
@@ -101,6 +112,13 @@ func (s *step) applyRows(ctx context.Context, field approval.FormFieldDefinition
 	}
 
 	return out
+}
+
+// carry copies a retired value as it is.
+func carry(to, from map[string]any, key string) {
+	if value, ok := from[key]; ok {
+		to[key] = value
+	}
 }
 
 func sourceKey(key string, r *rule) string {
@@ -198,15 +216,63 @@ func asRows(key string, value any, misfit misfitFunc) []map[string]any {
 	return rows
 }
 
-// chain carries any instance's form data into the structure of the version a
-// flow's tables mirror. Versions are ordered as they were published, the
-// target last; each holds the step from its predecessor.
+// chain carries any instance's form data into the structure of its target
+// version. Versions are ordered as they were published, the target last; each
+// holds the step from its predecessor.
 type chain struct {
-	targetID  string
+	targetID string
+	// formFields are the target's own fields, as its form declares them.
+	formFields []approval.FormFieldDefinition
+	position   map[string]int
+	steps      []*step
+}
+
+// fields is the target's structure.
+func (c *chain) fields() []projectedField {
+	return c.steps[len(c.steps)-1].fields
+}
+
+// Revisions of the rules deriving a flow's tables from its versions, which
+// apv_form_storage records: tables stay as they were built until a publish or
+// a rebuild aligns them, so writes must follow the rules they were built by.
+const (
+	// layoutActiveFields gives the mirrored version's own fields a column.
+	layoutActiveFields = 1
+	// layoutRetiredFields also keeps the columns of the fields earlier
+	// versions had.
+	layoutRetiredFields = 2
+
+	currentLayout = layoutRetiredFields
+)
+
+// layout derives the tables mirroring the target. The target's own fields are
+// checked here, since their keys become identifiers in DDL.
+func (c *chain) layout(tableName, flowName string, revision int) ([]tableSpec, error) {
+	if err := ValidateTableFormSchema(c.formFields); err != nil {
+		return nil, err
+	}
+
+	fields := c.fields()
+	if revision == layoutActiveFields {
+		fields = activeFields(fields)
+	}
+
+	return buildTables(tableName, flowName, fields), nil
+}
+
+// mirror is the chain into the version a flow's tables mirror, with those
+// tables as they were built.
+type mirror struct {
+	*chain
+
 	tableName string
-	position  map[string]int
-	steps     []*step
+	revision  int
 	tables    []tableSpec
+}
+
+// isOf reports whether the mirror describes a flow's tables as they stand.
+func (m *mirror) isOf(storage *approval.FormStorage) bool {
+	return m.targetID == *storage.VersionID && m.tableName == storage.TableName && m.revision == storage.LayoutRevision
 }
 
 // projectAll converts instances into the target structure, counting the values

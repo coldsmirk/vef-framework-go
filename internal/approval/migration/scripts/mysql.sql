@@ -538,6 +538,7 @@ CREATE TABLE IF NOT EXISTS apv_form_storage (
     flow_id VARCHAR(32) NOT NULL COMMENT 'Flow',
     table_name VARCHAR(32) NOT NULL COMMENT 'Table Name',
     version_id VARCHAR(32) COMMENT 'Mirrored Version',
+    layout_revision INTEGER NOT NULL DEFAULT 1 COMMENT 'Layout Revision',
     is_stale BOOLEAN NOT NULL DEFAULT false COMMENT 'Stale',
     CONSTRAINT pk_apv_form_storage PRIMARY KEY (id),
     CONSTRAINT uk_apv_form_storage__flow_id UNIQUE (flow_id),

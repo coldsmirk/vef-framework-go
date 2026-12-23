@@ -2,11 +2,11 @@ package approval
 
 // FormMigration describes how a version's form data derives from the data of
 // the version it was deployed against, for a flow that has table storage (see
-// FormStorage). Such a flow keeps one set
-// of projection tables across its versions; the tables always hold every
-// instance projected into the structure of the version they mirror, so an
-// older instance's data is carried forward version by version through these
-// rules. The instance's own form_data is never rewritten.
+// FormStorage). Such a flow keeps one set of projection tables across its
+// versions; the tables always hold every instance projected into the structure
+// of the version they mirror, so an older instance's data is carried forward
+// version by version through these rules. The instance's own form_data is never
+// rewritten.
 type FormMigration struct {
 	// BaseVersionID is the version that was published when this one was
 	// deployed; the rules read its data. Empty when no version was published.
@@ -14,6 +14,11 @@ type FormMigration struct {
 	// Fields lists the rules. A field without a rule takes the base value
 	// stored under its own key.
 	Fields []FieldMigration `json:"fields,omitempty"`
+	// Dropped lists the fields — or "<tableField>.<column>" for a detail
+	// table's — whose column or table goes for good. A field an earlier
+	// version had and this one does not otherwise keeps its column, retired,
+	// with the values it holds.
+	Dropped []string `json:"dropped,omitempty"`
 }
 
 // FieldMigration derives one field — or one column of a detail table — from

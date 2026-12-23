@@ -379,9 +379,9 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 		_, _ = s.db.NewRaw("DROP TABLE IF EXISTS apv_form_resource_leave").Exec(s.ctx)
 	}()
 
-	schema := func(widget string) json.RawMessage {
+	schema := func(widget, key string) json.RawMessage {
 		return json.RawMessage(`{"version":2,"presentations":{"pc":{"children":[` +
-			`{"id":"F1","type":"` + widget + `","key":"due","label":"Due"}]}}}`)
+			`{"id":"F1","type":"` + widget + `","key":"` + key + `","label":"Due"}]}}}`)
 	}
 
 	res := s.rpc("create", map[string]any{
@@ -399,7 +399,7 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 	res = s.rpc("deploy", map[string]any{
 		"flowId":         flowID,
 		"flowDefinition": toMap(simpleFlowDef()),
-		"formSchema":     schema("textarea"),
+		"formSchema":     schema("textarea", "due"),
 	})
 	s.Require().True(res.IsOk(), "Should deploy: %s", res.Message)
 	versionID := s.ReadDataAsMap(res.Data)["id"]
@@ -414,7 +414,7 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 	s.Equal(versionID, formStorage["versionId"], "The graph names the mirrored version")
 	s.Equal(false, formStorage["isStale"], "Nothing is left to reproject")
 
-	res = s.rpc("preview_form_migration", map[string]any{"flowId": flowID, "formSchema": schema("date")})
+	res = s.rpc("preview_form_migration", map[string]any{"flowId": flowID, "formSchema": schema("date", "due")})
 	s.Require().True(res.IsOk(), "Should preview a retype: %s", res.Message)
 	preview := s.ReadDataAsMap(res.Data)
 	s.Equal(versionID, preview["baseVersionId"], "The preview is against the published version")
@@ -428,10 +428,25 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 	res = s.rpc("deploy", map[string]any{
 		"flowId":         flowID,
 		"flowDefinition": toMap(simpleFlowDef()),
-		"formSchema":     schema("date"),
+		"formSchema":     schema("date", "due"),
 	})
 	s.False(res.IsOk(), "Deploying the retype without a rule fails")
 	s.Equal(approval.ErrCodeFormMigrationRuleRequired, res.Code, "The failure asks for the rule")
+
+	other := schema("textarea", "other")
+	res = s.rpc("preview_form_migration", map[string]any{"flowId": flowID, "formSchema": other})
+	s.Require().True(res.IsOk(), "Should preview a removal: %s", res.Message)
+	preview = s.ReadDataAsMap(res.Data)
+	s.Contains(preview["changes"], map[string]any{"key": "due", "change": "removed", "isRuleRequired": false, "isRetained": true},
+		"A removed field keeps its column")
+	s.Equal([]any{}, preview["retired"], "Nothing was retired before, reported as an empty list")
+
+	res = s.rpc("preview_form_migration", map[string]any{
+		"flowId": flowID, "formSchema": other, "formMigration": map[string]any{"dropped": []string{"due"}},
+	})
+	s.Require().True(res.IsOk(), "Should preview a drop: %s", res.Message)
+	s.Contains(s.ReadDataAsMap(res.Data)["changes"], map[string]any{"key": "due", "change": "removed", "isRuleRequired": false},
+		"A dropped one does not")
 
 	res = s.rpc("rebuild_form_table", map[string]any{"flowId": flowID})
 	s.Require().True(res.IsOk(), "Should rebuild: %s", res.Message)

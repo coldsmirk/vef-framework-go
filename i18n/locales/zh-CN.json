@@ -213,6 +213,7 @@
   "approval_form_table_column_cell_value": "{{.label}}编码",
   "approval_form_table_column_cell_label": "{{.label}}名称",
   "approval_form_table_column_group": "分组",
+  "approval_form_table_column_retired": "{{.label}}（已停用）",
   "approval_binding_columns_conflict": "业务绑定的键列和写回列必须互不重复",
   "approval_binding_table_missing": "业务绑定配置的表不存在: {{.table}}",
   "approval_binding_column_missing": "业务绑定配置的列不存在: {{.column}}",

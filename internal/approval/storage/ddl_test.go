@@ -14,13 +14,12 @@ import (
 func ddlTables(t *testing.T) (main, child tableSpec) {
 	t.Helper()
 
-	tables, err := buildTables("leave", "Leave's form", []approval.FormFieldDefinition{
+	tables := buildTables("leave", "Leave's form", projectFields([]approval.FormFieldDefinition{
 		{Key: "reason", Kind: approval.FieldTextarea, Label: "Reason"},
 		{Key: "items", Kind: approval.FieldTable, Label: "Items", Columns: []approval.FormFieldDefinition{
 			{Key: "qty", Kind: approval.FieldNumber, ColumnType: approval.ColumnInteger, Label: "Qty"},
 		}},
-	})
-	require.NoError(t, err, "The fields should derive tables")
+	}))
 
 	return tables[0], tables[1]
 }

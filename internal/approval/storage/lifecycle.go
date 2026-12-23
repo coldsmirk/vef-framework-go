@@ -49,7 +49,7 @@ func (p *Projector) Reserve(ctx context.Context, db orm.DB, flow *approval.Flow,
 		return nil, approval.ErrFormTableNameTaken
 	}
 
-	storage = &approval.FormStorage{FlowID: flow.ID, TableName: tableName}
+	storage = &approval.FormStorage{FlowID: flow.ID, TableName: tableName, LayoutRevision: currentLayout}
 	if _, err := db.NewInsert().Model(storage).Exec(ctx); err != nil {
 		return nil, fmt.Errorf("insert form storage: %w", err)
 	}
@@ -135,7 +135,7 @@ func (p *Projector) PreviewEnable(ctx context.Context, flowID string) (*Report, 
 
 	// The rows are bound only to see which values fit, so the tables need no
 	// name.
-	tables, err := buildTables("", "", version.FormFields)
+	tables, err := c.layout("", "", currentLayout)
 	if err != nil {
 		return nil, err
 	}
@@ -238,9 +238,9 @@ func (p *Projector) requireStorage(ctx context.Context, flowID string) (*approva
 	return storage, nil
 }
 
-// dropTables drops every table a flow may have — those of the mirrored
-// version, and those of the published one (nil when none is), which an
-// interrupted build may have left behind — and records it.
+// dropTables drops every table a flow may have — those it mirrors, and those
+// of the published version (nil when none is), which an interrupted build may
+// have left behind — and records it.
 func (p *Projector) dropTables(
 	ctx context.Context,
 	storage *approval.FormStorage,
@@ -253,7 +253,12 @@ func (p *Projector) dropTables(
 	}
 
 	if published != nil {
-		built, err := buildTables(storage.TableName, "", published.FormFields)
+		c, err := p.buildChain(ctx, p.db, published)
+		if err != nil {
+			return err
+		}
+
+		built, err := c.layout(storage.TableName, "", currentLayout)
 		if err != nil {
 			return err
 		}

@@ -213,6 +213,7 @@
   "approval_form_table_column_cell_value": "{{.label}} code",
   "approval_form_table_column_cell_label": "{{.label}} name",
   "approval_form_table_column_group": "Group",
+  "approval_form_table_column_retired": "{{.label}} (retired)",
   "approval_binding_columns_conflict": "Business binding key and write-back columns must be distinct",
   "approval_binding_table_missing": "Business binding table does not exist: {{.table}}",
   "approval_binding_column_missing": "Business binding column does not exist: {{.column}}",

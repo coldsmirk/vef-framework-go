@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func mustStep(t *testing.T, fields []approval.FormFieldDefinition, rules ...appr
 		migration = &approval.FormMigration{Fields: rules}
 	}
 
-	s, err := compileStep(exprlang.New(), fields, migration)
+	s, err := compileStep(exprlang.New(), projectFields(fields), migration)
 	require.NoError(t, err, "The step should compile")
 
 	return s
@@ -41,7 +42,7 @@ func dateField(key string) approval.FormFieldDefinition {
 
 func TestCompileStep(t *testing.T) {
 	t.Run("RejectsBrokenExpression", func(t *testing.T) {
-		_, err := compileStep(exprlang.New(), []approval.FormFieldDefinition{textField("a")},
+		_, err := compileStep(exprlang.New(), projectFields([]approval.FormFieldDefinition{textField("a")}),
 			&approval.FormMigration{Fields: []approval.FieldMigration{{Key: "a", Expr: "value +"}}})
 		assert.Error(t, err, "An expression that does not compile must fail the step")
 	})
@@ -127,18 +128,48 @@ func TestStepApply(t *testing.T) {
 	})
 }
 
+// mustChain chains versions v1, v2, … of a flow, deriving each one's structure
+// from the one before.
+func mustChain(t *testing.T, versions ...approval.FlowVersion) *chain {
+	t.Helper()
+
+	var structure []projectedField
+
+	c := &chain{position: map[string]int{}}
+	for i, version := range versions {
+		structure = succeed(structure, version.FormFields, version.FormMigration)
+
+		s, err := compileStep(exprlang.New(), structure, version.FormMigration)
+		require.NoError(t, err, "The step should compile")
+
+		c.targetID = fmt.Sprintf("v%d", i+1)
+		c.formFields = version.FormFields
+		c.position[c.targetID] = i
+		c.steps = append(c.steps, s)
+	}
+
+	return c
+}
+
 func TestChainProject(t *testing.T) {
 	ctx := context.Background()
-	v1 := mustStep(t, []approval.FormFieldDefinition{textField("reason"), textField("note")})
-	v2 := mustStep(t, []approval.FormFieldDefinition{textField("purpose")}, approval.FieldMigration{Key: "purpose", From: "reason"})
-	v3 := mustStep(t, []approval.FormFieldDefinition{textField("purpose"), textField("note")})
-	c := &chain{targetID: "v3", position: map[string]int{"v1": 0, "v2": 1, "v3": 2}, steps: []*step{v1, v2, v3}}
+	c := mustChain(t,
+		approval.FlowVersion{FormFields: []approval.FormFieldDefinition{textField("reason"), textField("note"), textField("secret")}},
+		approval.FlowVersion{
+			FormFields: []approval.FormFieldDefinition{textField("purpose")},
+			FormMigration: &approval.FormMigration{
+				Fields:  []approval.FieldMigration{{Key: "purpose", From: "reason"}},
+				Dropped: []string{"secret"},
+			},
+		},
+		approval.FlowVersion{FormFields: []approval.FormFieldDefinition{textField("purpose"), textField("note"), textField("secret")}},
+	)
 
 	t.Run("CarriesOldVersionsThroughEveryStep", func(t *testing.T) {
-		got, ok := c.project(ctx, "v1", map[string]any{"reason": "trip", "note": "n"}, misfits{}.record)
+		got, ok := c.project(ctx, "v1", map[string]any{"reason": "trip", "note": "n", "secret": "s"}, misfits{}.record)
 		require.True(t, ok, "A version in the chain projects")
-		assert.Equal(t, map[string]any{"purpose": "trip"}, got,
-			"A field removed and added back again stays dropped for instances older than the removal")
+		assert.Equal(t, map[string]any{"purpose": "trip", "note": "n"}, got,
+			"A renamed field moves, one removed and added back keeps its value, and a dropped one stays gone")
 	})
 
 	t.Run("TargetVersionIsUnchanged", func(t *testing.T) {
@@ -151,6 +182,54 @@ func TestChainProject(t *testing.T) {
 	t.Run("UnknownVersion", func(t *testing.T) {
 		_, ok := c.project(ctx, "v4", map[string]any{}, misfits{}.record)
 		assert.False(t, ok, "A version outside the chain cannot project")
+	})
+
+	t.Run("RetiredValuesAreCarriedAsTheyAre", func(t *testing.T) {
+		items := func(columns ...approval.FormFieldDefinition) approval.FormFieldDefinition {
+			return approval.FormFieldDefinition{Key: "items", Kind: approval.FieldTable, Columns: columns}
+		}
+		retiring := mustChain(t,
+			approval.FlowVersion{FormFields: []approval.FormFieldDefinition{dateField("due"), items(textField("name"), textField("size"))}},
+			approval.FlowVersion{FormFields: []approval.FormFieldDefinition{items(textField("name"))}},
+			approval.FlowVersion{FormFields: []approval.FormFieldDefinition{textField("a")}},
+		)
+
+		m := misfits{}
+		got, ok := retiring.project(ctx, "v1", map[string]any{
+			"due": "soon", "items": []any{map[string]any{"name": "pen", "size": "L"}},
+		}, m.record)
+		require.True(t, ok, "A version in the chain projects")
+		assert.Equal(t, map[string]any{
+			"due": "soon", "items": []any{map[string]any{"name": "pen", "size": "L"}},
+		}, got, "A retired field, column and detail table keep what the instance holds")
+		assert.Empty(t, m, "A retired value is not checked again on the way")
+	})
+}
+
+func TestChainLayout(t *testing.T) {
+	c := mustChain(t,
+		approval.FlowVersion{FormFields: []approval.FormFieldDefinition{textField("reason"), textField("note")}},
+		approval.FlowVersion{FormFields: []approval.FormFieldDefinition{textField("reason")}},
+	)
+
+	t.Run("RetiredFields", func(t *testing.T) {
+		tables, err := c.layout("leave", "", layoutRetiredFields)
+		require.NoError(t, err, "Clean fields derive tables")
+		assert.Equal(t, []string{"id", "instance_id", "flow_version_id", "reason", "note", "projected_at"}, columnNames(tables[0]),
+			"A field an earlier version had keeps its column")
+	})
+
+	t.Run("ActiveFields", func(t *testing.T) {
+		tables, err := c.layout("leave", "", layoutActiveFields)
+		require.NoError(t, err, "Clean fields derive tables")
+		assert.Equal(t, []string{"id", "instance_id", "flow_version_id", "reason", "projected_at"}, columnNames(tables[0]),
+			"Tables built before retired fields kept their columns have none")
+	})
+
+	t.Run("RejectsInvalidFields", func(t *testing.T) {
+		invalid := mustChain(t, approval.FlowVersion{FormFields: []approval.FormFieldDefinition{textField("id")}})
+		_, err := invalid.layout("leave", "", currentLayout)
+		assert.ErrorIs(t, err, ErrReservedColumnName, "Invalid fields cannot derive tables")
 	})
 }
 

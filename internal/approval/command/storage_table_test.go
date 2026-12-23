@@ -59,7 +59,8 @@ func (s *StorageTableTestSuite) TearDownTest() {
 	cleanAllApprovalData(s.ctx, s.db)
 }
 
-// dropProjectionTables drops the tables every flow's storage mirrors.
+// dropProjectionTables drops the tables of every flow's storage: the child
+// table of a detail field any version had may still stand.
 func (s *StorageTableTestSuite) dropProjectionTables() {
 	var storages []approval.FormStorage
 	s.Require().NoError(s.db.NewSelect().Model(&storages).
@@ -67,15 +68,18 @@ func (s *StorageTableTestSuite) dropProjectionTables() {
 		Scan(s.ctx), "Should load form storages")
 
 	for _, st := range storages {
-		var version approval.FlowVersion
-
-		version.ID = *st.VersionID
-		s.Require().NoError(s.db.NewSelect().Model(&version).WherePK().Scan(s.ctx), "Should load the mirrored version")
+		var versions []approval.FlowVersion
+		s.Require().NoError(s.db.NewSelect().Model(&versions).
+			Where(func(cb orm.ConditionBuilder) { cb.Equals("flow_id", st.FlowID) }).
+			Scan(s.ctx), "Should load the flow's versions")
 
 		names := []string{storage.MainTableName(st.TableName)}
-		for _, field := range version.FormFields {
-			if field.Kind == approval.FieldTable {
-				names = append(names, storage.MainTableName(st.TableName)+"__"+field.Key)
+
+		for _, version := range versions {
+			for _, field := range version.FormFields {
+				if field.Kind == approval.FieldTable {
+					names = append(names, storage.MainTableName(st.TableName)+"__"+field.Key)
+				}
 			}
 		}
 
@@ -117,6 +121,14 @@ func (s *StorageTableTestSuite) deploy(
 	flowID string,
 	schema json.RawMessage,
 	rules ...approval.FieldMigration,
+) (*approval.FlowVersion, error) {
+	return s.deployWith(flowID, schema, storage.MigrationRules{Fields: rules})
+}
+
+func (s *StorageTableTestSuite) deployWith(
+	flowID string,
+	schema json.RawMessage,
+	rules storage.MigrationRules,
 ) (*approval.FlowVersion, error) {
 	deploy := command.NewDeployFlowHandler(s.db, service.NewFlowDefinitionService(), formeditor.NewParser(), nil, s.projector, newTestBindingValidator())
 
@@ -403,19 +415,179 @@ func (s *StorageTableTestSuite) TestAddFieldAltersInPlace() {
 	s.Nil(s.text("apv_form_add", "note", instance.ID), "Existing rows hold NULL in the new column")
 }
 
-func (s *StorageTableTestSuite) TestDropFieldRemovesColumn() {
-	flow := s.mustCreateFlow("tbl-drop", "dropped")
-	s.release(flow.ID, s.reasonSchema())
-
-	instance := s.start("tbl-drop", map[string]any{"reason": "before", "amount": "1"})
-	s.tamper(instance, map[string]any{"reason": "unprojected", "amount": "1"})
-
-	s.release(flow.ID, formEditorSchemaJSON(s.T(),
+// expenseSchema is reasonSchema with a detail table of names and sizes.
+func (s *StorageTableTestSuite) expenseSchema() json.RawMessage {
+	return formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
-	))
+		formEditorWidget{Type: "textfield", Key: "amount", Label: "Amount", ColumnType: "text"},
+		formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
+			{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
+			{Type: "textfield", Key: "size", Label: "Size", ColumnType: "text"},
+		}},
+	)
+}
 
-	s.NotContains(s.columns("apv_form_dropped"), "amount", "The removed field's column is dropped")
+// reprojectAlone writes one instance's projection the way an approval action
+// on it does.
+func (s *StorageTableTestSuite) reprojectAlone(instance *approval.Instance) {
+	s.Require().NoError(s.db.RunInTx(s.ctx, func(ctx context.Context, tx orm.DB) error {
+		return s.projector.SyncInstanceProjection(ctx, tx, instance)
+	}), "Should project the instance")
+}
+
+func (s *StorageTableTestSuite) TestRemovedFieldKeepsColumn() {
+	flow := s.mustCreateFlow("tbl-retire", "retired")
+	s.release(flow.ID, s.expenseSchema())
+
+	formData := map[string]any{
+		"reason": "before", "amount": "1", "items": []any{map[string]any{"name": "taxi", "size": "L"}},
+	}
+	instance := s.start("tbl-retire", formData)
+	s.tamper(instance, map[string]any{"reason": "unprojected", "amount": "1", "items": formData["items"]})
+
+	onlyName := formEditorSchemaJSON(s.T(),
+		formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
+		formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
+			{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
+		}},
+	)
+	s.release(flow.ID, onlyName)
+
+	s.Equal(new("1"), s.text("apv_form_retired", "amount", instance.ID), "The removed field's column keeps its value")
+	s.Equal(new("L"), s.text("apv_form_retired__items", "size", instance.ID), "So does a removed detail column's")
+	s.Equal(new("before"), s.text("apv_form_retired", "reason", instance.ID), "Retiring a field reprojects nothing")
+
+	if s.kind != config.SQLite {
+		_, columns := s.comments("apv_form_retired")
+		s.Equal(i18n.T("approval_form_table_column_retired", map[string]any{"label": "Amount"}), columns["amount"], "The column's comment says so")
+	}
+
+	later := s.start("tbl-retire", map[string]any{"reason": "later", "items": []any{map[string]any{"name": "bus"}}})
+	s.Nil(s.text("apv_form_retired", "amount", later.ID), "A later instance leaves the column NULL")
+
+	s.tamper(instance, formData)
+	s.reprojectAlone(instance)
+	s.Equal(new("1"), s.text("apv_form_retired", "amount", instance.ID), "Writing the old instance again keeps its value")
+	s.Equal(new("L"), s.text("apv_form_retired__items", "size", instance.ID), "Its detail column's too")
+
+	s.Run("WholeDetailTable", func() {
+		s.release(flow.ID, formEditorSchemaJSON(s.T(), formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"}))
+
+		s.Equal(1, s.count("apv_form_retired__items", instance.ID), "A removed detail table keeps its child table and rows")
+
+		s.reprojectAlone(instance)
+		s.Equal(new("L"), s.text("apv_form_retired__items", "size", instance.ID), "Writing the old instance again keeps its rows")
+	})
+
+	s.Run("Rebuild", func() {
+		_, err := s.projector.Rebuild(s.ctx, flow.ID)
+		s.Require().NoError(err, "Should rebuild")
+
+		s.Equal(new("1"), s.text("apv_form_retired", "amount", instance.ID), "A rebuild derives the retired column again, with its value")
+		s.Equal(new("L"), s.text("apv_form_retired__items", "size", instance.ID), "And the retired detail table with its rows")
+	})
+
+	s.Run("Restored", func() {
+		s.release(flow.ID, s.expenseSchema())
+
+		s.Equal(new("1"), s.text("apv_form_retired", "amount", instance.ID), "A field added back continues its column")
+		s.Equal(new("L"), s.text("apv_form_retired__items", "size", instance.ID), "So does a detail table")
+	})
+
+	s.Run("RestoredInAnotherType", func() {
+		s.release(flow.ID, onlyName)
+
+		number := formEditorSchemaJSON(s.T(),
+			formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
+			formEditorWidget{Type: "number", Key: "amount", Label: "Amount", ColumnType: "integer"},
+		)
+		_, err := s.deploy(flow.ID, number)
+		s.Require().ErrorIs(err, approval.ErrFormMigrationRuleRequired, "The kept values need a conversion")
+
+		s.release(flow.ID, number, approval.FieldMigration{Key: "amount", Expr: "value == nil ? nil : int(value) * 10"})
+
+		var amount int
+		s.Require().NoError(s.db.NewRaw("SELECT amount FROM apv_form_retired WHERE instance_id = ?", instance.ID).Scan(s.ctx, &amount),
+			"Should read the converted amount")
+		s.Equal(10, amount, "The kept value is converted")
+	})
+}
+
+func (s *StorageTableTestSuite) TestDroppedFieldRemovesColumn() {
+	flow := s.mustCreateFlow("tbl-drop", "dropped")
+	s.release(flow.ID, s.expenseSchema())
+
+	instance := s.start("tbl-drop", map[string]any{"reason": "before", "amount": "1", "items": []any{map[string]any{"name": "taxi", "size": "L"}}})
+	s.tamper(instance, map[string]any{"reason": "unprojected", "amount": "1", "items": []any{map[string]any{"name": "taxi", "size": "L"}}})
+
+	reasonOnly := formEditorSchemaJSON(s.T(), formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"})
+	releaseDropping := func(schema json.RawMessage, keys ...string) {
+		version, err := s.deployWith(flow.ID, schema, storage.MigrationRules{Dropped: keys})
+		s.Require().NoError(err, "Should deploy dropping %v", keys)
+		s.Require().NoError(s.publish(version.ID), "Should publish")
+	}
+
+	releaseDropping(reasonOnly, "amount")
+	s.NotContains(s.columns("apv_form_dropped"), "amount", "The dropped field's column is gone")
+	s.True(s.exists("apv_form_dropped__items"), "The detail table nothing was said about stays")
 	s.Equal(new("before"), s.text("apv_form_dropped", "reason", instance.ID), "Dropping a field reprojects nothing")
+
+	releaseDropping(reasonOnly, "items")
+	s.False(s.exists("apv_form_dropped__items"), "A detail table retired before can be dropped later")
+
+	s.release(flow.ID, s.reasonSchema())
+	_, err := s.projector.Rebuild(s.ctx, flow.ID)
+	s.Require().NoError(err, "Should rebuild")
+	s.Nil(s.text("apv_form_dropped", "amount", instance.ID), "A field added back after its column was dropped starts empty")
+	s.False(s.exists("apv_form_dropped__items"), "A rebuild does not bring a dropped table back")
+
+	s.Run("NeedsTableStorage", func() {
+		plain := s.mustCreateFlow("tbl-drop-plain", "")
+		s.release(plain.ID, s.reasonSchema())
+
+		_, err := s.deployWith(plain.ID, reasonOnly, storage.MigrationRules{Dropped: []string{"amount"}})
+		s.ErrorIs(err, approval.ErrFormMigrationInvalid, "A flow without table storage has no column to drop")
+	})
+}
+
+// TestTablesOfEarlierRelease covers tables an earlier release built, which
+// dropped the columns of removed fields: they are written as they are until
+// the next publish or rebuild brings those columns back.
+func (s *StorageTableTestSuite) TestTablesOfEarlierRelease() {
+	flow := s.mustCreateFlow("tbl-earlier", "earlier")
+	s.release(flow.ID, s.expenseSchema())
+
+	instance := s.start("tbl-earlier", map[string]any{"reason": "before", "amount": "1", "items": []any{map[string]any{"name": "taxi", "size": "L"}}})
+	reasonOnly := formEditorSchemaJSON(s.T(), formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"})
+	s.release(flow.ID, reasonOnly)
+
+	age := func() {
+		for _, statement := range []string{
+			"ALTER TABLE apv_form_earlier DROP COLUMN amount",
+			"DROP TABLE apv_form_earlier__items",
+		} {
+			_, err := s.db.NewRaw(statement).Exec(s.ctx)
+			s.Require().NoError(err, "Should run %s", statement)
+		}
+
+		_, err := s.db.NewUpdate().Model((*approval.FormStorage)(nil)).Set("layout_revision", 1).
+			Where(func(cb orm.ConditionBuilder) { cb.Equals("flow_id", flow.ID) }).Exec(s.ctx)
+		s.Require().NoError(err, "Should record the earlier revision")
+	}
+
+	age()
+	s.reprojectAlone(instance)
+	s.Equal(new("before"), s.text("apv_form_earlier", "reason", instance.ID), "The tables are written as they stand")
+
+	s.release(flow.ID, reasonOnly)
+	s.Equal(new("1"), s.text("apv_form_earlier", "amount", instance.ID), "The next publish restores the column with its values")
+	s.Equal(new("L"), s.text("apv_form_earlier__items", "size", instance.ID), "And the detail table with its rows")
+
+	age()
+
+	_, err := s.projector.Rebuild(s.ctx, flow.ID)
+	s.Require().NoError(err, "Should rebuild")
+	s.Equal(new("1"), s.text("apv_form_earlier", "amount", instance.ID), "A rebuild restores them too")
 }
 
 func (s *StorageTableTestSuite) TestRenameCarriesValues() {
@@ -452,7 +624,7 @@ func (s *StorageTableTestSuite) TestRetypeConvertsExistingAndInFlightData() {
 
 	rule := approval.FieldMigration{Key: "due", Expr: `value == nil || value == "" ? nil : date(value, "2006/01/02")`, Default: "2000-01-01"}
 
-	preview, err := s.projector.Preview(s.ctx, flow.ID, s.fields(dateSchema), []approval.FieldMigration{rule})
+	preview, err := s.projector.Preview(s.ctx, flow.ID, s.fields(dateSchema), storage.MigrationRules{Fields: []approval.FieldMigration{rule}})
 	s.Require().NoError(err, "Should preview the conversion")
 	s.Equal(textVersion, preview.BaseVersionID, "The preview is against the published version")
 	s.Equal(2, preview.InstanceCount, "Every instance is converted")

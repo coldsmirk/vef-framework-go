@@ -814,6 +814,8 @@ CREATE TABLE IF NOT EXISTS apv_form_storage (
     table_name VARCHAR(32) NOT NULL,
     -- Version whose structure the tables mirror; NULL = no table exists
     version_id VARCHAR(32),
+    -- Revision of the rules the tables were derived by
+    layout_revision INTEGER NOT NULL DEFAULT 1,
     -- Structure already mirrors version_id, existing rows not all reprojected yet
     is_stale BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT uk_apv_form_storage__flow_id UNIQUE (flow_id),
@@ -831,6 +833,7 @@ COMMENT ON COLUMN apv_form_storage.updated_by IS 'Updater';
 COMMENT ON COLUMN apv_form_storage.flow_id IS 'Flow';
 COMMENT ON COLUMN apv_form_storage.table_name IS 'Table Name';
 COMMENT ON COLUMN apv_form_storage.version_id IS 'Mirrored Version';
+COMMENT ON COLUMN apv_form_storage.layout_revision IS 'Layout Revision';
 COMMENT ON COLUMN apv_form_storage.is_stale IS 'Stale';
 
 -- Annotations and applicant responses

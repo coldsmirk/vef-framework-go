@@ -73,6 +73,7 @@ var addedColumns = []sqlmigration.AddedColumn{
 		DialectDefinitions: map[config.DBKind]string{config.Postgres: "JSONB", config.MySQL: "JSON"},
 		Comment:            "Form Migration",
 	},
+	{Table: "apv_form_storage", Name: "layout_revision", Definition: "INTEGER NOT NULL DEFAULT 1", Comment: "Layout Revision"},
 }
 
 // releaseIdleTableNames settles which flows keep table storage as the storage
