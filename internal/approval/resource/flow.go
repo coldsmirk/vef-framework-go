@@ -53,6 +53,19 @@ func NewFlowResource(bus cqrs.Bus, projector *storage.Projector) api.Resource {
 					Timeout:            formTableTimeout,
 				},
 				api.OperationSpec{
+					Action:             "enable_form_table",
+					RequiredPermission: "approval.flow.publish",
+					EnableAudit:        true,
+					Timeout:            formTableTimeout,
+				},
+				api.OperationSpec{
+					Action:             "preview_form_table",
+					RequiredPermission: "approval.flow.publish",
+					ReadOnly:           true,
+					Timeout:            formTableTimeout,
+				},
+				api.OperationSpec{Action: "disable_form_table", RequiredPermission: "approval.flow.publish", EnableAudit: true},
+				api.OperationSpec{
 					Action:             "rebuild_form_table",
 					RequiredPermission: "approval.flow.publish",
 					EnableAudit:        true,
@@ -105,7 +118,9 @@ type CreateFlowParams struct {
 	VoidPolicy             approval.VoidPolicy     `json:"voidPolicy"`
 	VoidFlowCode           *string                 `json:"voidFlowCode"`
 	InitiationWindow       *calendar.WindowRule    `json:"initiationWindow"`
-	// FormTableName names the flow's projection tables under table storage.
+	// FormTableName turns table storage on for the flow, naming its projection
+	// tables; omitted leaves it off. An existing flow turns it on and off
+	// through enable_form_table and disable_form_table.
 	FormTableName string `json:"formTableName"`
 }
 
@@ -154,8 +169,9 @@ func (r *FlowResource) Create(ctx fiber.Ctx, params CreateFlowParams) error {
 	return result.Ok(flow).Response(ctx)
 }
 
-// FormMigrationParams carries a table-storage design's conversion rules; the
-// version they read is always the published one, resolved by the server.
+// FormMigrationParams carries the conversion rules of a design for a flow with
+// table storage; the version they read is always the published one, resolved by
+// the server.
 type FormMigrationParams struct {
 	Fields []approval.FieldMigration `json:"fields"`
 }
@@ -176,7 +192,6 @@ type DeployFlowParams struct {
 
 	FlowID         string                  `json:"flowId" validate:"required"`
 	Description    *string                 `json:"description"`
-	StorageMode    approval.StorageMode    `json:"storageMode"`
 	FlowDefinition approval.FlowDefinition `json:"flowDefinition" validate:"required"`
 	FormSchema     json.RawMessage         `json:"formSchema"`
 	FormMigration  *FormMigrationParams    `json:"formMigration"`
@@ -190,7 +205,6 @@ func (r *FlowResource) Deploy(ctx fiber.Ctx, params DeployFlowParams) error {
 		command.DeployFlowCmd{
 			FlowID:         params.FlowID,
 			Description:    params.Description,
-			StorageMode:    params.StorageMode,
 			FlowDefinition: params.FlowDefinition,
 			FormSchema:     params.FormSchema,
 			FormMigration:  params.FormMigration.fields(),
@@ -204,7 +218,7 @@ func (r *FlowResource) Deploy(ctx fiber.Ctx, params DeployFlowParams) error {
 }
 
 // PreviewFormMigrationParams contains the parameters for previewing what
-// deploying a table-storage design would do to the flow's projection tables.
+// deploying a design would do to the flow's projection tables.
 type PreviewFormMigrationParams struct {
 	api.P
 
@@ -254,6 +268,65 @@ func (r *FlowResource) PublishVersion(ctx fiber.Ctx, principal *security.Princip
 
 		return err
 	}); err != nil {
+		return err
+	}
+
+	return result.Ok().Response(ctx)
+}
+
+// EnableFormTableParams contains the parameters for turning table storage on
+// for a flow.
+type EnableFormTableParams struct {
+	api.P
+
+	FlowID    string `json:"flowId" validate:"required"`
+	TableName string `json:"tableName" validate:"required"`
+}
+
+// EnableFormTable turns table storage on for a flow and builds its projection
+// tables from every instance, answering how many it wrote and which values did
+// not fit. A flow without a published version gets its tables when it first
+// publishes one.
+func (r *FlowResource) EnableFormTable(ctx fiber.Ctx, params EnableFormTableParams) error {
+	report, err := r.projector.Enable(ctx.Context(), params.FlowID, params.TableName)
+	if err != nil {
+		return err
+	}
+
+	return result.Ok(report).Response(ctx)
+}
+
+// PreviewFormTableParams contains the parameters for previewing what turning
+// table storage on would write.
+type PreviewFormTableParams struct {
+	api.P
+
+	FlowID string `json:"flowId" validate:"required"`
+}
+
+// PreviewFormTable reports what EnableFormTable would write for a flow,
+// without writing anything.
+func (r *FlowResource) PreviewFormTable(ctx fiber.Ctx, params PreviewFormTableParams) error {
+	report, err := r.projector.PreviewEnable(ctx.Context(), params.FlowID)
+	if err != nil {
+		return err
+	}
+
+	return result.Ok(report).Response(ctx)
+}
+
+// DisableFormTableParams contains the parameters for turning table storage off
+// for a flow.
+type DisableFormTableParams struct {
+	api.P
+
+	FlowID string `json:"flowId" validate:"required"`
+}
+
+// DisableFormTable turns table storage off for a flow and drops its projection
+// tables. The instances' form data is untouched.
+func (r *FlowResource) DisableFormTable(ctx fiber.Ctx, params DisableFormTableParams) error {
+	if err := r.projector.Disable(ctx.Context(), params.FlowID); err != nil {
 		return err
 	}
 
@@ -377,9 +450,6 @@ type UpdateFlowParams struct {
 	VoidPolicy             approval.VoidPolicy     `json:"voidPolicy"`
 	VoidFlowCode           *string                 `json:"voidFlowCode"`
 	InitiationWindow       *calendar.WindowRule    `json:"initiationWindow"`
-	// FormTableName names the flow's projection tables under table storage;
-	// it is fixed once they exist.
-	FormTableName string `json:"formTableName"`
 }
 
 // Update updates an existing flow.
@@ -407,7 +477,6 @@ func (r *FlowResource) Update(ctx fiber.Ctx, params UpdateFlowParams) error {
 			Initiators:             initiators,
 			VoidPolicy:             params.VoidPolicy, VoidFlowCode: params.VoidFlowCode,
 			InitiationWindow: params.InitiationWindow,
-			FormTableName:    params.FormTableName,
 		},
 	)
 	if err != nil {

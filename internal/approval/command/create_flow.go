@@ -44,8 +44,9 @@ type CreateFlowCmd struct {
 	VoidPolicy             approval.VoidPolicy
 	VoidFlowCode           *string
 	InitiationWindow       *calendar.WindowRule
-	// FormTableName is the name the flow's projection tables derive from under
-	// table storage; empty when none is set. It is fixed once the tables exist.
+	// FormTableName turns table storage on for the flow, naming its projection
+	// tables; they are built when a version is first published. Empty leaves it
+	// off.
 	FormTableName string
 }
 
@@ -156,8 +157,10 @@ func (h *CreateFlowHandler) Handle(ctx context.Context, cmd CreateFlowCmd) (*app
 		return nil, fmt.Errorf("insert flow: %w", err)
 	}
 
-	if err := h.projector.SaveTableName(ctx, db, flow.ID, cmd.FormTableName); err != nil {
-		return nil, err
+	if cmd.FormTableName != "" {
+		if _, err := h.projector.Reserve(ctx, db, &flow, cmd.FormTableName); err != nil {
+			return nil, err
+		}
 	}
 
 	if len(cmd.Initiators) > 0 {

@@ -27,11 +27,10 @@ type DeployFlowCmd struct {
 
 	FlowID         string
 	Description    *string
-	StorageMode    approval.StorageMode
 	FlowDefinition approval.FlowDefinition
 	FormSchema     json.RawMessage
-	// FormMigration is how a table-storage version's data derives from the
-	// published version's; see approval.FormMigration.
+	// FormMigration is how the version's data derives from the published
+	// version's, for a flow with table storage; see approval.FormMigration.
 	FormMigration []approval.FieldMigration
 }
 
@@ -57,8 +56,8 @@ type DeployFlowHandler struct {
 	bindingValidator *binding.ConfigValidator
 }
 
-// NewDeployFlowHandler creates a new DeployFlowHandler. projector checks a
-// table-storage version's conversion rules against the published version;
+// NewDeployFlowHandler creates a new DeployFlowHandler. projector checks the
+// conversion rules of a flow with table storage against the published version;
 // bindingValidator checks a kind's declared binding against the schema.
 func NewDeployFlowHandler(
 	db orm.DB,
@@ -120,13 +119,11 @@ func nextVersionNumber(ctx context.Context, db orm.DB, flowID string) (int, erro
 
 // deployment is what validating a deploy yields: the parsed node data that
 // deploy persists verbatim, the form fields derived from the schema or
-// declared by the kind, the kind's binding to freeze, and the resolved
-// storage mode.
+// declared by the kind, and the kind's binding to freeze.
 type deployment struct {
-	nodeData    map[string]approval.NodeData
-	fields      []approval.FormFieldDefinition
-	binding     *approval.BusinessBindingConfig
-	storageMode approval.StorageMode
+	nodeData map[string]approval.NodeData
+	fields   []approval.FormFieldDefinition
+	binding  *approval.BusinessBindingConfig
 }
 
 // validate checks a deploy on its own — the graph, the form, and where the two
@@ -157,7 +154,7 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 			return nil, err
 		}
 
-		if (len(cmd.FormSchema) > 0 && string(cmd.FormSchema) != "null") || cmp.Or(cmd.StorageMode, approval.StorageJSON) != approval.StorageJSON {
+		if len(cmd.FormSchema) > 0 && string(cmd.FormSchema) != "null" {
 			return nil, approval.ErrInvalidFlowDesign
 		}
 
@@ -215,24 +212,7 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFlowDesign, err)
 	}
 
-	// An omitted storage mode resolves to the JSON default (the displayed
-	// designer default); any other unrecognized value is a client error.
-	storageMode := cmp.Or(cmd.StorageMode, approval.StorageJSON)
-	if !storageMode.IsValid() {
-		return nil, approval.ErrInvalidStorageMode
-	}
-
-	// In table mode every form field key becomes a physical column, so reject a
-	// schema whose keys cannot map to safe, unique, non-reserved identifiers now
-	// — surfaced as a form-design error the admin sees on save — instead of
-	// deferring the failure to publish, where it would surface opaquely.
-	if storageMode == approval.StorageTable {
-		if err := storage.ValidateTableFormSchema(fields); err != nil {
-			return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFormDesign, err)
-		}
-	}
-
-	return &deployment{nodeData: parsedNodeData, fields: fields, binding: businessBinding, storageMode: storageMode}, nil
+	return &deployment{nodeData: parsedNodeData, fields: fields, binding: businessBinding}, nil
 }
 
 // declaredBinding normalizes a kind's declared binding — the registry already
@@ -251,34 +231,35 @@ func (h *DeployFlowHandler) declaredBinding(ctx context.Context, declared *appro
 	return normalized, nil
 }
 
-// formMigration checks a table-storage version's conversion rules against the
-// published version and returns what the version records; the flow must have
-// a storage table name. A JSON-storage version takes no rules.
+// formMigration checks the design of a flow with table storage — every field
+// key maps to a column, every conversion rule holds against the published
+// version — and returns what the version records. A flow without table storage
+// takes no rules and records nothing.
 func (h *DeployFlowHandler) formMigration(
 	ctx context.Context,
 	db orm.DB,
 	flowID string,
-	planned *deployment,
+	fields []approval.FormFieldDefinition,
 	rules []approval.FieldMigration,
 ) (*approval.FormMigration, error) {
-	if planned.storageMode != approval.StorageTable {
-		if len(rules) > 0 {
-			return nil, fmt.Errorf("%w: conversion rules apply to table storage only", approval.ErrFormMigrationInvalid)
-		}
-
-		return nil, nil
-	}
-
 	formStorage, err := storage.LoadStorage(ctx, db, flowID)
 	if err != nil {
 		return nil, err
 	}
 
 	if formStorage == nil {
-		return nil, approval.ErrFormTableNameRequired
+		if len(rules) > 0 {
+			return nil, fmt.Errorf("%w: the flow has no storage tables to convert into", approval.ErrFormMigrationInvalid)
+		}
+
+		return nil, nil
 	}
 
-	return h.projector.ValidateMigration(ctx, db, flowID, planned.fields, rules)
+	if err := storage.ValidateTableFormSchema(fields); err != nil {
+		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFormDesign, err)
+	}
+
+	return h.projector.ValidateMigration(ctx, db, flowID, fields, rules)
 }
 
 func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*approval.FlowVersion, error) {
@@ -296,7 +277,7 @@ func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*app
 
 	parsedNodeData, fields := planned.nodeData, planned.fields
 
-	migration, err := h.formMigration(ctx, db, flow.ID, planned, cmd.FormMigration)
+	migration, err := h.formMigration(ctx, db, flow.ID, fields, cmd.FormMigration)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +292,6 @@ func (h *DeployFlowHandler) Handle(ctx context.Context, cmd DeployFlowCmd) (*app
 		Version:         versionNumber,
 		Status:          approval.VersionDraft,
 		Description:     cmd.Description,
-		StorageMode:     planned.storageMode,
 		FlowSchema:      &cmd.FlowDefinition,
 		FormSchema:      cmd.FormSchema,
 		FormFields:      fields,

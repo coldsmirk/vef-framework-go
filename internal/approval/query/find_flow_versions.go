@@ -37,7 +37,7 @@ func (h *FindFlowVersionsHandler) Handle(ctx context.Context, query FindFlowVers
 	var versions []approval.FlowVersion
 	if err := db.NewSelect().
 		Model(&versions).
-		Select("id", "flow_id", "version", "status", "description", "storage_mode",
+		Select("id", "flow_id", "version", "status", "description",
 			"published_at", "published_by", "created_at", "created_by").
 		Where(func(cb orm.ConditionBuilder) {
 			cb.Equals("flow_id", query.FlowID)
@@ -55,7 +55,6 @@ func (h *FindFlowVersionsHandler) Handle(ctx context.Context, query FindFlowVers
 			Version:     version.Version,
 			Status:      version.Status,
 			Description: version.Description,
-			StorageMode: version.StorageMode,
 			PublishedAt: version.PublishedAt,
 			PublishedBy: version.PublishedBy,
 			CreatedAt:   version.CreatedAt,

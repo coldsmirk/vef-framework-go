@@ -1,7 +1,8 @@
 package approval
 
-// FormMigration describes how a table-storage version's form data derives
-// from the data of the version it was deployed against. A flow keeps one set
+// FormMigration describes how a version's form data derives from the data of
+// the version it was deployed against, for a flow that has table storage (see
+// FormStorage). Such a flow keeps one set
 // of projection tables across its versions; the tables always hold every
 // instance projected into the structure of the version they mirror, so an
 // older instance's data is carried forward version by version through these

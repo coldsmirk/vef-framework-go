@@ -94,7 +94,6 @@ type FlowVersion struct {
 	Version     int             `json:"version" bun:"version"`
 	Status      VersionStatus   `json:"status" bun:"status"`
 	Description *string         `json:"description" bun:"description,nullzero"`
-	StorageMode StorageMode     `json:"storageMode" bun:"storage_mode"`
 	FlowSchema  *FlowDefinition `json:"flowSchema" bun:"flow_schema,type:jsonb,nullzero"`
 	// FormSchema is the host-owned form designer document, stored and returned
 	// as semantically equal JSON: the jsonb column normalizes formatting and
@@ -112,25 +111,29 @@ type FlowVersion struct {
 	// declaration changes.
 	BusinessBinding *BusinessBindingConfig `json:"businessBinding,omitempty" bun:"business_binding,type:jsonb,nullzero"`
 	BusinessKind    *BusinessKind          `json:"businessKind,omitempty" bun:"business_kind,nullzero"`
-	// FormMigration is how a table-storage version's data derives from its
-	// base version's, captured at deploy. Nil for JSON-storage versions.
+	// FormMigration is how this version's form data derives from its base
+	// version's, captured at deploy. Nil for a version deployed while its flow
+	// had no table storage.
 	FormMigration *FormMigration `json:"formMigration,omitempty" bun:"form_migration,type:jsonb,nullzero"`
 }
 
-// FormStorage is a flow's table-storage state. Its projection tables are
-// named after TableName — apv_form_<TableName> for the main table and
+// FormStorage turns table storage on for a flow: a flow that has one keeps its
+// form data in projection tables beside apv_instance.form_data, which stays
+// the source of truth every read path uses. The tables are the structured,
+// queryable copy for reports — apv_form_<TableName> for the main table and
 // apv_form_<TableName>__<field> for each detail-table field — and always hold
-// every instance of the flow projected into the structure of VersionID.
+// every instance of the flow projected into the structure of VersionID. A flow
+// without one stores form data in apv_instance.form_data alone.
 type FormStorage struct {
 	orm.BaseModel `bun:"table:apv_form_storage,alias:afst"`
 	orm.FullAuditedModel
 
 	FlowID string `json:"flowId" bun:"flow_id"`
-	// TableName is the name the projection tables derive from. It is fixed
-	// once the tables exist.
+	// TableName is the name the projection tables derive from, fixed for as
+	// long as table storage is on.
 	TableName string `json:"tableName" bun:"table_name"`
-	// VersionID is the version whose structure the tables mirror; nil while
-	// no table exists.
+	// VersionID is the version whose structure the tables mirror; nil until
+	// they are built, which a flow's first publish does.
 	VersionID *string `json:"versionId" bun:"version_id,nullzero"`
 	// IsStale reports that the tables already have VersionID's structure but
 	// not every existing instance has been projected into it yet.

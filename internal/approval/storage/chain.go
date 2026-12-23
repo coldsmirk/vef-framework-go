@@ -209,6 +209,27 @@ type chain struct {
 	tables    []tableSpec
 }
 
+// projectAll converts instances into the target structure, counting the values
+// that do not fit in failures.
+func (c *chain) projectAll(ctx context.Context, instances []approval.Instance, failures *tally) []projected {
+	items := make([]projected, 0, len(instances))
+
+	for _, instance := range instances {
+		misfit := failures.recorder(instance.InstanceNo)
+
+		data, ok := c.project(ctx, instance.FlowVersionID, instance.FormData, misfit)
+		if !ok {
+			logger.Warnf("Form projection skipped instance %s: version %s is outside the projection chain", instance.ID, instance.FlowVersionID)
+
+			continue
+		}
+
+		items = append(items, projected{instanceID: instance.ID, versionID: instance.FlowVersionID, data: data, misfit: misfit})
+	}
+
+	return items
+}
+
 // project converts data of the given version into the target structure. ok
 // is false for a version outside the chain.
 func (c *chain) project(ctx context.Context, versionID string, data map[string]any, misfit misfitFunc) (map[string]any, bool) {

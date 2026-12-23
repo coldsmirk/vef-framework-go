@@ -127,7 +127,6 @@ CREATE TABLE IF NOT EXISTS apv_flow_version (
     status VARCHAR(16) NOT NULL DEFAULT 'draft',
     description VARCHAR(256),
     -- Design data
-    storage_mode VARCHAR(8) NOT NULL DEFAULT 'json',
     flow_schema JSONB,
     form_schema JSONB,
     form_fields JSONB,
@@ -151,7 +150,6 @@ COMMENT ON COLUMN apv_flow_version.flow_id IS 'Flow';
 COMMENT ON COLUMN apv_flow_version.version IS 'Version';
 COMMENT ON COLUMN apv_flow_version.status IS 'Status';
 COMMENT ON COLUMN apv_flow_version.description IS 'Description';
-COMMENT ON COLUMN apv_flow_version.storage_mode IS 'Storage Mode';
 COMMENT ON COLUMN apv_flow_version.flow_schema IS 'Flow Schema';
 COMMENT ON COLUMN apv_flow_version.form_schema IS 'Form Schema (host designer document, verbatim)';
 COMMENT ON COLUMN apv_flow_version.form_fields IS 'Form Fields (derived at deploy)';

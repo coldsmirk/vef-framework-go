@@ -63,7 +63,7 @@ func (s *UpdateFlowTestSuite) SetupSuite() {
 	_, err = s.db.NewInsert().Model(initiator).Exec(s.ctx)
 	s.Require().NoError(err, "Should insert test initiator")
 
-	s.handler = command.NewUpdateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), nil)
+	s.handler = command.NewUpdateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}))
 }
 
 func (s *UpdateFlowTestSuite) TearDownTest() {
@@ -274,7 +274,7 @@ func (s *UpdateFlowTestSuite) TestUpdateFlowRejectsBrokenIdentity() {
 	leave := approval.BusinessKind("leave")
 	handler := command.NewUpdateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{
 		descriptor: approval.BusinessKindDescriptor{Kind: leave, Label: "Leave", FlowCode: "leave_approval"},
-	}), nil)
+	}))
 
 	_, err := s.db.NewUpdate().Model((*approval.Flow)(nil)).Set("business_kind", string(leave)).
 		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(s.flowID) }).Exec(s.ctx)

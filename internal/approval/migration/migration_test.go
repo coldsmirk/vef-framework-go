@@ -101,6 +101,71 @@ func TestAddedColumns(t *testing.T) {
 	})
 }
 
+// TestStorageModeMovesToTheFlow upgrades a schema whose versions still carry a
+// storage mode: table storage stays on where a flow has tables or a live
+// version meant to have them, and a table name left over from neither is
+// released rather than turning it on.
+func TestStorageModeMovesToTheFlow(t *testing.T) {
+	testx.ForEachDB(t, func(t *testing.T, env *testx.DBEnv) {
+		require.NoError(t, Migrate(env.Ctx, env.DB, env.DS.Kind), "Schema should provision")
+
+		statements := []string{
+			"ALTER TABLE apv_flow_version ADD COLUMN storage_mode VARCHAR(8) NOT NULL DEFAULT 'json'",
+			"INSERT INTO apv_flow_category (id, tenant_id, code, name) VALUES ('category-1', 'tenant-1', 'category', 'Category')",
+		}
+
+		for _, flow := range []string{"built", "unbuilt", "drafted", "switched_back", "idle"} {
+			statements = append(statements, fmt.Sprintf(
+				"INSERT INTO apv_flow (id, tenant_id, category_id, code, name) VALUES ('%s', 'tenant-1', 'category-1', '%s', '%s')", flow, flow, flow,
+			))
+		}
+
+		for _, version := range [][5]string{
+			{"built-1", "built", "1", "published", "table"},
+			{"unbuilt-1", "unbuilt", "1", "published", "table"},
+			{"drafted-1", "drafted", "1", "published", "json"},
+			{"drafted-2", "drafted", "2", "draft", "table"},
+			{"switched_back-1", "switched_back", "1", "archived", "table"},
+			{"switched_back-2", "switched_back", "2", "published", "json"},
+		} {
+			statements = append(statements, fmt.Sprintf(
+				"INSERT INTO apv_flow_version (id, flow_id, version, status, storage_mode) VALUES ('%s', '%s', %s, '%s', '%s')",
+				version[0], version[1], version[2], version[3], version[4],
+			))
+		}
+
+		statements = append(statements,
+			"INSERT INTO apv_form_storage (id, flow_id, table_name, version_id) VALUES ('storage-1', 'built', 'built', 'built-1')",
+			"INSERT INTO apv_form_storage (id, flow_id, table_name) VALUES ('storage-2', 'unbuilt', 'unbuilt')",
+			"INSERT INTO apv_form_storage (id, flow_id, table_name) VALUES ('storage-3', 'drafted', 'drafted')",
+			"INSERT INTO apv_form_storage (id, flow_id, table_name) VALUES ('storage-4', 'switched_back', 'switched_back')",
+			"INSERT INTO apv_form_storage (id, flow_id, table_name) VALUES ('storage-5', 'idle', 'idle')",
+		)
+
+		for _, statement := range statements {
+			_, err := env.DB.NewRaw(statement).Exec(env.Ctx)
+			require.NoError(t, err, "Fixture statement should run: %s", statement)
+		}
+
+		require.NoError(t, Migrate(env.Ctx, env.DB, env.DS.Kind), "Migration should move the mode to the flow")
+		require.NoError(t, Migrate(env.Ctx, env.DB, env.DS.Kind), "Migration should be idempotent")
+
+		columns, err := sqlmigration.LoadTableColumns(env.Ctx, env.DB, env.DS.Kind, "apv_flow_version")
+		require.NoError(t, err, "Should inspect the upgraded schema")
+		assert.NotContains(t, columns, "storage_mode", "The version should no longer carry a storage mode")
+
+		var enabled []approval.FormStorage
+		require.NoError(t, env.DB.NewSelect().Model(&enabled).OrderBy("id").Scan(env.Ctx), "Should load the remaining storages")
+
+		names := make([]string, 0, len(enabled))
+		for _, storage := range enabled {
+			names = append(names, storage.TableName)
+		}
+
+		assert.Equal(t, []string{"built", "unbuilt", "drafted"}, names, "Only flows meant to have tables should keep table storage")
+	})
+}
+
 // formFieldsColumn matches a form_fields column definition — the column name
 // followed by any JSON/text column type — inside the apv_flow_version CREATE
 // TABLE. The (?s) flag lets .*? span the intervening column lines, and \s

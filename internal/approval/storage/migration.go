@@ -10,9 +10,6 @@ import (
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
 
-// previewBatchSize is how many instances a preview reads at a time.
-const previewBatchSize = 500
-
 // ChangeKind classifies one difference a design makes to the projected
 // structure.
 type ChangeKind string
@@ -42,9 +39,9 @@ type Change struct {
 	IsRuleRequired bool `json:"isRuleRequired"`
 }
 
-// Preview is what saving a table-storage design would do: the structural
-// changes against the published version, and the existing values the given
-// rules fail to convert.
+// Preview is what saving a design would do to the projection tables of a flow
+// that has them: the structural changes against the published version, and the
+// existing values the given rules fail to convert.
 type Preview struct {
 	Report
 
@@ -61,9 +58,9 @@ type migrationPlan struct {
 	missing []string
 }
 
-// ValidateMigration checks a table-storage design's conversion rules against
-// the published version — every rule well formed, every incompatible type
-// change covered — and returns what the new version records.
+// ValidateMigration checks a design's conversion rules against the published
+// version — every rule well formed, every incompatible type change covered —
+// and returns what the new version of a flow with table storage records.
 func (p *Projector) ValidateMigration(
 	ctx context.Context,
 	db orm.DB,
@@ -115,30 +112,8 @@ func (p *Projector) Preview(
 
 	failures := newTally()
 	ignore := func(string, any) {}
-	cursor := ""
 
-	for {
-		var instances []approval.Instance
-		if err := p.db.NewSelect().
-			Model(&instances).
-			Select("id", "instance_no", "flow_version_id", "form_data").
-			Where(func(cb orm.ConditionBuilder) {
-				cb.Equals("flow_id", flowID)
-
-				if cursor != "" {
-					cb.GreaterThan("id", cursor)
-				}
-			}).
-			OrderBy("id").
-			Limit(previewBatchSize).
-			Scan(ctx); err != nil {
-			return nil, fmt.Errorf("load instances to preview: %w", err)
-		}
-
-		if len(instances) == 0 {
-			break
-		}
-
+	if err := p.scanInstances(ctx, flowID, func(instances []approval.Instance) {
 		for _, instance := range instances {
 			if data, ok := c.project(ctx, instance.FlowVersionID, instance.FormData, ignore); ok {
 				plan.step.apply(ctx, data, failures.recorder(instance.InstanceNo))
@@ -146,7 +121,8 @@ func (p *Projector) Preview(
 		}
 
 		preview.InstanceCount += len(instances)
-		cursor = instances[len(instances)-1].ID
+	}); err != nil {
+		return nil, err
 	}
 
 	preview.Failures = failures.list()

@@ -741,21 +741,12 @@ func (s *DeployFlowTestSuite) TestBusinessCatalog() {
 	s.Equal(&descriptor.Kind, v.BusinessKind, "Should pin the handler to the version")
 	s.Equal(descriptor.FormFields, v.FormFields, "Should freeze the handler catalog")
 
-	for _, tc := range []struct {
-		name   string
-		schema json.RawMessage
-		mode   approval.StorageMode
-	}{
-		{"Schema", json.RawMessage(`{}`), approval.StorageJSON}, {"Table", nil, approval.StorageTable},
-	} {
-		s.Run(tc.name, func() {
-			bad := cmd
-			bad.FormSchema = tc.schema
-			bad.StorageMode = tc.mode
-			_, err := h.Handle(s.ctx, bad)
-			s.ErrorIs(err, approval.ErrInvalidFlowDesign, "Business versions use JSON storage and the registered schema")
-		})
-	}
+	s.Run("Schema", func() {
+		bad := cmd
+		bad.FormSchema = json.RawMessage(`{}`)
+		_, err := h.Handle(s.ctx, bad)
+		s.ErrorIs(err, approval.ErrInvalidFlowDesign, "A business version takes its fields from the kind, never from a form")
+	})
 
 	for _, tc := range []struct {
 		name  string

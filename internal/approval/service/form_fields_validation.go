@@ -24,9 +24,9 @@ func (*FlowDefinitionService) ValidateFormFields(fields []approval.FormFieldDefi
 	for _, field := range fields {
 		// TrimSpace, not == "": a whitespace-only key is as unusable as an empty
 		// one — it sanitizes to an empty storage identifier, which only the
-		// table-mode identifier checks would catch (as an opaque generated-
-		// identifier fault) — so reject it here as a clear form-design error for
-		// every storage mode.
+		// identifier checks of a flow with table storage would catch (as an
+		// opaque generated-identifier fault) — so reject it here as a clear
+		// form-design error for every flow.
 		if strings.TrimSpace(field.Key) == "" {
 			return errFormFieldKeyEmpty
 		}

@@ -34,8 +34,9 @@ func init() {
 }
 
 // StorageTableTestSuite exercises table storage end to end on every dialect:
-// a flow's single set of projection tables, aligned in place as versions are
-// published, with conversion rules carrying existing data across.
+// turning it on and off for a flow, and the flow's single set of projection
+// tables, aligned in place as versions are published, with conversion rules
+// carrying existing data across.
 type StorageTableTestSuite struct {
 	suite.Suite
 
@@ -85,8 +86,8 @@ func (s *StorageTableTestSuite) dropProjectionTables() {
 	}
 }
 
-// createFlow creates a form flow through the create command, which records
-// its storage table name.
+// createFlow creates a form flow through the create command, with table
+// storage on when a table name is given.
 func (s *StorageTableTestSuite) createFlow(code, tableName string) (*approval.Flow, error) {
 	category := &approval.FlowCategory{TenantID: "default", Code: code + "-cat", Name: code}
 	_, err := s.db.NewInsert().Model(category).Exec(s.ctx)
@@ -114,7 +115,6 @@ func (s *StorageTableTestSuite) mustCreateFlow(code, tableName string) *approval
 
 func (s *StorageTableTestSuite) deploy(
 	flowID string,
-	mode approval.StorageMode,
 	schema json.RawMessage,
 	rules ...approval.FieldMigration,
 ) (*approval.FlowVersion, error) {
@@ -122,7 +122,6 @@ func (s *StorageTableTestSuite) deploy(
 
 	return deploy.Handle(s.ctx, command.DeployFlowCmd{
 		FlowID:         flowID,
-		StorageMode:    mode,
 		FlowDefinition: simpleFlowDef(),
 		FormSchema:     schema,
 		FormMigration:  rules,
@@ -142,8 +141,8 @@ func (s *StorageTableTestSuite) publish(versionID string) error {
 }
 
 // release deploys and publishes a version.
-func (s *StorageTableTestSuite) release(flowID string, mode approval.StorageMode, schema json.RawMessage, rules ...approval.FieldMigration) string {
-	version, err := s.deploy(flowID, mode, schema, rules...)
+func (s *StorageTableTestSuite) release(flowID string, schema json.RawMessage, rules ...approval.FieldMigration) string {
+	version, err := s.deploy(flowID, schema, rules...)
 	s.Require().NoError(err, "Should deploy")
 	s.Require().NoError(s.publish(version.ID), "Should publish")
 
@@ -261,7 +260,7 @@ func (s *StorageTableTestSuite) TestCreateFlowRecordsTableName() {
 	st := s.formStorage(flow.ID)
 	s.Require().NotNil(st, "The table name is recorded")
 	s.Equal("leave", st.TableName, "The name is stored as given")
-	s.Nil(st.VersionID, "No table exists before a table version is published")
+	s.Nil(st.VersionID, "No table exists before a version is published")
 
 	s.Run("Invalid", func() {
 		_, err := s.createFlow("tbl-name-invalid", "Leave__Request")
@@ -280,7 +279,7 @@ func (s *StorageTableTestSuite) TestCreateFlowRecordsTableName() {
 
 	s.Run("Optional", func() {
 		flow := s.mustCreateFlow("tbl-name-none", "")
-		s.Nil(s.formStorage(flow.ID), "A flow without a table name has no storage record")
+		s.Nil(s.formStorage(flow.ID), "A flow without a table name has no table storage")
 	})
 }
 
@@ -292,7 +291,7 @@ func (s *StorageTableTestSuite) TestFirstPublishCreatesTables() {
 		}},
 	)
 	flow := s.mustCreateFlow("tbl-first", "first")
-	versionID := s.release(flow.ID, approval.StorageTable, schema)
+	versionID := s.release(flow.ID, schema)
 
 	st := s.formStorage(flow.ID)
 	s.Require().NotNil(st.VersionID, "The tables mirror the published version")
@@ -327,7 +326,7 @@ func (s *StorageTableTestSuite) TestBooleanFieldsProjectAsBooleanColumns() {
 		}},
 	)
 	flow := s.mustCreateFlow("tbl-bool", "bool")
-	s.release(flow.ID, approval.StorageTable, schema)
+	s.release(flow.ID, schema)
 
 	instance := s.start("tbl-bool", map[string]any{
 		"urgent": true,
@@ -358,7 +357,7 @@ func (s *StorageTableTestSuite) TestTablesCarryComments() {
 		}},
 	)
 	flow := s.mustCreateFlow("tbl-comment", "commented")
-	s.release(flow.ID, approval.StorageTable, schema)
+	s.release(flow.ID, schema)
 
 	table, columns := s.comments("apv_form_commented")
 	s.Equal(flow.Name, table, "The main table is commented with the flow name")
@@ -375,7 +374,7 @@ func (s *StorageTableTestSuite) TestTablesCarryComments() {
 	s.Equal(i18n.T("approval_form_table_column_row_index"), columns["row_index"], "The row index is commented")
 	s.Equal("Name", columns["name"], "A detail column carries its label")
 
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "textarea", Key: "reason", Label: "Cause"},
 		formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
 			{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
@@ -386,35 +385,14 @@ func (s *StorageTableTestSuite) TestTablesCarryComments() {
 	s.Equal("Cause", columns["reason"], "Relabeling a field updates its column comment in place")
 }
 
-func (s *StorageTableTestSuite) TestTableNameLockedOnceTablesExist() {
-	flow := s.mustCreateFlow("tbl-locked", "locked")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
-
-	update := command.NewUpdateFlowHandler(s.db, mustInitiatorComposite(nil), testRegistry(StubBusinessHandler{}), s.projector)
-	cmd := command.UpdateFlowCmd{
-		FlowID:                 flow.ID,
-		Name:                   flow.Name,
-		IsAllInitiationAllowed: true,
-		InstanceTitleTemplate:  flow.InstanceTitleTemplate,
-		FormTableName:          "locked",
-	}
-
-	_, err := update.Handle(s.ctx, cmd)
-	s.Require().NoError(err, "Restating the same name is allowed")
-
-	cmd.FormTableName = "renamed"
-	_, err = update.Handle(s.ctx, cmd)
-	s.ErrorIs(err, approval.ErrFormTableNameLocked, "The name cannot change while its tables exist")
-}
-
 func (s *StorageTableTestSuite) TestAddFieldAltersInPlace() {
 	flow := s.mustCreateFlow("tbl-add", "add")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	s.release(flow.ID, s.reasonSchema())
 
 	instance := s.start("tbl-add", map[string]any{"reason": "before", "amount": "1"})
 	s.tamper(instance, map[string]any{"reason": "unprojected", "amount": "1"})
 
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
 		formEditorWidget{Type: "textfield", Key: "amount", Label: "Amount", ColumnType: "text"},
 		formEditorWidget{Type: "textarea", Key: "note", Label: "Note"},
@@ -427,12 +405,12 @@ func (s *StorageTableTestSuite) TestAddFieldAltersInPlace() {
 
 func (s *StorageTableTestSuite) TestDropFieldRemovesColumn() {
 	flow := s.mustCreateFlow("tbl-drop", "dropped")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	s.release(flow.ID, s.reasonSchema())
 
 	instance := s.start("tbl-drop", map[string]any{"reason": "before", "amount": "1"})
 	s.tamper(instance, map[string]any{"reason": "unprojected", "amount": "1"})
 
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
 	))
 
@@ -442,11 +420,11 @@ func (s *StorageTableTestSuite) TestDropFieldRemovesColumn() {
 
 func (s *StorageTableTestSuite) TestRenameCarriesValues() {
 	flow := s.mustCreateFlow("tbl-rename", "renamed")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	s.release(flow.ID, s.reasonSchema())
 
 	instance := s.start("tbl-rename", map[string]any{"reason": "trip", "amount": "1"})
 
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "textarea", Key: "purpose", Label: "Purpose"},
 		formEditorWidget{Type: "textfield", Key: "amount", Label: "Amount", ColumnType: "text"},
 	), approval.FieldMigration{Key: "purpose", From: "reason"})
@@ -460,7 +438,7 @@ func (s *StorageTableTestSuite) TestRenameCarriesValues() {
 
 func (s *StorageTableTestSuite) TestRetypeConvertsExistingAndInFlightData() {
 	flow := s.mustCreateFlow("tbl-retype", "retype")
-	textVersion := s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	textVersion := s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "textfield", Key: "due", Label: "Due", ColumnType: "text"},
 	))
 
@@ -469,7 +447,7 @@ func (s *StorageTableTestSuite) TestRetypeConvertsExistingAndInFlightData() {
 
 	dateSchema := formEditorSchemaJSON(s.T(), formEditorWidget{Type: "date", Key: "due", Label: "Due"})
 
-	_, err := s.deploy(flow.ID, approval.StorageTable, dateSchema)
+	_, err := s.deploy(flow.ID, dateSchema)
 	s.ErrorIs(err, approval.ErrFormMigrationRuleRequired, "Text to date needs a conversion rule")
 
 	rule := approval.FieldMigration{Key: "due", Expr: `value == nil || value == "" ? nil : date(value, "2006/01/02")`, Default: "2000-01-01"}
@@ -483,7 +461,7 @@ func (s *StorageTableTestSuite) TestRetypeConvertsExistingAndInFlightData() {
 	s.Equal(1, preview.Failures[0].Count, "Only the unparsable value fails")
 	s.Equal("soon", preview.Failures[0].Samples[0].Value, "The failing value is sampled")
 
-	s.release(flow.ID, approval.StorageTable, dateSchema, rule)
+	s.release(flow.ID, dateSchema, rule)
 
 	s.Equal("2026-06-22", s.date("apv_form_retype", "due", parsable.ID), "A parsable value converts")
 	s.Equal("2000-01-01", s.date("apv_form_retype", "due", garbage.ID), "A failing value takes the default")
@@ -507,7 +485,7 @@ func (s *StorageTableTestSuite) date(table, column, instanceID string) string {
 
 func (s *StorageTableTestSuite) TestDetailTableRename() {
 	flow := s.mustCreateFlow("tbl-detail", "detail")
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
 			{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
 		}},
@@ -517,7 +495,7 @@ func (s *StorageTableTestSuite) TestDetailTableRename() {
 		"items": []any{map[string]any{"name": "hotel"}, map[string]any{"name": "taxi"}},
 	})
 
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "subform", Key: "lines", Label: "Lines", Columns: []formEditorWidget{
 			{Type: "textfield", Key: "title", Label: "Title", ColumnType: "text"},
 		}},
@@ -532,41 +510,150 @@ func (s *StorageTableTestSuite) TestDetailTableRename() {
 	s.Equal([]string{"hotel", "taxi"}, titles, "Rows carry over in order with the renamed column")
 }
 
-func (s *StorageTableTestSuite) TestSwitchToJSONDropsTables() {
-	flow := s.mustCreateFlow("tbl-json", "tojson")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
-	s.Require().True(s.exists("apv_form_tojson"), "The table exists under table storage")
+// TestEnable turns table storage on for a flow that already ran: its instances
+// of both versions land in the new tables, and the values that do not fit are
+// reported beforehand by the preview exactly as by the build.
+func (s *StorageTableTestSuite) TestEnable() {
+	flow := s.mustCreateFlow("tbl-enable", "")
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
+		formEditorWidget{Type: "textfield", Key: "due", Label: "Due", ColumnType: "text"},
+	))
 
-	_, err := s.deploy(flow.ID, approval.StorageJSON, s.reasonSchema(), approval.FieldMigration{Key: "reason", Expr: "value"})
-	s.ErrorIs(err, approval.ErrFormMigrationInvalid, "JSON storage takes no conversion rules")
+	dated := s.start("tbl-enable", map[string]any{"due": "2026-06-22"})
+	garbage := s.start("tbl-enable", map[string]any{"due": "soon"})
 
-	s.release(flow.ID, approval.StorageJSON, s.reasonSchema())
+	versionID := s.release(flow.ID, formEditorSchemaJSON(s.T(),
+		formEditorWidget{Type: "date", Key: "due", Label: "Due"},
+	))
+	current := s.start("tbl-enable", map[string]any{"due": "2026-07-01"})
+	broken := s.start("tbl-enable", map[string]any{"due": "2026-07-02"})
+	s.tamper(broken, map[string]any{"due": "never"})
 
-	s.False(s.exists("apv_form_tojson"), "Publishing JSON storage drops the tables")
-	s.Nil(s.formStorage(flow.ID).VersionID, "No table is mirrored")
+	preview, err := s.projector.PreviewEnable(s.ctx, flow.ID)
+	s.Require().NoError(err, "Should preview")
+	s.Equal(4, preview.InstanceCount, "Every instance would be written")
+	s.Require().Len(preview.Failures, 1, "One field holds values that do not fit")
+	s.Equal("due", preview.Failures[0].Key, "The field is named")
+	s.Equal(2, preview.Failures[0].Count, "A misfit counts whether it needs converting or already has the published structure")
+	s.Nil(s.formStorage(flow.ID), "A preview turns nothing on")
 
-	instance := s.start("tbl-json", map[string]any{"reason": "json", "amount": "1"})
-	s.Equal("json", instance.FormData["reason"], "Instances keep working without tables")
+	report, err := s.projector.Enable(s.ctx, flow.ID, "enabled")
+	s.Require().NoError(err, "Should turn table storage on")
+	s.Equal(preview, report, "The build does what the preview said")
+	s.Equal(&versionID, s.formStorage(flow.ID).VersionID, "The tables mirror the published version, not a new one")
+	s.False(s.formStorage(flow.ID).IsStale, "Nothing is left to project")
 
-	s.Require().NoError(s.projector.SaveTableName(s.ctx, s.db, flow.ID, "tojson_again"), "The name is free again once the tables are gone")
+	s.Equal("2026-06-22", s.date("apv_form_enabled", "due", dated.ID), "An older version's instance is converted")
+	s.Equal("2026-07-01", s.date("apv_form_enabled", "due", current.ID), "The published version's instance is written")
+	s.Equal(1, s.count("apv_form_enabled", garbage.ID), "An instance whose value does not fit still has its row")
+
+	next := s.start("tbl-enable", map[string]any{"due": "2026-08-01"})
+	s.Equal("2026-08-01", s.date("apv_form_enabled", "due", next.ID), "Instances started afterwards are written too")
+
+	s.Run("Twice", func() {
+		_, err := s.projector.Enable(s.ctx, flow.ID, "enabled_again")
+		s.ErrorIs(err, approval.ErrFormTableEnabled, "A flow has one set of tables")
+	})
 }
 
-func (s *StorageTableTestSuite) TestSwitchToTableFillsTables() {
-	flow := s.mustCreateFlow("tbl-from-json", "")
-	s.release(flow.ID, approval.StorageJSON, s.reasonSchema())
+func (s *StorageTableTestSuite) TestEnableBeforeFirstPublish() {
+	flow := s.mustCreateFlow("tbl-enable-draft", "")
+	empty := &storage.Report{Failures: []storage.ConversionFailure{}}
 
-	instance := s.start("tbl-from-json", map[string]any{"reason": "before", "amount": "1"})
+	preview, err := s.projector.PreviewEnable(s.ctx, flow.ID)
+	s.Require().NoError(err, "Should preview")
+	s.Equal(empty, preview, "There is nothing to write yet")
 
-	s.Require().NoError(s.projector.SaveTableName(s.ctx, s.db, flow.ID, "fromjson"), "Should name the table of a JSON flow")
-	versionID := s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	report, err := s.projector.Enable(s.ctx, flow.ID, "draft_first")
+	s.Require().NoError(err, "Should turn table storage on")
+	s.Equal(empty, report, "Nothing was written")
+	s.Nil(s.formStorage(flow.ID).VersionID, "No table is built without a published structure")
 
-	s.Equal(&versionID, s.formStorage(flow.ID).VersionID, "The new version is mirrored")
-	s.Equal(new("before"), s.text("apv_form_fromjson", "reason", instance.ID), "An instance started under JSON storage gets its row")
+	versionID := s.release(flow.ID, s.reasonSchema())
+	s.Equal(&versionID, s.formStorage(flow.ID).VersionID, "The first publish builds the tables")
+}
+
+func (s *StorageTableTestSuite) TestEnableRefusals() {
+	s.Run("FieldsThatCannotBecomeColumns", func() {
+		flow := s.mustCreateFlow("tbl-enable-reserved", "")
+		s.release(flow.ID, formEditorSchemaJSON(s.T(), formEditorWidget{Type: "textarea", Key: "instance_id", Label: "Instance"}))
+
+		_, err := s.projector.PreviewEnable(s.ctx, flow.ID)
+		s.ErrorIs(err, approval.ErrInvalidFormDesign, "The preview already refuses a field key that collides with a built-in column")
+
+		_, err = s.projector.Enable(s.ctx, flow.ID, "reserved")
+		s.ErrorIs(err, approval.ErrInvalidFormDesign, "A field key that collides with a built-in column is refused")
+		s.Nil(s.formStorage(flow.ID), "A refusal leaves table storage off")
+	})
+
+	s.Run("BusinessFlow", func() {
+		flow := s.mustCreateFlow("tbl-enable-business", "")
+		_, err := s.db.NewUpdate().Model(flow).Set("business_kind", "order").WherePK().Exec(s.ctx)
+		s.Require().NoError(err, "Should make it a business flow")
+
+		_, err = s.projector.PreviewEnable(s.ctx, flow.ID)
+		s.ErrorIs(err, approval.ErrFormTableNotApplicable, "The preview already refuses a business flow")
+
+		_, err = s.projector.Enable(s.ctx, flow.ID, "business")
+		s.ErrorIs(err, approval.ErrFormTableNotApplicable, "The business tables hold a business flow's data")
+	})
+
+	s.Run("BusinessKindOverTables", func() {
+		flow := s.mustCreateFlow("tbl-enable-kind", "kind")
+		assign := command.NewAssignFlowBusinessKindHandler(s.db, testRegistry(StubBusinessHandler{}))
+
+		_, err := assign.Handle(s.ctx, command.AssignFlowBusinessKindCmd{FlowID: flow.ID, BusinessKind: "order"})
+		s.ErrorIs(err, approval.ErrFormTableNotApplicable, "Becoming a business flow must not silently drop the tables")
+	})
+
+	s.Run("MissingFlow", func() {
+		_, err := s.projector.Enable(s.ctx, "missing", "missing")
+		s.ErrorIs(err, approval.ErrFlowNotFound, "A missing flow should be reported as such")
+	})
+}
+
+func (s *StorageTableTestSuite) TestDisable() {
+	flow := s.mustCreateFlow("tbl-disable", "disabled")
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
+		formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
+		formEditorWidget{Type: "subform", Key: "items", Label: "Items", Columns: []formEditorWidget{
+			{Type: "textfield", Key: "name", Label: "Name", ColumnType: "text"},
+		}},
+	))
+
+	before := s.start("tbl-disable", map[string]any{"reason": "before", "items": []any{map[string]any{"name": "taxi"}}})
+
+	s.Require().NoError(s.projector.Disable(s.ctx, flow.ID), "Should turn table storage off")
+	s.False(s.exists("apv_form_disabled"), "The main table is dropped")
+	s.False(s.exists("apv_form_disabled__items"), "The child table is dropped")
+	s.Nil(s.formStorage(flow.ID), "The flow has no table storage left")
+	s.ErrorIs(s.projector.Disable(s.ctx, flow.ID), approval.ErrFormTableNotEnabled, "There is nothing left to turn off")
+
+	during := s.start("tbl-disable", map[string]any{"reason": "during", "items": []any{}})
+	s.Equal("during", during.FormData["reason"], "Instances keep working without tables")
+
+	report, err := s.projector.Enable(s.ctx, flow.ID, "disabled")
+	s.Require().NoError(err, "The name is free again")
+	s.Equal(2, report.InstanceCount, "Every instance is written, those started without tables included")
+	s.Equal(new("before"), s.text("apv_form_disabled", "reason", before.ID), "Form data outlives the tables")
+	s.Equal(1, s.count("apv_form_disabled__items", before.ID), "Detail lines are restored too")
+
+	s.Run("AfterInterruptedBuild", func() {
+		// MySQL commits each DDL statement on its own, so a build can stop with
+		// the tables created and no version recorded.
+		_, err := s.db.NewUpdate().Model((*approval.FormStorage)(nil)).Set("version_id", nil).
+			Where(func(cb orm.ConditionBuilder) { cb.Equals("flow_id", flow.ID) }).Exec(s.ctx)
+		s.Require().NoError(err, "Should forget the mirrored version")
+
+		s.Require().NoError(s.projector.Disable(s.ctx, flow.ID), "Should turn table storage off")
+		s.False(s.exists("apv_form_disabled"), "The tables an interrupted build left are dropped")
+		s.False(s.exists("apv_form_disabled__items"), "Its child tables are too")
+	})
 }
 
 func (s *StorageTableTestSuite) TestStaleFlagResumesReprojection() {
 	flow := s.mustCreateFlow("tbl-stale", "stale")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	s.release(flow.ID, s.reasonSchema())
 
 	instance := s.start("tbl-stale", map[string]any{"reason": "before", "amount": "1"})
 
@@ -577,7 +664,7 @@ func (s *StorageTableTestSuite) TestStaleFlagResumesReprojection() {
 	s.Require().NoError(err, "Should mark the storage stale")
 	s.tamper(instance, map[string]any{"reason": "after", "amount": "1"})
 
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "textarea", Key: "reason", Label: "Reason"},
 		formEditorWidget{Type: "textfield", Key: "amount", Label: "Amount", ColumnType: "text"},
 		formEditorWidget{Type: "textarea", Key: "note", Label: "Note"},
@@ -589,7 +676,7 @@ func (s *StorageTableTestSuite) TestStaleFlagResumesReprojection() {
 
 func (s *StorageTableTestSuite) TestRebuild() {
 	flow := s.mustCreateFlow("tbl-rebuild", "rebuild")
-	s.release(flow.ID, approval.StorageTable, formEditorSchemaJSON(s.T(),
+	s.release(flow.ID, formEditorSchemaJSON(s.T(),
 		formEditorWidget{Type: "date", Key: "due", Label: "Due"},
 	))
 
@@ -607,29 +694,29 @@ func (s *StorageTableTestSuite) TestRebuild() {
 		Scan(s.ctx, &nulls), "Should count NULL dates")
 	s.Equal(1, nulls, "A value that does not fit is written as NULL")
 
-	s.Run("NotApplicableToJSON", func() {
-		jsonFlow := s.mustCreateFlow("tbl-rebuild-json", "")
-		s.release(jsonFlow.ID, approval.StorageJSON, s.reasonSchema())
+	s.Run("NotEnabled", func() {
+		plain := s.mustCreateFlow("tbl-rebuild-plain", "")
+		s.release(plain.ID, s.reasonSchema())
 
-		_, err := s.projector.Rebuild(s.ctx, jsonFlow.ID)
-		s.ErrorIs(err, approval.ErrFormTableNotApplicable, "A JSON flow has no tables to rebuild")
+		_, err := s.projector.Rebuild(s.ctx, plain.ID)
+		s.ErrorIs(err, approval.ErrFormTableNotEnabled, "A flow without table storage has no tables to rebuild")
 	})
-}
 
-func (s *StorageTableTestSuite) TestDeployRequiresTableName() {
-	flow := s.mustCreateFlow("tbl-noname", "")
+	s.Run("NothingPublished", func() {
+		draft := s.mustCreateFlow("tbl-rebuild-draft", "rebuild_draft")
 
-	_, err := s.deploy(flow.ID, approval.StorageTable, s.reasonSchema())
-	s.ErrorIs(err, approval.ErrFormTableNameRequired, "Table storage needs a table name")
+		_, err := s.projector.Rebuild(s.ctx, draft.ID)
+		s.ErrorIs(err, approval.ErrNoPublishedVersion, "There is no structure to build before the first publish")
+	})
 }
 
 func (s *StorageTableTestSuite) TestPublishRefusesStaleBase() {
 	flow := s.mustCreateFlow("tbl-base", "base")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	s.release(flow.ID, s.reasonSchema())
 
-	second, err := s.deploy(flow.ID, approval.StorageTable, s.reasonSchema())
+	second, err := s.deploy(flow.ID, s.reasonSchema())
 	s.Require().NoError(err, "Should deploy the second version")
-	third, err := s.deploy(flow.ID, approval.StorageTable, s.reasonSchema())
+	third, err := s.deploy(flow.ID, s.reasonSchema())
 	s.Require().NoError(err, "Should deploy the third version")
 
 	s.Require().NoError(s.publish(second.ID), "The second version's base is still published")
@@ -637,11 +724,53 @@ func (s *StorageTableTestSuite) TestPublishRefusesStaleBase() {
 		"A version whose rules were written against an older base must be saved again")
 }
 
+// TestDraftSavedBeforeEnable pins that a draft saved while its flow had no
+// table storage was never checked against the tables, so it must be saved
+// again before it can be published into them.
+func (s *StorageTableTestSuite) TestDraftSavedBeforeEnable() {
+	flow := s.mustCreateFlow("tbl-early-draft", "")
+	s.release(flow.ID, s.reasonSchema())
+
+	draft, err := s.deploy(flow.ID, s.reasonSchema())
+	s.Require().NoError(err, "Should save a draft")
+
+	_, err = s.projector.Enable(s.ctx, flow.ID, "early_draft")
+	s.Require().NoError(err, "Should turn table storage on")
+
+	s.ErrorIs(s.publish(draft.ID), approval.ErrFormMigrationStale, "The draft was saved without a check against the tables")
+	s.release(flow.ID, s.reasonSchema())
+}
+
+// TestRulesReadTheirBaseWithoutTables pins that a version's rules always read
+// the version published before it, even where they were written while the flow
+// still had table storage: turned on again, it converts through them.
+func (s *StorageTableTestSuite) TestRulesReadTheirBaseWithoutTables() {
+	flow := s.mustCreateFlow("tbl-off-base", "off_base")
+	s.release(flow.ID, s.reasonSchema())
+
+	second, err := s.deploy(flow.ID, s.reasonSchema())
+	s.Require().NoError(err, "Should save the second version")
+	third, err := s.deploy(flow.ID, s.reasonSchema())
+	s.Require().NoError(err, "Should save the third version")
+
+	s.Require().NoError(s.projector.Disable(s.ctx, flow.ID), "Should turn table storage off")
+	s.Require().NoError(s.publish(second.ID), "The second version's base is still published")
+	s.ErrorIs(s.publish(third.ID), approval.ErrFormMigrationStale, "The third version's rules read a version that is no longer published")
+}
+
+func (s *StorageTableTestSuite) TestRulesNeedTableStorage() {
+	flow := s.mustCreateFlow("tbl-off-rules", "")
+	s.release(flow.ID, s.reasonSchema())
+
+	_, err := s.deploy(flow.ID, s.reasonSchema(), approval.FieldMigration{Key: "reason", Expr: "value"})
+	s.ErrorIs(err, approval.ErrFormMigrationInvalid, "A flow without tables has nothing to convert into")
+}
+
 // TestResubmitReplacesProjectionRow pins the one-row-per-instance contract: a
 // second projection write for the same instance refreshes its row.
 func (s *StorageTableTestSuite) TestResubmitReplacesProjectionRow() {
 	flow := s.mustCreateFlow("tbl-replace", "replace")
-	s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	s.release(flow.ID, s.reasonSchema())
 
 	instance := s.start("tbl-replace", map[string]any{"reason": "first", "amount": "1"})
 	instance.FormData = map[string]any{"reason": "second", "amount": "2"}
@@ -656,7 +785,7 @@ func (s *StorageTableTestSuite) TestResubmitReplacesProjectionRow() {
 // the node running, so no traversal is needed.
 func (s *StorageTableTestSuite) TestApproveSyncsProjection() {
 	flow := s.mustCreateFlow("tbl-approve", "approve")
-	versionID := s.release(flow.ID, approval.StorageTable, s.reasonSchema())
+	versionID := s.release(flow.ID, s.reasonSchema())
 
 	node := &approval.FlowNode{
 		FlowVersionID:    versionID,

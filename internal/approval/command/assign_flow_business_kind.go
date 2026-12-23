@@ -8,6 +8,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/contextx"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/behavior"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/storage"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/result"
@@ -64,6 +65,17 @@ func (h *AssignFlowBusinessKindHandler) Handle(ctx context.Context, cmd AssignFl
 	kind := cmd.BusinessKind
 	if err := h.business.CheckFlowIdentity(flow.Code, &kind); err != nil {
 		return nil, err
+	}
+
+	// A business flow has no projection tables; dropping the ones this flow has
+	// is a decision of its own, not a side effect of the assignment.
+	formStorage, err := storage.LoadStorage(ctx, db, flow.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	if formStorage != nil {
+		return nil, approval.ErrFormTableNotApplicable
 	}
 
 	// The flow's void policy was saved for a form flow; it must hold for the kind.

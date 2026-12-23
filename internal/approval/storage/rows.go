@@ -44,20 +44,26 @@ func writeProjection(ctx context.Context, db orm.DB, tables []tableSpec, items [
 			return fmt.Errorf("clear rows of %q: %w", table.Name, err)
 		}
 
-		var rows [][]any
-
-		for _, item := range items {
-			for i, row := range tableRows(table, item.data, item.misfit) {
-				rows = append(rows, rowArgs(table, item, i, row))
-			}
-		}
-
-		if err := insertRows(ctx, db, table, rows); err != nil {
+		if err := insertRows(ctx, db, table, projectionRows(table, items)); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// projectionRows binds the rows the instances project into one table,
+// reporting each value that does not fit its column to its instance's misfit.
+func projectionRows(table tableSpec, items []projected) [][]any {
+	var rows [][]any
+
+	for _, item := range items {
+		for i, row := range tableRows(table, item.data, item.misfit) {
+			rows = append(rows, rowArgs(table, item, i, row))
+		}
+	}
+
+	return rows
 }
 
 // tableRows resolves the rows one table projects: the whole data as the main

@@ -10,10 +10,10 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 )
 
-// PreviewFormMigrationQuery previews what deploying a table-storage design
-// would do to the flow's projection tables: the structural changes against
-// the published version, and the existing values the given conversion rules
-// fail to convert. Nothing is written.
+// PreviewFormMigrationQuery previews what deploying a design would do to the
+// projection tables of a flow with table storage: the structural changes
+// against the published version, and the existing values the given conversion
+// rules fail to convert. Nothing is written.
 type PreviewFormMigrationQuery struct {
 	cqrs.BaseQuery
 

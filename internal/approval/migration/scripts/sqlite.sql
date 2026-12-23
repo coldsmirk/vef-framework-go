@@ -92,7 +92,6 @@ CREATE TABLE IF NOT EXISTS apv_flow_version (
     status VARCHAR(16) NOT NULL DEFAULT 'draft',
     description VARCHAR(256),
     -- Design data
-    storage_mode VARCHAR(8) NOT NULL DEFAULT 'json',
     flow_schema TEXT,
     form_schema TEXT,
     form_fields TEXT,

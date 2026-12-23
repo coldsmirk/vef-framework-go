@@ -75,6 +75,18 @@ var addedColumns = []sqlmigration.AddedColumn{
 	},
 }
 
+// releaseIdleTableNames settles which flows keep table storage as the storage
+// mode moves from the version to the flow, where an apv_form_storage row turns
+// it on: a name saved for a flow that has no tables and no live table-mode
+// version was idle, and must not turn it on.
+const releaseIdleTableNames = `
+DELETE FROM apv_form_storage
+WHERE version_id IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM apv_flow_version v
+    WHERE v.flow_id = apv_form_storage.flow_id AND v.status <> 'archived' AND v.storage_mode = 'table'
+  )`
+
 // Migrate runs the approval module's DDL migration for the given
 // database kind. Obsolete tables from earlier revisions are dropped
 // before the schema probe so upgrades stay clean.
@@ -94,6 +106,7 @@ func Migrate(ctx context.Context, db orm.DB, kind config.DBKind) error {
 		RetiredColumns: []sqlmigration.RetiredColumn{
 			{Table: "apv_flow", Name: "binding_mode"},
 			{Table: "apv_flow", Name: "business_binding"},
+			{Table: "apv_flow_version", Name: "storage_mode", Before: releaseIdleTableNames},
 		},
 	})
 }

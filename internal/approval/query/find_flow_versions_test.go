@@ -46,10 +46,10 @@ func (s *FindFlowVersionsTestSuite) SetupSuite() {
 	s.flowID2 = flow2.ID
 
 	versions := []approval.FlowVersion{
-		{FlowID: s.flowID1, Version: 1, Status: approval.VersionDraft, StorageMode: approval.StorageJSON},
-		{FlowID: s.flowID1, Version: 2, Status: approval.VersionPublished, StorageMode: approval.StorageJSON},
-		{FlowID: s.flowID1, Version: 3, Status: approval.VersionDraft, StorageMode: approval.StorageJSON},
-		{FlowID: s.flowID2, Version: 1, Status: approval.VersionPublished, StorageMode: approval.StorageJSON},
+		{FlowID: s.flowID1, Version: 1, Status: approval.VersionDraft},
+		{FlowID: s.flowID1, Version: 2, Status: approval.VersionPublished},
+		{FlowID: s.flowID1, Version: 3, Status: approval.VersionDraft},
+		{FlowID: s.flowID2, Version: 1, Status: approval.VersionPublished},
 	}
 	for i := range versions {
 		_, err := s.db.NewInsert().Model(&versions[i]).Exec(s.ctx)
@@ -77,7 +77,6 @@ func (s *FindFlowVersionsTestSuite) TestSuccessWithMultipleVersions() {
 	s.Assert().NotEmpty(result[0].ID, "Summary should carry the version id")
 	s.Assert().Equal(s.flowID1, result[0].FlowID, "Summary should carry the flow id")
 	s.Assert().Equal(approval.VersionDraft, result[0].Status, "Summary should carry the status")
-	s.Assert().Equal(approval.StorageJSON, result[0].StorageMode, "Summary should carry the storage mode")
 	s.Assert().False(result[0].CreatedAt.Unwrap().IsZero(), "Summary should carry the deploy time")
 }
 

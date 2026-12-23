@@ -24,11 +24,12 @@ var reservedColumns = map[string]struct{}{
 	columnProjectedAt:   {},
 }
 
-// ValidateTableFormSchema verifies that every form field key in a table-mode
-// field list can be turned into a safe, unique, non-reserved physical column
-// identifier, and every detail-table key into a unique child table name. It
-// is the deploy-time gate for StorageTable, so an unmappable key surfaces as a
-// form-design error when the admin saves rather than when tables are built.
+// ValidateTableFormSchema verifies that every form field key can be turned
+// into a safe, unique, non-reserved physical column identifier, and every
+// detail-table key into a unique child table name. It gates both a deploy to a
+// flow with table storage and turning table storage on, so an unmappable key
+// surfaces as a form-design error to the admin rather than when tables are
+// built.
 func ValidateTableFormSchema(fields []approval.FormFieldDefinition) error {
 	seen := reservedColumnPool()
 	childNames := map[string]struct{}{}

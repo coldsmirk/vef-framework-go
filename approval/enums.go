@@ -27,32 +27,6 @@ const (
 	InitiatorDepartment InitiatorKind = "department"
 )
 
-// StorageMode represents the storage mode of form data at the FlowVersion level.
-// It determines the physical storage location and format of form data, chosen
-// when the version is created at deploy and fixed for the version's lifetime.
-//
-// Usage scenarios:
-//   - JSON mode: Flexible schema, suitable for frequently changing form fields, limited query capabilities
-//   - Table mode: Structured storage, suitable for complex queries and data analysis, requires predefined schema
-type StorageMode string
-
-const (
-	// StorageJSON stores form data in the apv_instance.form_data JSONB column.
-	StorageJSON StorageMode = "json"
-	// StorageTable additionally projects form data into the flow's own
-	// physical tables (see FormStorage): one main table plus one child table
-	// per detail-table field, adjusted in place as versions change. The
-	// apv_instance.form_data JSONB column stays the source of truth every read
-	// path uses; the tables are the structured, queryable projection.
-	// Publishing a JSON-storage version drops a flow's tables.
-	StorageTable StorageMode = "table"
-)
-
-// IsValid reports whether the storage mode is one of the defined values.
-func (m StorageMode) IsValid() bool {
-	return m == StorageJSON || m == StorageTable
-}
-
 // NodeKind represents the kind of a flow node.
 // It defines the different types of nodes that can exist in a workflow.
 type NodeKind string
@@ -484,7 +458,7 @@ func (g DateGranularity) MaxLength() int {
 }
 
 // ColumnDataType is the dialect-independent logical column type a form field
-// materializes into when the flow version's StorageMode is StorageTable. The
+// materializes into when its flow has table storage (see FormStorage). The
 // form designer infers it from the widget (and lets the user override the few
 // ambiguous ones); the storage layer maps it to a concrete SQL type per dialect.
 //

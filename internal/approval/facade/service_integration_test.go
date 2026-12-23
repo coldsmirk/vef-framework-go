@@ -151,8 +151,7 @@ func (s *ServiceIntegrationTestSuite) publishFlow(code, categoryID string) strin
 	s.Require().NoError(err, "Should create flow %s", code)
 
 	version, err := cqrs.Send[command.DeployFlowCmd, *approval.FlowVersion](s.ctx, s.bus, command.DeployFlowCmd{
-		FlowID:      flow.ID,
-		StorageMode: approval.StorageJSON,
+		FlowID: flow.ID,
 		FlowDefinition: approval.FlowDefinition{
 			Nodes: []approval.NodeDefinition{
 				{ID: "start-1", Kind: approval.NodeStart, Data: mustMarshal(approval.StartNodeData{Name: "Start"})},

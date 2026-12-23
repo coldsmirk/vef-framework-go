@@ -24,8 +24,8 @@ const (
 	ErrCodeBindingIncomplete         = 40011
 	// 40012 is retired with the flow binding mode.
 	ErrCodeInvalidInitiatorKind = 40013
-	ErrCodeInvalidStorageMode   = 40014
-	// 40015 is retired (former flow-binding lock); do not reassign it.
+	// 40014 is retired (former version storage mode) and 40015 is retired
+	// (former flow-binding lock); do not reassign them.
 	ErrCodeBindingColumnsConflict = 40016
 	// 40017 is retired with the flow binding mode; do not reassign it.
 	ErrCodeBindingSchemaInvalid        = 40018
@@ -54,10 +54,10 @@ const (
 	ErrCodeVoidPolicyInvalid   = 40040
 	ErrCodeIdempotencyConflict = 40041
 
-	ErrCodeFormTableNameRequired     = 40042
+	// 40042 and 40045 are retired with the version storage mode; do not
+	// reassign them.
 	ErrCodeFormTableNameInvalid      = 40043
 	ErrCodeFormTableNameTaken        = 40044
-	ErrCodeFormTableNameLocked       = 40045
 	ErrCodeFormMigrationRuleRequired = 40046
 	ErrCodeFormMigrationInvalid      = 40047
 	ErrCodeFormMigrationStale        = 40048
@@ -66,6 +66,8 @@ const (
 	ErrCodeFlowCodeReserved          = 40051
 	ErrCodeFlowCodeRequired          = 40052
 	ErrCodeBusinessKindFixed         = 40053
+	ErrCodeFormTableEnabled          = 40054
+	ErrCodeFormTableNotEnabled       = 40055
 
 	ErrCodeInstanceNotFound          = 40101
 	ErrCodeInstanceCompleted         = 40102
@@ -195,25 +197,25 @@ var (
 	// ErrFlowCodeRequired rejects a flow without a code whose kind declares
 	// none to take.
 	ErrFlowCodeRequired = result.Err(i18n.T("approval_flow_code_required"), result.WithCode(ErrCodeFlowCodeRequired))
-	// ErrInvalidStorageMode rejects a deploy whose storage mode is neither
-	// "json" nor "table". The mode is fixed for the version's lifetime and
-	// drives whether a dedicated physical form table is generated at publish,
-	// so an unrecognized value must be caught when the version is created.
-	ErrInvalidStorageMode = result.Err(i18n.T("approval_invalid_storage_mode"), result.WithCode(ErrCodeInvalidStorageMode))
-	// ErrFormTableNameRequired rejects a table-storage deploy of a flow that has
-	// no storage table name: the name is what its projection tables are called.
-	ErrFormTableNameRequired = result.Err(i18n.T("approval_form_table_name_required"), result.WithCode(ErrCodeFormTableNameRequired))
 	// ErrFormTableNameInvalid rejects a storage table name that is not lowercase
 	// words joined by single underscores within the length limit.
 	ErrFormTableNameInvalid = result.Err(i18n.T("approval_form_table_name_invalid"), result.WithCode(ErrCodeFormTableNameInvalid))
 	// ErrFormTableNameTaken rejects a storage table name another flow holds or
 	// whose physical table already exists in the database.
 	ErrFormTableNameTaken = result.Err(i18n.T("approval_form_table_name_taken"), result.WithCode(ErrCodeFormTableNameTaken))
-	// ErrFormTableNameLocked rejects changing or clearing the storage table name
-	// of a flow whose projection tables exist.
-	ErrFormTableNameLocked = result.Err(i18n.T("approval_form_table_name_locked"), result.WithCode(ErrCodeFormTableNameLocked))
-	// ErrFormMigrationRuleRequired rejects a table-storage deploy that changes a
-	// field's column type incompatibly without a conversion expression for it.
+	// ErrFormTableEnabled rejects turning table storage on for a flow that
+	// already has it.
+	ErrFormTableEnabled = result.Err(i18n.T("approval_form_table_enabled"), result.WithCode(ErrCodeFormTableEnabled))
+	// ErrFormTableNotEnabled rejects rebuilding or turning off the table storage
+	// of a flow that has none.
+	ErrFormTableNotEnabled = result.Err(i18n.T("approval_form_table_not_enabled"), result.WithCode(ErrCodeFormTableNotEnabled))
+	// ErrFormTableNotApplicable rejects table storage on a business flow, whose
+	// data the business tables hold: turning it on for one, or giving a business
+	// kind to a flow that has it.
+	ErrFormTableNotApplicable = result.Err(i18n.T("approval_form_table_not_applicable"), result.WithCode(ErrCodeFormTableNotApplicable))
+	// ErrFormMigrationRuleRequired rejects deploying to a flow with table
+	// storage a design that changes a field's column type incompatibly without
+	// a conversion expression for it.
 	ErrFormMigrationRuleRequired = result.Err(
 		i18n.T("approval_form_migration_rule_required"),
 		result.WithCode(ErrCodeFormMigrationRuleRequired),
@@ -222,13 +224,11 @@ var (
 	// target or source, a source of another shape, an expression that does not
 	// compile, or a default the target column cannot hold.
 	ErrFormMigrationInvalid = result.Err(i18n.T("approval_form_migration_invalid"), result.WithCode(ErrCodeFormMigrationInvalid))
-	// ErrFormMigrationStale rejects publishing a table-storage version whose
-	// conversion rules were written against a version that is no longer the
-	// published one; saving the design again rewrites them against it.
+	// ErrFormMigrationStale rejects publishing a version whose conversion rules
+	// were written against a version that is no longer the published one, or
+	// that was saved before its flow had table storage and so has none; saving
+	// the design again writes them against the published version.
 	ErrFormMigrationStale = result.Err(i18n.T("approval_form_migration_stale"), result.WithCode(ErrCodeFormMigrationStale))
-	// ErrFormTableNotApplicable rejects rebuilding the projection tables of a
-	// flow whose published version does not use table storage.
-	ErrFormTableNotApplicable = result.Err(i18n.T("approval_form_table_not_applicable"), result.WithCode(ErrCodeFormTableNotApplicable))
 	// ErrBindingColumnsConflict rejects duplicate key/write-back columns, which
 	// could otherwise mutate the lookup key or assign one column twice.
 	ErrBindingColumnsConflict = result.Err(i18n.T("approval_binding_columns_conflict"), result.WithCode(ErrCodeBindingColumnsConflict))

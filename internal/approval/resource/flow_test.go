@@ -371,8 +371,8 @@ func (s *FlowResourceTestSuite) rpc(action string, params map[string]any) result
 	return s.ReadResult(resp)
 }
 
-// TestTableStorageLifecycle drives table storage through the HTTP surface:
-// the table name on create, a table deploy and publish, the storage state on
+// TestTableStorageLifecycle drives a flow created with table storage through
+// the HTTP surface: the first publish building the tables, the storage state on
 // the graph, a migration preview and a rebuild.
 func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 	defer func() {
@@ -398,15 +398,14 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 
 	res = s.rpc("deploy", map[string]any{
 		"flowId":         flowID,
-		"storageMode":    "table",
 		"flowDefinition": toMap(simpleFlowDef()),
 		"formSchema":     schema("textarea"),
 	})
-	s.Require().True(res.IsOk(), "Should deploy a table version: %s", res.Message)
+	s.Require().True(res.IsOk(), "Should deploy: %s", res.Message)
 	versionID := s.ReadDataAsMap(res.Data)["id"]
 
 	res = s.rpc("publish_version", map[string]any{"versionId": versionID})
-	s.Require().True(res.IsOk(), "Should publish the table version: %s", res.Message)
+	s.Require().True(res.IsOk(), "Should publish: %s", res.Message)
 
 	res = s.rpc("get_graph", map[string]any{"flowId": flowID})
 	s.Require().True(res.IsOk(), "Should load the graph")
@@ -428,7 +427,6 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 
 	res = s.rpc("deploy", map[string]any{
 		"flowId":         flowID,
-		"storageMode":    "table",
 		"flowDefinition": toMap(simpleFlowDef()),
 		"formSchema":     schema("date"),
 	})
@@ -440,33 +438,60 @@ func (s *FlowResourceTestSuite) TestTableStorageLifecycle() {
 	s.EqualValues(0, s.ReadDataAsMap(res.Data)["instanceCount"], "A flow without instances rebuilds empty tables")
 }
 
-// TestPreviewStorageSwitch covers moving a published JSON-storage flow to
-// table storage with its form untouched: the preview has nothing to report,
-// and says so with empty lists, which clients iterate without a null check.
-func (s *FlowResourceTestSuite) TestPreviewStorageSwitch() {
+// TestFormTableSwitch drives turning table storage on and off for a running
+// flow through the HTTP surface. Reports carry empty lists rather than null,
+// which clients iterate without a null check.
+func (s *FlowResourceTestSuite) TestFormTableSwitch() {
+	defer func() {
+		_, _ = s.db.NewRaw("DROP TABLE IF EXISTS apv_form_resource_switch").Exec(s.ctx)
+	}()
+
 	schema := json.RawMessage(`{"version":2,"presentations":{"pc":{"children":[` +
 		`{"id":"F1","type":"textarea","key":"reason","label":"Reason"}]}}}`)
+	formStorage := func(flowID any) any {
+		res := s.rpc("get_graph", map[string]any{"flowId": flowID})
+		s.Require().True(res.IsOk(), "Should load the graph: %s", res.Message)
 
-	flowID := s.createFlow("test-flow-storage-switch", "Storage Switch")
+		return s.ReadDataAsMap(res.Data)["formStorage"]
+	}
 
-	res := s.rpc("deploy", map[string]any{
-		"flowId":         flowID,
-		"storageMode":    "json",
-		"flowDefinition": toMap(simpleFlowDef()),
-		"formSchema":     schema,
-	})
-	s.Require().True(res.IsOk(), "Should deploy a JSON version: %s", res.Message)
+	flowID := s.createFlow("test-flow-table-switch", "Table Switch")
+
+	res := s.rpc("deploy", map[string]any{"flowId": flowID, "flowDefinition": toMap(simpleFlowDef()), "formSchema": schema})
+	s.Require().True(res.IsOk(), "Should deploy: %s", res.Message)
 	versionID := s.ReadDataAsMap(res.Data)["id"]
 
 	res = s.rpc("publish_version", map[string]any{"versionId": versionID})
-	s.Require().True(res.IsOk(), "Should publish the JSON version: %s", res.Message)
+	s.Require().True(res.IsOk(), "Should publish: %s", res.Message)
+	s.Nil(formStorage(flowID), "A flow starts without table storage")
+
+	res = s.rpc("preview_form_table", map[string]any{"flowId": flowID})
+	s.Require().True(res.IsOk(), "Should preview: %s", res.Message)
+	s.Equal([]any{}, s.ReadDataAsMap(res.Data)["failures"], "Nothing fails to fit, reported as an empty list")
+
+	res = s.rpc("enable_form_table", map[string]any{"flowId": flowID, "tableName": "Resource__Switch"})
+	s.Equal(approval.ErrCodeFormTableNameInvalid, res.Code, "A malformed table name is refused")
+
+	res = s.rpc("enable_form_table", map[string]any{"flowId": flowID, "tableName": "resource_switch"})
+	s.Require().True(res.IsOk(), "Should turn table storage on: %s", res.Message)
+	s.Equal([]any{}, s.ReadDataAsMap(res.Data)["failures"], "The build reports an empty list too")
+
+	enabled := s.ReadDataAsMap(formStorage(flowID))
+	s.Equal("resource_switch", enabled["tableName"], "The graph names the tables")
+	s.Equal(versionID, enabled["versionId"], "The tables mirror the published version")
 
 	res = s.rpc("preview_form_migration", map[string]any{"flowId": flowID, "formSchema": schema})
-	s.Require().True(res.IsOk(), "Should preview the switch: %s", res.Message)
+	s.Require().True(res.IsOk(), "Should preview an unchanged design: %s", res.Message)
 	preview := s.ReadDataAsMap(res.Data)
-	s.Equal(versionID, preview["baseVersionId"], "The preview is against the published JSON version")
 	s.Equal([]any{}, preview["changes"], "An untouched form reports an empty change list, not null")
-	s.Equal([]any{}, preview["failures"], "Nothing fails to convert, reported as an empty list, not null")
+	s.Equal([]any{}, preview["failures"], "Nothing fails to convert")
+
+	res = s.rpc("disable_form_table", map[string]any{"flowId": flowID})
+	s.Require().True(res.IsOk(), "Should turn table storage off: %s", res.Message)
+	s.Nil(formStorage(flowID), "The graph carries no table storage")
+
+	res = s.rpc("disable_form_table", map[string]any{"flowId": flowID})
+	s.Equal(approval.ErrCodeFormTableNotEnabled, res.Code, "There is nothing left to turn off")
 }
 
 // TestDeployPreservesLargeIntegerInFormSchema is the end-to-end proof of the
