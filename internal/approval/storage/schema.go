@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/i18n"
+	"github.com/coldsmirk/vef-framework-go/result"
 )
 
 // Built-in column names. A form field key colliding with one of them is
@@ -28,11 +30,12 @@ var reservedColumns = map[string]struct{}{
 // into a safe, unique, non-reserved physical column identifier, and every
 // detail-table key into a unique child table name beside the flow's storage
 // table name. It gates both a deploy to a flow with table storage and turning
-// table storage on, so an unmappable key surfaces as a form-design error to
-// the admin rather than when tables are built.
+// table storage on, so an unmappable key surfaces to the admin as an
+// approval.ErrInvalidFormDesign naming the field, rather than when tables are
+// built.
 func ValidateTableFormSchema(tableName string, fields []approval.FormFieldDefinition) error {
 	seen := reservedColumnPool()
-	childNames := map[string]struct{}{}
+	childNames := map[string]string{}
 
 	for _, field := range fields {
 		if field.Kind == approval.FieldTable {
@@ -43,12 +46,18 @@ func ValidateTableFormSchema(tableName string, fields []approval.FormFieldDefini
 			continue
 		}
 
-		if err := validateColumnField(field, seen); err != nil {
+		if err := validateColumnField(field.Key, field, seen); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// unmappable refuses a form for a field the tables cannot hold. message tells
+// the form's designer which field and why; cause says it to errors.Is.
+func unmappable(cause error, message string) error {
+	return fmt.Errorf("%w: %w", result.Err(message, result.WithCode(approval.ErrCodeInvalidFormDesign)), cause)
 }
 
 // reservedColumnPool seeds a fresh identifier pool with the built-in columns.
@@ -63,30 +72,39 @@ func reservedColumnPool() map[string]struct{} {
 
 // validateColumnField checks one field's mapping into the given identifier
 // pool: a known column-type override, a safe sanitized identifier, and no
-// collision with built-ins or earlier fields.
-func validateColumnField(field approval.FormFieldDefinition, seen map[string]struct{}) error {
+// collision with built-ins or earlier fields. path names the field in errors:
+// its key, after "<table>." for a detail table's column.
+func validateColumnField(path string, field approval.FormFieldDefinition, seen map[string]struct{}) error {
 	if field.ColumnType != "" && !field.ColumnType.IsValid() {
-		return fmt.Errorf("%w: field key %q declares column type %q",
-			ErrInvalidColumnType, field.Key, field.ColumnType)
+		return unmappable(ErrInvalidColumnType, i18n.T("approval_form_table_field_type_invalid", map[string]any{
+			"field": path,
+			"type":  field.ColumnType,
+		}))
 	}
 
-	return validateGeneratedColumnName(field.Key, sanitizeForIdentifier(field.Key), seen)
+	return validateGeneratedColumnName(path, sanitizeForIdentifier(field.Key), seen)
 }
 
-func validateGeneratedColumnName(sourceKey, column string, seen map[string]struct{}) error {
+func validateGeneratedColumnName(path, column string, seen map[string]struct{}) error {
 	if err := approval.ValidateBusinessIdentifier(column); err != nil || column == "" {
-		return fmt.Errorf("%w: field key %q maps to invalid column %q",
-			ErrInvalidGeneratedIdentifier, sourceKey, column)
+		return unmappable(ErrInvalidGeneratedIdentifier, i18n.T("approval_form_table_field_key_invalid", map[string]any{
+			"field": path,
+			"max":   identifierMaxLen,
+		}))
 	}
 
 	if _, reserved := reservedColumns[column]; reserved {
-		return fmt.Errorf("%w: field key %q collides with built-in column %q",
-			ErrReservedColumnName, sourceKey, column)
+		return unmappable(ErrReservedColumnName, i18n.T("approval_form_table_field_reserved", map[string]any{
+			"field":  path,
+			"column": column,
+		}))
 	}
 
 	if _, dup := seen[column]; dup {
-		return fmt.Errorf("%w: field key %q maps to already-used column %q",
-			ErrDuplicateColumnName, sourceKey, column)
+		return unmappable(ErrDuplicateColumnName, i18n.T("approval_form_table_field_duplicate", map[string]any{
+			"field":  path,
+			"column": column,
+		}))
 	}
 
 	seen[column] = struct{}{}
@@ -104,13 +122,13 @@ func fixedRowColumnNames(cellKey string) (valueCol, labelCol string) {
 }
 
 func validateFixedRowColumns(tableKey, cellKey string, pool map[string]struct{}) error {
+	path := tableKey + "." + cellKey
 	valueCol, labelCol := fixedRowColumnNames(cellKey)
-	if err := validateGeneratedColumnName(cellKey+".value", valueCol, pool); err != nil {
-		return fmt.Errorf("in table %q: %w", tableKey, err)
-	}
 
-	if err := validateGeneratedColumnName(cellKey+".label", labelCol, pool); err != nil {
-		return fmt.Errorf("in table %q: %w", tableKey, err)
+	for _, column := range []string{valueCol, labelCol} {
+		if err := validateGeneratedColumnName(path, column, pool); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -119,23 +137,28 @@ func validateFixedRowColumns(tableKey, cellKey string, pool map[string]struct{})
 // validateChildTableSchema checks a detail-table field's physical mapping:
 // the truncated child-name segment must be a safe, unique identifier, and
 // every column — the materialized fixed-row cell columns included — must map
-// safely within the child table's own pool.
-func validateChildTableSchema(tableName string, field approval.FormFieldDefinition, childNames map[string]struct{}) error {
+// safely within the child table's own pool. childNames holds the segments
+// taken so far, each with the key that took it.
+func validateChildTableSchema(tableName string, field approval.FormFieldDefinition, childNames map[string]string) error {
 	// De-dupe on the same truncated segment generation emits, so two long
 	// keys sharing a prefix collide here rather than in the database.
 	suffix := childTableSuffix(tableName, field.Key)
 
 	if err := approval.ValidateBusinessIdentifier(suffix); err != nil || suffix == "" {
-		return fmt.Errorf("%w: table field key %q maps to invalid name %q",
-			ErrInvalidGeneratedIdentifier, field.Key, suffix)
+		return unmappable(ErrInvalidGeneratedIdentifier, i18n.T("approval_form_table_child_key_invalid", map[string]any{
+			"field": field.Key,
+		}))
 	}
 
-	if _, dup := childNames[suffix]; dup {
-		return fmt.Errorf("%w: table field key %q maps to already-used table name %q",
-			ErrDuplicateColumnName, field.Key, suffix)
+	if other, dup := childNames[suffix]; dup {
+		return unmappable(ErrDuplicateColumnName, i18n.T("approval_form_table_child_duplicate", map[string]any{
+			"field":  field.Key,
+			"other":  other,
+			"length": childSuffixRoom(tableName),
+		}))
 	}
 
-	childNames[suffix] = struct{}{}
+	childNames[suffix] = field.Key
 
 	pool := reservedColumnPool()
 
@@ -152,8 +175,8 @@ func validateChildTableSchema(tableName string, field approval.FormFieldDefiniti
 	}
 
 	for _, column := range field.Columns {
-		if err := validateColumnField(column, pool); err != nil {
-			return fmt.Errorf("in table %q: %w", field.Key, err)
+		if err := validateColumnField(field.Key+"."+column.Key, column, pool); err != nil {
+			return err
 		}
 	}
 

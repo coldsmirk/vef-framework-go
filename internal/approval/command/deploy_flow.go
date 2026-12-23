@@ -256,7 +256,7 @@ func (h *DeployFlowHandler) formMigration(
 	}
 
 	if err := storage.ValidateTableFormSchema(formStorage.TableName, fields); err != nil {
-		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFormDesign, err)
+		return nil, err
 	}
 
 	return h.projector.ValidateMigration(ctx, db, formStorage, fields, rules)

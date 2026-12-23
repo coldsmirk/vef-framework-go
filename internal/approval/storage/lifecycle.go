@@ -293,7 +293,7 @@ func loadProjectable(ctx context.Context, db orm.DB, flowID, tableName string) (
 	}
 
 	if err := ValidateTableFormSchema(tableName, version.FormFields); err != nil {
-		return nil, fmt.Errorf("%w: %w", approval.ErrInvalidFormDesign, err)
+		return nil, err
 	}
 
 	return version, nil

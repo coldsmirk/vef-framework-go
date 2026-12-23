@@ -5,8 +5,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/i18n"
+	"github.com/coldsmirk/vef-framework-go/result"
 )
 
 func fixedItems() *approval.FixedRowItems {
@@ -17,6 +20,88 @@ func fixedGrouping(key string) *approval.FixedRowGrouping {
 	return &approval.FixedRowGrouping{
 		Key:    key,
 		Groups: []approval.FixedRowGroup{{Value: "g1", Label: "G1", Items: []approval.FieldOption{{Value: "1", Label: "A"}}}},
+	}
+}
+
+// message is what the client of an endpoint returning err is shown.
+func message(t *testing.T, err error) string {
+	t.Helper()
+
+	shown, ok := result.AsErr(err)
+	require.True(t, ok, "The error should reach the client with a message of its own")
+	assert.Equal(t, approval.ErrCodeInvalidFormDesign, shown.Code, "It should be a form design error")
+
+	return shown.Message
+}
+
+// TestValidateTableFormSchemaMessages pins that a refusal tells the form's
+// designer which field to change: the endpoints show the message alone.
+func TestValidateTableFormSchemaMessages(t *testing.T) {
+	fixed := tableField("checks")
+	fixed.FixedRows = &approval.TableFixedRows{ItemKey: "9item", Single: fixedItems()}
+
+	cases := []struct {
+		name   string
+		fields []approval.FormFieldDefinition
+		key    string
+		data   map[string]any
+	}{
+		{
+			"ColumnType",
+			[]approval.FormFieldDefinition{{Key: "a", Kind: approval.FieldInput, ColumnType: "blob"}},
+			"approval_form_table_field_type_invalid",
+			map[string]any{"field": "a", "type": "blob"},
+		},
+		{
+			"Key",
+			[]approval.FormFieldDefinition{textField("1st")},
+			"approval_form_table_field_key_invalid",
+			map[string]any{"field": "1st", "max": 63},
+		},
+		{
+			"Reserved",
+			[]approval.FormFieldDefinition{textField("ID")},
+			"approval_form_table_field_reserved",
+			map[string]any{"field": "ID", "column": "id"},
+		},
+		{
+			"Duplicate",
+			[]approval.FormFieldDefinition{textField("a.b"), textField("a-b")},
+			"approval_form_table_field_duplicate",
+			map[string]any{"field": "a-b", "column": "a_b"},
+		},
+		{
+			"DetailColumn",
+			[]approval.FormFieldDefinition{tableField("items", textField("row_index"))},
+			"approval_form_table_field_reserved",
+			map[string]any{"field": "items.row_index", "column": "row_index"},
+		},
+		{
+			"FixedRowCell",
+			[]approval.FormFieldDefinition{fixed},
+			"approval_form_table_field_key_invalid",
+			map[string]any{"field": "checks.9item", "max": 63},
+		},
+		{
+			"ChildKey",
+			[]approval.FormFieldDefinition{tableField("2nd", textField("a"))},
+			"approval_form_table_child_key_invalid",
+			map[string]any{"field": "2nd"},
+		},
+		{
+			"ChildDuplicate",
+			[]approval.FormFieldDefinition{tableField("line items", textField("a")), tableField("line-items", textField("a"))},
+			"approval_form_table_child_duplicate",
+			map[string]any{"field": "line-items", "other": "line items", "length": 28},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := i18n.T(tc.key, tc.data)
+			assert.NotEqual(t, tc.key, want, "The message should be translated")
+			assert.Equal(t, want, message(t, ValidateTableFormSchema("leave", tc.fields)), "The message names the field and the reason")
+		})
 	}
 }
 
@@ -98,6 +183,9 @@ func TestValidateTableFormSchemaChildTables(t *testing.T) {
 
 		err := ValidateTableFormSchema(strings.Repeat("n", tableNameMaxLen), fields)
 		assert.ErrorIs(t, err, ErrDuplicateColumnName, "The longest name leaves 20 characters, where the keys are the same")
+		assert.Equal(t, i18n.T("approval_form_table_child_duplicate", map[string]any{
+			"field": "expense_details_line_february", "other": "expense_details_line_january", "length": 20,
+		}), message(t, err), "The designer is told which tables collide and how far their keys must differ")
 	})
 
 	t.Run("AllowsSameColumnKeyAcrossTables", func(t *testing.T) {
