@@ -281,6 +281,15 @@ func (s *Scanner) autoFinishTask(
 		return nil, fmt.Errorf("emit timeout resolution event: %w", err)
 	}
 
+	actionLog := shared.SystemOperator.NewActionLog(task.InstanceID, resolution.action)
+	actionLog.NodeID = new(task.NodeID)
+	actionLog.TaskID = new(task.ID)
+	actionLog.Opinion = new(resolution.opinion)
+
+	if err := behavior.RecordActionLogs(ctx, tx, actionLog); err != nil {
+		return nil, err
+	}
+
 	// Unblock whatever this task's completion enables — the next task in a
 	// sequential queue, or a suspended "before" parent / queued "after" child
 	// on a parallel node — before evaluating node completion. If the node
@@ -313,18 +322,6 @@ func (s *Scanner) autoFinishTask(
 	// HandleNodeCompletion already persisted any status / current_node_id /
 	// finished_at change through the state machine — no extra UPDATE is
 	// required here. autoFinishTask never touches form_data.
-
-	actionLog := shared.SystemOperator.NewActionLog(task.InstanceID, resolution.action)
-	actionLog.NodeID = new(task.NodeID)
-	actionLog.TaskID = new(task.ID)
-
-	actionLog.Opinion = new(resolution.opinion)
-	if _, err := tx.NewInsert().
-		Model(actionLog).
-		Exec(ctx); err != nil {
-		return nil, fmt.Errorf("insert action log: %w", err)
-	}
-
 	return events, nil
 }
 
@@ -452,12 +449,10 @@ func (s *Scanner) transferToAdmin(ctx context.Context, tx orm.DB, task *approval
 		actionLog.TransferToName = new(admin.Name)
 		actionLog.TransferToDepartmentID = admin.DepartmentID
 		actionLog.TransferToDepartmentName = admin.DepartmentName
-
 		actionLog.Opinion = new("任务处理超时，系统自动转交管理员")
-		if _, err := tx.NewInsert().
-			Model(actionLog).
-			Exec(ctx); err != nil {
-			return nil, fmt.Errorf("insert transfer action log: %w", err)
+
+		if err := behavior.RecordActionLogs(ctx, tx, actionLog); err != nil {
+			return nil, err
 		}
 	}
 

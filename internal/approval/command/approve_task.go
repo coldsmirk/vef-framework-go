@@ -85,6 +85,16 @@ func (h *ApproveTaskHandler) Handle(ctx context.Context, cmd ApproveTaskCmd) (cq
 	// subscribers ahead of its cause.
 	events.Add(taskEvent)
 
+	actionType := approval.ActionApprove
+	if isHandle {
+		actionType = approval.ActionHandle
+	}
+
+	// Logged here for the same reason: the evaluation logs the engine's own
+	// decisions, which follow this one.
+	actionLog := h.taskSvc.BuildActionLog(instance.ID, task, cmd.Operator, actionType, service.ActionLogParams{Opinion: cmd.Opinion, Attachments: cmd.Attachments})
+	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
+
 	activationEvents, err := h.taskSvc.ActivateDependentTasks(ctx, db, instance, node, task)
 	if err != nil {
 		return cqrs.Unit{}, err
@@ -106,14 +116,6 @@ func (h *ApproveTaskHandler) Handle(ctx context.Context, cmd ApproveTaskCmd) (cq
 	// Activations precede completion in the lifecycle, but only those the
 	// completion did not cancel actually happened.
 	events.Add(service.SuppressSupersededActivations(activationEvents, completionEvents)...)
-
-	actionType := approval.ActionApprove
-	if isHandle {
-		actionType = approval.ActionHandle
-	}
-
-	actionLog := h.taskSvc.BuildActionLog(instance.ID, task, cmd.Operator, actionType, service.ActionLogParams{Opinion: cmd.Opinion, Attachments: cmd.Attachments})
-	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
 
 	// Keep the table-mode physical projection in lockstep with the form_data
 	// just written — an approver can edit the fields a node grants them, and

@@ -21,8 +21,8 @@ func NewHandleProcessor(assigneeService approval.AssigneeService) *HandleProcess
 func (*HandleProcessor) NodeKind() approval.NodeKind { return approval.NodeHandle }
 
 func (p *HandleProcessor) Process(ctx context.Context, pc *ProcessContext) (*ProcessResult, error) {
-	if result, handled := resolveAutoExecution(ctx, pc); handled {
-		return result, nil
+	if result, err := resolveAutoExecution(ctx, pc); err != nil || result != nil {
+		return result, err
 	}
 
 	if err := saveFormSnapshot(ctx, pc); err != nil {

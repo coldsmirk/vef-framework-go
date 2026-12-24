@@ -232,9 +232,7 @@ func (c *Core) execute(ctx context.Context, db orm.DB, vc *approval.VoidContext,
 	log.Opinion = &record.Reason
 
 	log.Attachments = record.Attachments
-	if collector, ok := behavior.TryActionLogCollectorFromContext(ctx); ok {
-		collector.Add(log)
-	} else if _, err := db.NewInsert().Model(log).Exec(ctx); err != nil {
+	if err := behavior.RecordActionLogs(ctx, db, log); err != nil {
 		return err
 	}
 

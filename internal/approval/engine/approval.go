@@ -24,8 +24,8 @@ func NewApprovalProcessor(assigneeService approval.AssigneeService) *ApprovalPro
 func (*ApprovalProcessor) NodeKind() approval.NodeKind { return approval.NodeApproval }
 
 func (p *ApprovalProcessor) Process(ctx context.Context, pc *ProcessContext) (*ProcessResult, error) {
-	if result, handled := resolveAutoExecution(ctx, pc); handled {
-		return result, nil
+	if result, err := resolveAutoExecution(ctx, pc); err != nil || result != nil {
+		return result, err
 	}
 
 	if err := saveFormSnapshot(ctx, pc); err != nil {
@@ -120,13 +120,17 @@ func (p *ApprovalProcessor) applySameApplicantPolicy(ctx context.Context, pc *Pr
 		// applicant means they are the only approver: nothing is left to
 		// decide and the node passes without tasks.
 		if len(assignees) == 1 {
-			return nil, nodeAutoPassResult(ctx, pc, AutoPassReasonSameApplicant), nil
+			result, err := nodeAutoPassResult(ctx, pc, AutoPassReasonSameApplicant)
+
+			return nil, result, err
 		}
 
 		return assignees, nil, nil
 
 	case approval.SameApplicantExclude:
-		recordSystemActionLog(ctx, pc, nil, excludeReasonSameApplicant)
+		if err := recordSystemActionLog(ctx, pc, nil, excludeReasonSameApplicant); err != nil {
+			return nil, nil, err
+		}
 
 		return p.excludeApplicant(ctx, pc, assignees)
 
@@ -309,7 +313,10 @@ func (*ApprovalProcessor) autoPassEligibleTasks(ctx context.Context, pc *Process
 			pc.Instance, task, pc.Node,
 			shared.SystemOperator, reason,
 		))
-		recordSystemActionLog(ctx, pc, task, reason)
+
+		if err := recordSystemActionLog(ctx, pc, task, reason); err != nil {
+			return nil, err
+		}
 
 		// For sequential approval, activate the next waiting task.
 		// The outer loop will then check if this newly activated task

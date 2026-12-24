@@ -218,14 +218,16 @@ func (s *TaskService) ActivateNextSequentialTask(ctx context.Context, db orm.DB,
 			}
 
 			// The pass happened without the approver acting: same audit trail
-			// as a manual approval — a system-operated task-approved event,
-			// plus an action log entry when the request-scoped collector is
-			// present (outside the CQRS pipeline the event remains the record).
+			// as a manual approval — a system-operated task-approved event
+			// plus an action log entry.
 			events = append(events, approval.NewTaskApprovedEvent(
 				instance, &nextTask, node,
 				shared.SystemOperator, engine.AutoPassReasonSameApplicant,
 			))
-			appendSystemTaskActionLog(ctx, &nextTask, engine.AutoPassReasonSameApplicant)
+
+			if err := recordSystemTaskActionLog(ctx, db, &nextTask, engine.AutoPassReasonSameApplicant); err != nil {
+				return nil, err
+			}
 
 			continue
 		}
@@ -248,21 +250,15 @@ func shouldAutoPassSameApplicant(instance *approval.Instance, node *approval.Flo
 		task.AddAssigneeType == nil
 }
 
-// appendSystemTaskActionLog records a system-operated action log for a
-// task-scoped engine decision when the request-scoped collector is available,
-// mirroring the engine's recordSystemActionLog.
-func appendSystemTaskActionLog(ctx context.Context, task *approval.Task, reason string) {
-	collector, ok := behavior.TryActionLogCollectorFromContext(ctx)
-	if !ok {
-		return
-	}
-
+// recordSystemTaskActionLog records a system-operated action log for a
+// task-scoped engine decision, mirroring the engine's recordSystemActionLog.
+func recordSystemTaskActionLog(ctx context.Context, db orm.DB, task *approval.Task, reason string) error {
 	entry := shared.SystemOperator.NewActionLog(task.InstanceID, approval.ActionExecute)
 	entry.NodeID = new(task.NodeID)
 	entry.TaskID = new(task.ID)
 	entry.Opinion = new(reason)
 
-	collector.Add(entry)
+	return behavior.RecordActionLogs(ctx, db, entry)
 }
 
 // SplitQueueAdvanceDecisions separates the system decision events a queue

@@ -94,6 +94,7 @@ func (b *ProcessorTestBase) InitFKChain(t require.TestingT, code string, nodeKin
 // CleanTransientData removes all transient test data in FK-safe order.
 func (b *ProcessorTestBase) CleanTransientData(t require.TestingT) {
 	for _, model := range []any{
+		(*approval.ActionLog)(nil),
 		(*approval.Task)(nil),
 		(*approval.FormSnapshot)(nil),
 		(*approval.FlowNodeAssignee)(nil),

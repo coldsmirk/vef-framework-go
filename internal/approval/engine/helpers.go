@@ -32,62 +32,53 @@ const (
 const AutoPassReasonSameApplicant = "审批人与发起人相同，按节点配置自动通过"
 
 // resolveAutoExecution short-circuits task nodes whose ExecutionType decides
-// the outcome without human input. AutoPass advances past the node and emits
-// NodeAutoPassedEvent so timelines render the skipped step; AutoReject
-// completes the instance as rejected (handleProcessResult publishes the
-// completion event). Both record a system action log when a request-scoped
-// collector is present.
-func resolveAutoExecution(ctx context.Context, pc *ProcessContext) (*ProcessResult, bool) {
+// the outcome without human input. It returns nil for a node people decide.
+func resolveAutoExecution(ctx context.Context, pc *ProcessContext) (*ProcessResult, error) {
 	switch pc.Node.ExecutionType {
 	case approval.ExecutionAutoPass:
-		recordSystemActionLog(ctx, pc, nil, autoPassReasonExecutionType)
-
-		return &ProcessResult{
-			Action: NodeActionContinue,
-			Events: []approval.DomainEvent{
-				approval.NewNodeAutoPassedEvent(pc.Instance, pc.Node, autoPassReasonExecutionType),
-			},
-		}, true
-
+		return nodeAutoPassResult(ctx, pc, autoPassReasonExecutionType)
 	case approval.ExecutionAutoReject:
-		recordSystemActionLog(ctx, pc, nil, autoRejectReasonExecutionType)
-
-		return &ProcessResult{
-			Action:      NodeActionComplete,
-			FinalStatus: new(approval.InstanceRejected),
-		}, true
-
+		return nodeAutoRejectResult(ctx, pc, autoRejectReasonExecutionType)
 	default:
-		return nil, false
+		return nil, nil
 	}
 }
 
 // nodeAutoPassResult builds the standard "advance without tasks" result for
-// rule-driven automatic passes (empty assignee, same applicant), pairing the
-// advance with its audit event and system action log.
-func nodeAutoPassResult(ctx context.Context, pc *ProcessContext, reason string) *ProcessResult {
-	recordSystemActionLog(ctx, pc, nil, reason)
+// automatic passes (execution type, empty assignee, same applicant), pairing
+// the advance with its audit event and system action log.
+func nodeAutoPassResult(ctx context.Context, pc *ProcessContext, reason string) (*ProcessResult, error) {
+	if err := recordSystemActionLog(ctx, pc, nil, reason); err != nil {
+		return nil, err
+	}
 
 	return &ProcessResult{
 		Action: NodeActionContinue,
 		Events: []approval.DomainEvent{
 			approval.NewNodeAutoPassedEvent(pc.Instance, pc.Node, reason),
 		},
-	}
+	}, nil
 }
 
-// recordSystemActionLog appends a system-operated ActionLog entry when the
-// request-scoped collector is available. task pins the entry to a specific
-// task for task-scoped decisions (e.g. a consecutive-approver auto-pass);
-// node-scoped decisions pass nil. Outside the CQRS pipeline (timeout scanner
-// driving the engine) the collector is absent and the corresponding domain
-// event remains the audit record.
-func recordSystemActionLog(ctx context.Context, pc *ProcessContext, task *approval.Task, reason string) {
-	collector, ok := behavior.TryActionLogCollectorFromContext(ctx)
-	if !ok {
-		return
+// nodeAutoRejectResult builds the standard "reject without tasks" result for
+// automatic rejections (execution type). The system action log
+// carries the reason; handleProcessResult publishes the completion event.
+func nodeAutoRejectResult(ctx context.Context, pc *ProcessContext, reason string) (*ProcessResult, error) {
+	if err := recordSystemActionLog(ctx, pc, nil, reason); err != nil {
+		return nil, err
 	}
 
+	return &ProcessResult{
+		Action:      NodeActionComplete,
+		FinalStatus: new(approval.InstanceRejected),
+	}, nil
+}
+
+// recordSystemActionLog records a system-operated ActionLog entry for an
+// engine decision. task pins the entry to a specific task for task-scoped
+// decisions (e.g. a consecutive-approver auto-pass); node-scoped decisions
+// pass nil.
+func recordSystemActionLog(ctx context.Context, pc *ProcessContext, task *approval.Task, reason string) error {
 	entry := shared.SystemOperator.NewActionLog(pc.Instance.ID, approval.ActionExecute)
 	entry.NodeID = new(pc.Node.ID)
 	entry.Opinion = new(reason)
@@ -96,7 +87,7 @@ func recordSystemActionLog(ctx context.Context, pc *ProcessContext, task *approv
 		entry.TaskID = new(task.ID)
 	}
 
-	collector.Add(entry)
+	return behavior.RecordActionLogs(ctx, pc.DB, entry)
 }
 
 // saveFormSnapshot persists a snapshot of the form data at the current node.
@@ -387,7 +378,7 @@ func createTasksForUsers(ctx context.Context, pc *ProcessContext, userIDs []stri
 func handleEmptyAssignee(ctx context.Context, pc *ProcessContext, assigneeService approval.AssigneeService) (*ProcessResult, error) {
 	switch pc.Node.EmptyAssigneeAction {
 	case approval.EmptyAssigneeAutoPass:
-		return nodeAutoPassResult(ctx, pc, autoPassReasonEmptyAssignee), nil
+		return nodeAutoPassResult(ctx, pc, autoPassReasonEmptyAssignee)
 
 	case approval.EmptyAssigneeTransferAdmin:
 		return createTasksForUsers(ctx, pc, pc.Node.AdminUserIDs)

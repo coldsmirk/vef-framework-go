@@ -189,12 +189,13 @@ func (h *ResubmitInstanceHandler) Handle(ctx context.Context, cmd ResubmitInstan
 		}
 	}
 
+	// Logged before the engine runs, which logs its own decisions as it goes.
+	actionLog := cmd.Operator.NewActionLog(cmd.InstanceID, approval.ActionResubmit)
+	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
+
 	if err := h.engine.EnterInstance(ctx, db, h.business, instance, &version, true); err != nil {
 		return cqrs.Unit{}, fmt.Errorf("start process on resubmit: %w", err)
 	}
-
-	actionLog := cmd.Operator.NewActionLog(cmd.InstanceID, approval.ActionResubmit)
-	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
 
 	behavior.EventCollectorFromContext(ctx).Add(
 		approval.NewInstanceResubmittedEvent(instance, cmd.Operator),

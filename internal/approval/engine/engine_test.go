@@ -279,6 +279,7 @@ func (s *FlowEngineTestSuite) SetupSuite() {
 // cleanTransientData removes all transient test data (respect FK order).
 func (s *FlowEngineTestSuite) cleanTransientData() {
 	for _, model := range []any{
+		(*approval.ActionLog)(nil),
 		(*approval.Task)(nil),
 		(*approval.FormSnapshot)(nil),
 		(*approval.FlowNodeAssignee)(nil),

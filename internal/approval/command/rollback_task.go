@@ -126,6 +126,21 @@ func (h *RollbackTaskHandler) Handle(ctx context.Context, cmd RollbackTaskCmd) (
 
 	events := canceledEvents
 
+	// Logged before the engine re-enters the target, which logs its own
+	// decisions as it goes.
+	actionLog := h.taskSvc.BuildActionLog(
+		instance.ID,
+		task,
+		cmd.Operator,
+		approval.ActionRollback,
+		service.ActionLogParams{
+			Opinion:          cmd.Opinion,
+			RollbackToNodeID: targetNodeID,
+			Attachments:      cmd.Attachments,
+		},
+	)
+	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
+
 	if targetNode.Kind == approval.NodeStart {
 		// Return to initiator: pause instance as returned. State machine
 		// transition persists form_data / current_node_id / finished_at
@@ -173,19 +188,6 @@ func (h *RollbackTaskHandler) Handle(ctx context.Context, cmd RollbackTaskCmd) (
 			return cqrs.Unit{}, fmt.Errorf("sync form projection: %w", err)
 		}
 	}
-
-	actionLog := h.taskSvc.BuildActionLog(
-		instance.ID,
-		task,
-		cmd.Operator,
-		approval.ActionRollback,
-		service.ActionLogParams{
-			Opinion:          cmd.Opinion,
-			RollbackToNodeID: targetNodeID,
-			Attachments:      cmd.Attachments,
-		},
-	)
-	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
 
 	behavior.EventCollectorFromContext(ctx).Add(events...)
 

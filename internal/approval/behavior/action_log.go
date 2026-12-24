@@ -2,6 +2,7 @@ package behavior
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/contextx"
@@ -42,9 +43,28 @@ func ActionLogCollectorFromContext(ctx context.Context) *ActionLogCollector {
 	return collectorFromContextOrWarn[*approval.ActionLog](ctx, "ActionLogCollector", "ActionLogBehavior")
 }
 
-// TryActionLogCollectorFromContext returns the collector silently when
-// missing, for engine paths that may legitimately run outside the CQRS
-// pipeline (e.g. the timeout scanner) and fall back to event-only auditing.
-func TryActionLogCollectorFromContext(ctx context.Context) (*ActionLogCollector, bool) {
-	return TryCollectorFromContext[*approval.ActionLog](ctx)
+// RecordActionLogs is the entry point for action logs written by code that
+// also runs outside the CQRS pipeline, the counterpart of EmitEvents. Inside
+// the pipeline it appends to the request-scoped collector; outside it (the
+// timeout scanner driving the engine) it inserts into the caller's
+// transaction. The detail views read who or what decided a node from these
+// rows, so a system decision must leave one on either path. Like EmitEvents,
+// it is called at the moment the action occurs, which keeps the rows in
+// occurrence order.
+func RecordActionLogs(ctx context.Context, db orm.DB, entries ...*approval.ActionLog) error {
+	if len(entries) == 0 {
+		return nil
+	}
+
+	if collector, ok := TryCollectorFromContext[*approval.ActionLog](ctx); ok {
+		collector.Add(entries...)
+
+		return nil
+	}
+
+	if _, err := db.NewInsert().Model(&entries).Exec(ctx); err != nil {
+		return fmt.Errorf("insert action logs: %w", err)
+	}
+
+	return nil
 }

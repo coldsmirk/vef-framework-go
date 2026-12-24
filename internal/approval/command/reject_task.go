@@ -71,6 +71,11 @@ func (h *RejectTaskHandler) Handle(ctx context.Context, cmd RejectTaskCmd) (cqrs
 	// reach subscribers ahead of its cause.
 	events.Add(approval.NewTaskRejectedEvent(instance, task, node, cmd.Operator, cmd.Opinion))
 
+	// Logged here for the same reason: the evaluation logs the engine's own
+	// decisions, which follow this one.
+	actionLog := h.taskSvc.BuildActionLog(instance.ID, task, cmd.Operator, approval.ActionReject, service.ActionLogParams{Opinion: cmd.Opinion, Attachments: cmd.Attachments})
+	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
+
 	// A rejected task may still leave the node running (e.g. "any" pass rule),
 	// so unblock whatever its completion enables before evaluating the node —
 	// otherwise a suspended "before" parent or queued "after" child could
@@ -96,9 +101,6 @@ func (h *RejectTaskHandler) Handle(ctx context.Context, cmd RejectTaskCmd) (cqrs
 	// Activations precede completion in the lifecycle, but only those the
 	// completion did not cancel actually happened.
 	events.Add(service.SuppressSupersededActivations(activationEvents, completionEvents)...)
-
-	actionLog := h.taskSvc.BuildActionLog(instance.ID, task, cmd.Operator, approval.ActionReject, service.ActionLogParams{Opinion: cmd.Opinion, Attachments: cmd.Attachments})
-	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
 
 	// Keep the table-mode physical projection in lockstep with the form_data
 	// just written — a rejecter can edit the fields a node grants them, and
