@@ -28,7 +28,7 @@ const (
 	DefaultExecutionType             = ExecutionManual
 	DefaultApprovalMethod            = ApprovalParallel
 	DefaultPassRule                  = PassAll
-	DefaultEmptyAssigneeAction       = EmptyAssigneeAutoPass
+	DefaultEmptyAssigneeAction       = EmptyAssigneeAutoReject
 	DefaultSameApplicantAction       = SameApplicantSelfApprove
 	DefaultConsecutiveApproverAction = ConsecutiveApproverNone
 	DefaultRollbackType              = RollbackPrevious
@@ -37,9 +37,11 @@ const (
 	DefaultCCTiming                  = CCTimingAlways
 
 	// Handle nodes default to the sequential approval method with the PassAny
-	// rule, since any handler completing the task is sufficient.
-	DefaultHandleApprovalMethod = ApprovalSequential
-	DefaultHandlePassRule       = PassAny
+	// rule, since any handler completing the task is sufficient. They cannot
+	// reject, so one that resolves nobody passes by default.
+	DefaultHandleApprovalMethod      = ApprovalSequential
+	DefaultHandlePassRule            = PassAny
+	DefaultHandleEmptyAssigneeAction = EmptyAssigneeAutoPass
 
 	// DefaultUrgeCooldownMinutes is the urge cooldown applied when a node
 	// leaves UrgeCooldownMinutes at 0. The flow editor surfaces the same
@@ -111,12 +113,12 @@ func (d *TaskNodeData) GetCCs() []CCDefinition {
 }
 
 // applyTaskNodeData applies TaskNodeData fields to a FlowNode, resolving
-// omitted fields to their defaults. The target node is assumed to be freshly
+// omitted fields to their defaults. EmptyAssigneeAction is left to the node
+// kinds, whose defaults differ. The target node is assumed to be freshly
 // constructed (zero value) so all fields are overwritten unconditionally —
 // this is intentional full-snapshot semantics, not a partial update.
 func applyTaskNodeData(node *FlowNode, data *TaskNodeData) {
 	node.ExecutionType = cmp.Or(data.ExecutionType, DefaultExecutionType)
-	node.EmptyAssigneeAction = cmp.Or(data.EmptyAssigneeAction, DefaultEmptyAssigneeAction)
 	node.FallbackUserIDs = data.FallbackUserIDs
 	node.AdminUserIDs = data.AdminUserIDs
 	node.IsTransferAllowed = orTrue(data.IsTransferAllowed)
@@ -195,6 +197,7 @@ func (d *ApprovalNodeData) ApplyTo(node *FlowNode) {
 	applyBaseNodeData(node, &d.BaseNodeData)
 	applyTaskNodeData(node, &d.TaskNodeData)
 
+	node.EmptyAssigneeAction = cmp.Or(d.EmptyAssigneeAction, DefaultEmptyAssigneeAction)
 	node.ApprovalMethod = cmp.Or(d.ApprovalMethod, DefaultApprovalMethod)
 	node.PassRule = cmp.Or(d.PassRule, DefaultPassRule)
 	node.PassRatio = d.PassRatio
@@ -223,11 +226,13 @@ type HandleNodeData struct {
 func (*HandleNodeData) Kind() NodeKind { return NodeHandle }
 
 // ApplyTo applies handle node data to a FlowNode, resolving omitted fields to
-// the handle defaults (sequential approval method, PassAny rule).
+// the handle defaults (sequential approval method, PassAny rule, auto-pass
+// without a handler).
 func (d *HandleNodeData) ApplyTo(node *FlowNode) {
 	applyBaseNodeData(node, &d.BaseNodeData)
 	applyTaskNodeData(node, &d.TaskNodeData)
 
+	node.EmptyAssigneeAction = cmp.Or(d.EmptyAssigneeAction, DefaultHandleEmptyAssigneeAction)
 	node.ApprovalMethod = DefaultHandleApprovalMethod
 	node.PassRule = DefaultHandlePassRule
 }

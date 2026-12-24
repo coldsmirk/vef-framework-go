@@ -165,6 +165,24 @@ func (s *ApprovalProcessorTestSuite) TestProcessEmptyAssignee() {
 		s.Assert().Empty(tasks, "Should not create any tasks")
 	})
 
+	s.Run("AutoReject", func() {
+		defer s.CleanTransientData(s.T())
+
+		instance := s.NewInstance(s.T(), "applicant-1")
+
+		pc := s.NewProcessContext(s.T(), instance, s.NewNode(func(n *approval.FlowNode) {
+			n.EmptyAssigneeAction = approval.EmptyAssigneeAutoReject
+		}))
+
+		result, err := s.processor.Process(s.Ctx, pc)
+		s.Require().NoError(err, "Should process without error")
+		s.Assert().Equal(engine.NodeActionComplete, result.Action, "Should complete the instance when no assignees and EmptyAssigneeAutoReject")
+		s.Require().NotNil(result.FinalStatus, "Completing should name the final status")
+		s.Assert().Equal(approval.InstanceRejected, *result.FinalStatus, "Should reject the instance")
+
+		s.Assert().Empty(s.QueryTasks(s.T(), instance.ID), "Should not create any tasks")
+	})
+
 	s.Run("TransferApplicant", func() {
 		defer s.CleanTransientData(s.T())
 
@@ -458,6 +476,24 @@ func (s *ApprovalProcessorTestSuite) TestProcessSameApplicantMixed() {
 		s.Assert().Equal(engine.NodeActionContinue, result.Action, "Emptied seat set should consult EmptyAssigneeAction")
 
 		s.Assert().Empty(s.QueryTasks(s.T(), instance.ID), "Recusal into auto-pass should create no tasks")
+	})
+
+	s.Run("ExcludeSoleSeatIntoAutoReject", func() {
+		defer s.CleanTransientData(s.T())
+
+		instance := s.NewInstance(s.T(), "user-1")
+		s.InsertAssigneeConfig(s.T(), []string{"user-1"})
+
+		pc := s.NewProcessContext(s.T(), instance, s.NewNode(func(n *approval.FlowNode) {
+			n.SameApplicantAction = approval.SameApplicantExclude
+			n.EmptyAssigneeAction = approval.EmptyAssigneeAutoReject
+		}))
+
+		result, err := s.processor.Process(s.Ctx, pc)
+		s.Require().NoError(err, "Should process without error")
+		s.Assert().Equal(engine.NodeActionComplete, result.Action, "A recused sole approver leaves nobody to decide")
+		s.Require().NotNil(result.FinalStatus, "Completing should name the final status")
+		s.Assert().Equal(approval.InstanceRejected, *result.FinalStatus, "The emptied seat set should follow EmptyAssigneeAction")
 	})
 
 	s.Run("TransferSuperiorReplacesApplicantSeat", func() {

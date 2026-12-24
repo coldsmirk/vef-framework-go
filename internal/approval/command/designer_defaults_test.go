@@ -105,7 +105,7 @@ func (s *DesignerDefaultsTestSuite) TestBareApprovalNode() {
 		s.Assert().Equal(approval.DefaultExecutionType, node.ExecutionType, "ExecutionType should default to manual")
 		s.Assert().Equal(approval.DefaultApprovalMethod, node.ApprovalMethod, "ApprovalMethod should default to parallel")
 		s.Assert().Equal(approval.DefaultPassRule, node.PassRule, "PassRule should default to all")
-		s.Assert().Equal(approval.DefaultEmptyAssigneeAction, node.EmptyAssigneeAction, "EmptyAssigneeAction should default to auto_pass")
+		s.Assert().Equal(approval.DefaultEmptyAssigneeAction, node.EmptyAssigneeAction, "EmptyAssigneeAction should default to auto_reject")
 		s.Assert().Equal(approval.DefaultSameApplicantAction, node.SameApplicantAction, "SameApplicantAction should default to self_approve")
 		s.Assert().Equal(approval.DefaultConsecutiveApproverAction, node.ConsecutiveApproverAction, "ConsecutiveApproverAction should default to none")
 		s.Assert().Equal(approval.DefaultRollbackType, node.RollbackType, "RollbackType should default to previous")
@@ -184,4 +184,45 @@ func (s *DesignerDefaultsTestSuite) TestAutoExecutionTypes() {
 		s.Require().NoError(s.db.NewSelect().Model(&updated).WherePK().Scan(s.ctx), "Instance should reload")
 		s.Assert().Equal(approval.InstanceRejected, updated.Status, "Auto-reject node should complete the instance as rejected")
 	})
+}
+
+// TestNoAssigneeRejectsByDefault pins what an untouched approval node does when
+// it resolves nobody: the instance is rejected without a task, and the log the
+// detail views read says why.
+func (s *DesignerDefaultsTestSuite) TestNoAssigneeRejectsByDefault() {
+	def := bareApprovalFlowDef("ignored")
+	def.Nodes[1].Data = mustMarshal(approval.ApprovalNodeData{Name: "无人审批"})
+
+	fixture := deployAndPublishFlow(s.T(), s.ctx, s.db, "no-assignee-default", def)
+	instance := s.startInstance(fixture, "NA-001")
+
+	var updated approval.Instance
+
+	updated.ID = instance.ID
+	s.Require().NoError(s.db.NewSelect().Model(&updated).WherePK().Scan(s.ctx), "Instance should reload")
+	s.Assert().Equal(approval.InstanceRejected, updated.Status, "An approval nobody can decide should be rejected")
+	s.Assert().NotNil(updated.FinishedAt, "The rejected instance should be finished")
+	s.Assert().Equal(fixture.NodeIDs["approval-1"], *updated.CurrentNodeID, "The instance should stop at the node that rejected it")
+
+	var visit approval.NodeVisit
+	s.Require().NoError(s.db.NewSelect().Model(&visit).
+		Where(func(cb orm.ConditionBuilder) {
+			cb.Equals("instance_id", instance.ID).Equals("node_id", fixture.NodeIDs["approval-1"])
+		}).
+		Scan(s.ctx), "The approval node should have one visit")
+	s.Assert().Equal(approval.NodeVisitRejected, visit.Status, "The visit should conclude as rejected")
+
+	taskCount, err := s.db.NewSelect().Model((*approval.Task)(nil)).
+		Where(func(cb orm.ConditionBuilder) { cb.Equals("instance_id", instance.ID) }).
+		Count(s.ctx)
+	s.Require().NoError(err, "Task count query should succeed")
+	s.Assert().Zero(taskCount, "No task should be created for nobody")
+
+	var log approval.ActionLog
+	s.Require().NoError(s.db.NewSelect().Model(&log).
+		Where(func(cb orm.ConditionBuilder) { cb.Equals("instance_id", instance.ID) }).
+		Scan(s.ctx), "The rejection should leave an action log")
+	s.Assert().Equal(approval.ActionExecute, log.Action, "The system should be recorded as deciding")
+	s.Require().NotNil(log.Opinion, "The log should carry the reason")
+	s.Assert().Equal("无审批人，按节点配置自动拒绝", *log.Opinion, "The reason should name the missing approver")
 }

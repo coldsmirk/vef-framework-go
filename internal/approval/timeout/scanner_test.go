@@ -317,6 +317,49 @@ func (s *ScannerTestSuite) TestAutoPassTimeoutShouldAdvanceFlow() {
 	s.Assert().Equal(approval.InstanceApproved, updatedInstance.Status, "Instance should advance to approved after timeout auto-pass")
 }
 
+// TestAutoPassTimeoutIntoNodeWithoutApprover covers the engine's decisions made
+// outside the CQRS pipeline: the detail views read their reason from the action
+// log, so it must be there although no collector buffers it.
+func (s *ScannerTestSuite) TestAutoPassTimeoutIntoNodeWithoutApprover() {
+	instance, _ := s.createTimeoutScenario(approval.TimeoutActionAutoPass)
+
+	next := &approval.FlowNode{
+		FlowVersionID:       instance.FlowVersionID,
+		Key:                 s.nextCode("approval"),
+		Kind:                approval.NodeApproval,
+		Name:                "Second Approval",
+		PassRule:            approval.PassAll,
+		EmptyAssigneeAction: approval.EmptyAssigneeAutoReject,
+	}
+	_, err := s.db.NewInsert().Model(next).Exec(s.ctx)
+	s.Require().NoError(err, "Should insert the node without an approver")
+
+	_, err = s.db.NewUpdate().Model((*approval.FlowEdge)(nil)).
+		Set("target_node_id", next.ID).
+		Set("target_node_key", next.Key).
+		Where(func(cb orm.ConditionBuilder) { cb.Equals("source_node_id", *instance.CurrentNodeID) }).
+		Exec(s.ctx)
+	s.Require().NoError(err, "Should route the timed-out node into it")
+
+	s.scanner.ScanTimeouts(s.ctx)
+
+	s.Require().NoError(s.db.NewSelect().Model(instance).WherePK().Scan(s.ctx), "Instance should reload")
+	s.Assert().Equal(approval.InstanceRejected, instance.Status, "A node without an approver should reject the instance")
+
+	var logs []approval.ActionLog
+	s.Require().NoError(s.db.NewSelect().Model(&logs).
+		Where(func(cb orm.ConditionBuilder) { cb.Equals("instance_id", instance.ID) }).
+		OrderBy("created_at", "id").
+		Scan(s.ctx), "Should load the action logs")
+	s.Require().Len(logs, 2, "Both system decisions should be logged")
+	s.Assert().Equal(approval.ActionApprove, logs[0].Action, "The timeout approval came first")
+	s.Assert().Equal(approval.ActionExecute, logs[1].Action, "The rejection followed")
+	s.Require().NotNil(logs[1].NodeID, "The rejection should name its node")
+	s.Assert().Equal(next.ID, *logs[1].NodeID, "The rejection belongs to the node without an approver")
+	s.Require().NotNil(logs[1].Opinion, "The rejection should carry its reason")
+	s.Assert().Equal("无审批人，按节点配置自动拒绝", *logs[1].Opinion, "The reason should name the missing approver")
+}
+
 func (s *ScannerTestSuite) TestAutoPassTimeoutOnHandleNodeShouldFinishAsHandled() {
 	instance, task := s.createTimeoutScenario(approval.TimeoutActionAutoPass)
 

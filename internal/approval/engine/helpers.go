@@ -21,6 +21,7 @@ const (
 	autoPassReasonExecutionType       = "节点执行类型为自动通过"
 	autoRejectReasonExecutionType     = "节点执行类型为自动拒绝"
 	autoPassReasonEmptyAssignee       = "无审批人，按节点配置自动通过"
+	autoRejectReasonEmptyAssignee     = "无审批人，按节点配置自动拒绝"
 	autoPassReasonConsecutiveApprover = "审批人在上一节点已通过，自动通过"
 	excludeReasonSameApplicant        = "审批人与发起人相同，按节点配置回避"
 	cancelReasonEntryNodePassed       = "节点已通过，剩余任务无需处理"
@@ -61,7 +62,7 @@ func nodeAutoPassResult(ctx context.Context, pc *ProcessContext, reason string) 
 }
 
 // nodeAutoRejectResult builds the standard "reject without tasks" result for
-// automatic rejections (execution type). The system action log
+// automatic rejections (execution type, empty assignee). The system action log
 // carries the reason; handleProcessResult publishes the completion event.
 func nodeAutoRejectResult(ctx context.Context, pc *ProcessContext, reason string) (*ProcessResult, error) {
 	if err := recordSystemActionLog(ctx, pc, nil, reason); err != nil {
@@ -379,6 +380,9 @@ func handleEmptyAssignee(ctx context.Context, pc *ProcessContext, assigneeServic
 	switch pc.Node.EmptyAssigneeAction {
 	case approval.EmptyAssigneeAutoPass:
 		return nodeAutoPassResult(ctx, pc, autoPassReasonEmptyAssignee)
+
+	case approval.EmptyAssigneeAutoReject:
+		return nodeAutoRejectResult(ctx, pc, autoRejectReasonEmptyAssignee)
 
 	case approval.EmptyAssigneeTransferAdmin:
 		return createTasksForUsers(ctx, pc, pc.Node.AdminUserIDs)

@@ -86,7 +86,8 @@ func TestApprovalNodeDataApplyToDefaults(t *testing.T) {
 		assert.Equal(t, approval.DefaultExecutionType, node.ExecutionType, "omitted ExecutionType should resolve to manual")
 		assert.Equal(t, approval.DefaultApprovalMethod, node.ApprovalMethod, "omitted ApprovalMethod should resolve to parallel")
 		assert.Equal(t, approval.DefaultPassRule, node.PassRule, "omitted PassRule should resolve to all")
-		assert.Equal(t, approval.DefaultEmptyAssigneeAction, node.EmptyAssigneeAction, "omitted EmptyAssigneeAction should resolve to auto_pass")
+		assert.Equal(t, approval.DefaultEmptyAssigneeAction, node.EmptyAssigneeAction, "omitted EmptyAssigneeAction should resolve to the designer default")
+		assert.Equal(t, approval.EmptyAssigneeAutoReject, node.EmptyAssigneeAction, "an approval nobody can decide should be rejected unless configured otherwise")
 		assert.Equal(t, approval.DefaultSameApplicantAction, node.SameApplicantAction, "omitted SameApplicantAction should resolve to self_approve")
 		assert.Equal(t, approval.DefaultConsecutiveApproverAction, node.ConsecutiveApproverAction, "omitted ConsecutiveApproverAction should resolve to none")
 		assert.Equal(t, approval.DefaultRollbackType, node.RollbackType, "omitted RollbackType should resolve to previous")
@@ -150,6 +151,8 @@ func TestHandleNodeDataDefaultsApprovalMethodAndPassRule(t *testing.T) {
 			"HandleNodeData.ApplyTo should default ApprovalMethod to Sequential")
 		assert.Equal(t, approval.PassAny, node.PassRule,
 			"HandleNodeData.ApplyTo should default PassRule to PassAny")
+		assert.Equal(t, approval.EmptyAssigneeAutoPass, node.EmptyAssigneeAction,
+			"HandleNodeData.ApplyTo should pass without a handler, since a handle node cannot reject")
 	})
 
 	t.Run("DefaultsApplyAlongsideProvidedValues", func(t *testing.T) {

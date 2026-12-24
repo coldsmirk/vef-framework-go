@@ -44,6 +44,7 @@ type EventOrderTestSuite struct {
 	autoComplete *FlowFixture
 	allOf        *FlowFixture
 	anyOf        *FlowFixture
+	thenNobody   *FlowFixture
 
 	start   cqrs.Handler[command.StartInstanceCmd, *approval.Instance]
 	approve cqrs.Handler[command.ApproveTaskCmd, cqrs.Unit]
@@ -54,6 +55,7 @@ func (s *EventOrderTestSuite) SetupSuite() {
 	s.autoComplete = deployAndPublishFlow(s.T(), s.ctx, s.db, "order-auto", simpleFlowDef())
 	s.allOf = deployAndPublishFlow(s.T(), s.ctx, s.db, "order-all", approvalFlowDef())
 	s.anyOf = deployAndPublishFlow(s.T(), s.ctx, s.db, "order-any", eventOrderAnyPassFlowDef())
+	s.thenNobody = deployAndPublishFlow(s.T(), s.ctx, s.db, "order-nobody", eventOrderThenNobodyFlowDef())
 
 	eng := buildTestEngine(s.db)
 	taskSvc, nodeSvc, validSvc := buildTestServices(eng)
@@ -105,6 +107,50 @@ func eventOrderAnyPassFlowDef() approval.FlowDefinition {
 			{ID: "e2", Source: "approval-1", Target: "end-1"},
 		},
 	}
+}
+
+// eventOrderThenNobodyFlowDef builds start → approval(user-1) → approval(no
+// assignee) → end, so approving the first node makes the engine reject at the
+// second within the same action.
+func eventOrderThenNobodyFlowDef() approval.FlowDefinition {
+	return approval.FlowDefinition{
+		Nodes: []approval.NodeDefinition{
+			{ID: "start-1", Kind: approval.NodeStart, Data: mustMarshal(approval.StartNodeData{Name: "开始"})},
+			{
+				ID:   "approval-1",
+				Kind: approval.NodeApproval,
+				Data: mustMarshal(approval.ApprovalNodeData{
+					Name:      "初审",
+					Assignees: []approval.AssigneeDefinition{{Kind: approval.AssigneeUser, IDs: []string{"user-1"}, SortOrder: 1}},
+				}),
+			},
+			{ID: "approval-2", Kind: approval.NodeApproval, Data: mustMarshal(approval.ApprovalNodeData{Name: "复审"})},
+			{ID: "end-1", Kind: approval.NodeEnd, Data: mustMarshal(approval.EndNodeData{Name: "结束"})},
+		},
+		Edges: []approval.EdgeDefinition{
+			{ID: "e1", Source: "start-1", Target: "approval-1"},
+			{ID: "e2", Source: "approval-1", Target: "approval-2"},
+			{ID: "e3", Source: "approval-2", Target: "end-1"},
+		},
+	}
+}
+
+// loggedActions returns the instance's action logs in the order the admin log
+// list shows them.
+func (s *EventOrderTestSuite) loggedActions(instanceID string) []approval.ActionType {
+	var logs []approval.ActionLog
+
+	s.Require().NoError(s.db.NewSelect().Model(&logs).
+		Where(func(cb orm.ConditionBuilder) { cb.Equals("instance_id", instanceID) }).
+		OrderBy("created_at", "id").
+		Scan(s.ctx), "Should load the action logs")
+
+	actions := make([]approval.ActionType, len(logs))
+	for i := range logs {
+		actions[i] = logs[i].Action
+	}
+
+	return actions
 }
 
 // capturedTypes returns the event types the bus has seen, in publication order.
@@ -207,6 +253,29 @@ func (s *EventOrderTestSuite) TestApprovalPrecedesCompletion() {
 	s.requireEmittedInOrder(
 		approval.EventTypeTaskApproved,
 		approval.EventTypeInstanceCompleted,
+	)
+}
+
+// TestApprovalIsLoggedBeforeItsConsequence covers the audit trail of an
+// approval that leads to a node with no approver: the person's decision is
+// listed ahead of the system rejection it triggered.
+func (s *EventOrderTestSuite) TestApprovalIsLoggedBeforeItsConsequence() {
+	instance := s.startOn("order-nobody-flow", "applicant-nobody")
+
+	_, err := s.approve.Handle(s.ctx, command.ApproveTaskCmd{
+		TaskID:   s.pendingTaskID(instance.ID, "user-1"),
+		Operator: approval.UserInfo{ID: "user-1", Name: "user-1"},
+		Opinion:  "ok",
+		Caller:   approval.SystemCaller,
+	})
+	s.Require().NoError(err, "Approval should succeed")
+
+	s.Require().NoError(s.db.NewSelect().Model(instance).WherePK().Scan(s.ctx), "Instance should reload")
+	s.Assert().Equal(approval.InstanceRejected, instance.Status, "The node without an approver should reject the instance")
+	s.Assert().Equal(
+		[]approval.ActionType{approval.ActionSubmit, approval.ActionApprove, approval.ActionExecute},
+		s.loggedActions(instance.ID),
+		"The logs should read in the order things happened",
 	)
 }
 

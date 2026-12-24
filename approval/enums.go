@@ -92,7 +92,11 @@ func (r PassRule) IsValid() bool {
 type EmptyAssigneeAction string
 
 const (
-	EmptyAssigneeAutoPass          EmptyAssigneeAction = "auto_pass"
+	EmptyAssigneeAutoPass EmptyAssigneeAction = "auto_pass"
+	// EmptyAssigneeAutoReject rejects the instance when the node resolves
+	// nobody. Approval nodes only: a handle node does work rather than decide,
+	// so deploy refuses it there.
+	EmptyAssigneeAutoReject        EmptyAssigneeAction = "auto_reject"
 	EmptyAssigneeTransferAdmin     EmptyAssigneeAction = "transfer_admin"
 	EmptyAssigneeTransferSuperior  EmptyAssigneeAction = "transfer_superior"
 	EmptyAssigneeTransferApplicant EmptyAssigneeAction = "transfer_applicant"
@@ -102,8 +106,8 @@ const (
 // IsValid reports whether the empty-assignee action is one of the defined values.
 func (a EmptyAssigneeAction) IsValid() bool {
 	switch a {
-	case EmptyAssigneeAutoPass, EmptyAssigneeTransferAdmin, EmptyAssigneeTransferSuperior,
-		EmptyAssigneeTransferApplicant, EmptyAssigneeTransferSpecified:
+	case EmptyAssigneeAutoPass, EmptyAssigneeAutoReject, EmptyAssigneeTransferAdmin,
+		EmptyAssigneeTransferSuperior, EmptyAssigneeTransferApplicant, EmptyAssigneeTransferSpecified:
 		return true
 	default:
 		return false

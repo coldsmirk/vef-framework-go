@@ -34,8 +34,9 @@ func (s *FlowDefinitionService) validateNodeConfig(nodeID string, data approval.
 
 // validateHandleNodeData applies the shared task-node checks plus the
 // handle-specific restriction: a handle node performs work, it is not a
-// decision point, so neither its execution type nor its timeout action may
-// reject the whole instance. The designer offers the same narrowed sets.
+// decision point, so none of its execution type, timeout action and
+// empty-assignee action may reject the whole instance. The designer offers the
+// same narrowed sets.
 func (s *FlowDefinitionService) validateHandleNodeData(nodeID string, data *approval.HandleNodeData) error {
 	if err := s.validateTaskNodeData(nodeID, &data.TaskNodeData); err != nil {
 		return err
@@ -47,6 +48,10 @@ func (s *FlowDefinitionService) validateHandleNodeData(nodeID string, data *appr
 
 	if data.TimeoutAction == approval.TimeoutActionAutoReject {
 		return fmt.Errorf("%w: node %q", errHandleTimeoutAutoReject, nodeID)
+	}
+
+	if data.EmptyAssigneeAction == approval.EmptyAssigneeAutoReject {
+		return fmt.Errorf("%w: node %q", errHandleEmptyAutoReject, nodeID)
 	}
 
 	return nil

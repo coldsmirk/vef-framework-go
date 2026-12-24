@@ -395,20 +395,31 @@ func TestValidateNodeConfig(t *testing.T) {
 				"Handle nodes must not be able to reject the whole instance via timeout action")
 		})
 
+		t.Run("RejectsAutoRejectWithoutHandler", func(t *testing.T) {
+			data := &approval.HandleNodeData{
+				EmptyAssigneeAction: approval.EmptyAssigneeAutoReject,
+			}
+
+			assert.ErrorIs(t, NewFlowDefinitionService().validateNodeConfig("n1", data), errHandleEmptyAutoReject,
+				"Handle nodes must not be able to reject the whole instance for want of a handler")
+		})
+
 		t.Run("AcceptsAutoPass", func(t *testing.T) {
 			data := &approval.HandleNodeData{
-				ExecutionType: approval.ExecutionAutoPass,
-				TimeoutAction: approval.TimeoutActionAutoPass,
+				ExecutionType:       approval.ExecutionAutoPass,
+				TimeoutAction:       approval.TimeoutActionAutoPass,
+				EmptyAssigneeAction: approval.EmptyAssigneeAutoPass,
 			}
 
 			assert.NoError(t, NewFlowDefinitionService().validateNodeConfig("n1", data),
-				"Auto-pass execution and timeout remain valid for handle nodes")
+				"The auto-pass options remain valid for handle nodes")
 		})
 
 		t.Run("ApprovalNodeKeepsAutoReject", func(t *testing.T) {
 			data := &approval.ApprovalNodeData{
-				ExecutionType: approval.ExecutionAutoReject,
-				TimeoutAction: approval.TimeoutActionAutoReject,
+				ExecutionType:       approval.ExecutionAutoReject,
+				TimeoutAction:       approval.TimeoutActionAutoReject,
+				EmptyAssigneeAction: approval.EmptyAssigneeAutoReject,
 			}
 
 			assert.NoError(t, NewFlowDefinitionService().validateNodeConfig("n1", data),

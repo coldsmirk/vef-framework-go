@@ -70,6 +70,7 @@ var (
 	errDuplicateBranchPriority    = errors.New("condition branches must have unique priorities")
 	errHandleExecutionAutoReject  = errors.New("handle nodes do not support execution type 'auto_reject'")
 	errHandleTimeoutAutoReject    = errors.New("handle nodes do not support timeout action 'auto_reject'")
+	errHandleEmptyAutoReject      = errors.New("handle nodes do not support empty-assignee action 'auto_reject'")
 	errRollbackTargetUnknown      = errors.New("rollback target key does not reference an approval or handle node in the flow")
 	errRollbackTargetSelf         = errors.New("rollback target keys must not include the node itself")
 	errInvalidAddAssigneeType     = errors.New("invalid add-assignee type")
