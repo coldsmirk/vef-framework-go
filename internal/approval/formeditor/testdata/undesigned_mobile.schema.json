@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "presentations": {
+    "pc": { "children": [{ "id": "P1", "type": "textfield", "key": "reason", "label": "事由", "validate": { "required": true } }] },
+    "mobile": { "children": [] }
+  }
+}

@@ -138,7 +138,7 @@ func (s *ValidationService) validateFormValues(ctx context.Context, fields []app
 			}
 		}
 
-		if field.IsRequired && !satisfiesRequirement(field, value) {
+		if field.IsRequired && !meetsRequirement(field, value) {
 			return requirementError(field)
 		}
 	}
@@ -157,6 +157,8 @@ func (s *ValidationService) validateFormValues(ctx context.Context, fields []app
 // participant satisfies the requirement — the semantic is "filled by the time
 // this node passes", not "resubmitted at this node". Permission keys with no
 // matching schema field are ignored; deploy validation owns that pairing.
+// Fields only one device presents are exempt, as at submission: an approver on
+// the other device has no way to fill them.
 func (*ValidationService) ValidateRequiredPermissionFields(fields []approval.FormFieldDefinition, permissions map[string]approval.Permission, formData map[string]any) error {
 	if len(permissions) == 0 {
 		return nil
@@ -167,7 +169,7 @@ func (*ValidationService) ValidateRequiredPermissionFields(fields []approval.For
 			continue
 		}
 
-		if !satisfiesRequirement(field, formData[field.Key]) {
+		if !meetsRequirement(field, formData[field.Key]) {
 			return requirementError(field)
 		}
 	}
@@ -1053,6 +1055,14 @@ func validationMessage(field approval.FormFieldDefinition, fallback string) stri
 	}
 
 	return fallback
+}
+
+// meetsRequirement reports whether a required field's value may be accepted as
+// it stands. A field only one device presents always may: the submission does
+// not say which device it came from, and holding the other one to the field
+// would refuse it for good. That device's form enforces the requirement.
+func meetsRequirement(field approval.FormFieldDefinition, value any) bool {
+	return field.Device != "" || satisfiesRequirement(field, value)
 }
 
 // satisfiesRequirement reports whether a required field's value meets the

@@ -29,9 +29,11 @@ type parser struct{}
 // projecting every root-scope keyed node into a flat field definition and
 // deduplicating by key across devices. When a key appears on both devices, both
 // sides are projected and their data contracts (stripping display-only fields)
-// are compared structurally so any divergence aborts the deploy. An unknown
-// widget, a nested subform, or an empty detail table also aborts with an
-// outward-facing error; a nil, empty, or null document yields no fields.
+// are compared structurally so any divergence aborts the deploy. When both
+// devices are designed, a key only one of them holds names that device on its
+// field. An unknown widget, a nested subform, or an empty detail table also
+// aborts with an outward-facing error; a nil, empty, or null document yields no
+// fields.
 //
 // The parser is pure, so it ignores ctx; the parameter exists for host parsers
 // that resolve remote sources while deriving fields (see FormSchemaParser).
@@ -47,6 +49,7 @@ func (*parser) ParseFormFields(_ context.Context, schema json.RawMessage) ([]app
 
 	dataSources := indexDataSources(doc.DataSources)
 	pcFields := make(map[string]*approval.FormFieldDefinition)
+	mobileSeen := collections.NewHashSet[string]()
 
 	var fields []approval.FormFieldDefinition
 
@@ -81,8 +84,6 @@ func (*parser) ParseFormFields(_ context.Context, schema json.RawMessage) ([]app
 	}
 
 	if doc.Presentations.Mobile != nil {
-		mobileSeen := collections.NewHashSet[string]()
-
 		err := walkRootKeyed(doc.Presentations.Mobile.Children, func(node *richBlock) error {
 			if err := classifyWidget(node); err != nil {
 				return err
@@ -111,7 +112,32 @@ func (*parser) ParseFormFields(_ context.Context, schema json.RawMessage) ([]app
 		}
 	}
 
+	if isDesigned(doc.Presentations.PC) && isDesigned(doc.Presentations.Mobile) {
+		markSingleDeviceFields(fields, pcFields, mobileSeen)
+	}
+
 	return fields, nil
+}
+
+// isDesigned reports whether a device's form was designed. An empty layer is
+// not: opening a device in the designer creates one, and nothing is submitted
+// from it.
+func isDesigned(layer *richLayer) bool {
+	return layer != nil && len(layer.Children) > 0
+}
+
+// markSingleDeviceFields names the device on every field only one of the two
+// designed forms presents.
+func markSingleDeviceFields(fields []approval.FormFieldDefinition, onPC map[string]*approval.FormFieldDefinition, onMobile collections.Set[string]) {
+	for i := range fields {
+		field := &fields[i]
+
+		if !onMobile.Contains(field.Key) {
+			field.Device = approval.FormDevicePC
+		} else if _, ok := onPC[field.Key]; !ok {
+			field.Device = approval.FormDeviceMobile
+		}
+	}
 }
 
 // indexDataSources keys the form-global data sources by id for ref resolution.

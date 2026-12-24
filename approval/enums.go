@@ -402,6 +402,19 @@ func (k FieldKind) IsValid() bool {
 	}
 }
 
+// FormDevice is a device a form is designed for.
+type FormDevice string
+
+const (
+	FormDevicePC     FormDevice = "pc"
+	FormDeviceMobile FormDevice = "mobile"
+)
+
+// IsValid reports whether the device is one of the defined values.
+func (d FormDevice) IsValid() bool {
+	return d == FormDevicePC || d == FormDeviceMobile
+}
+
 // DateGranularity specifies the calendar granularity of a FieldDate or
 // FieldDateRange field. An empty granularity defaults to DateGranularityDay.
 type DateGranularity string

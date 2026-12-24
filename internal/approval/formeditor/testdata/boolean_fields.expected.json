@@ -2,7 +2,7 @@
   { "key": "urgent", "kind": "boolean", "label": "是否加急", "sortOrder": 0, "columnType": "boolean" },
   { "key": "consent", "kind": "boolean", "label": "知情同意", "isRequired": true, "sortOrder": 1, "columnType": "boolean" },
   {
-    "key": "checks", "kind": "table", "label": "核查", "sortOrder": 2,
+    "key": "checks", "kind": "table", "label": "核查", "device": "pc", "sortOrder": 2,
     "columns": [
       { "key": "item", "kind": "input", "label": "项目", "sortOrder": 0, "columnType": "text" },
       { "key": "overtreated", "kind": "boolean", "label": "是否存在过度治疗", "sortOrder": 1, "columnType": "boolean" },

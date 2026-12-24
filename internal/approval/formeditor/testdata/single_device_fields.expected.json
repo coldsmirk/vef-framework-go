@@ -1,0 +1,34 @@
+[
+  { "key": "period", "kind": "input", "label": "考核周期", "isRequired": true, "sortOrder": 0, "columnType": "text" },
+  {
+    "key": "pcScores",
+    "kind": "table",
+    "label": "科室得分表",
+    "device": "pc",
+    "sortOrder": 1,
+    "columns": [
+      { "key": "score", "kind": "number", "label": "得分", "sortOrder": 0 }
+    ],
+    "fixedRows": {
+      "itemKey": "dept",
+      "itemTitle": "得分科室",
+      "single": { "items": [{ "label": "药剂科", "value": "pharmacy" }] }
+    }
+  },
+  {
+    "key": "subform",
+    "kind": "table",
+    "label": "科室得分表",
+    "isRequired": true,
+    "device": "mobile",
+    "sortOrder": 2,
+    "columns": [
+      { "key": "score", "kind": "number", "label": "得分", "sortOrder": 0 }
+    ],
+    "fixedRows": {
+      "itemKey": "dept",
+      "itemTitle": "得分科室",
+      "single": { "items": [{ "label": "药剂科", "value": "pharmacy" }] }
+    }
+  }
+]

@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "presentations": {
+    "pc": {
+      "children": [
+        { "id": "P1", "type": "textfield", "key": "period", "label": "考核周期", "validate": { "required": true } },
+        {
+          "id": "P2",
+          "type": "subform",
+          "variant": "table",
+          "key": "pcScores",
+          "label": "科室得分表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "dept", "title": "得分科室" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": { "kind": "static", "options": [{ "label": "药剂科", "value": "pharmacy" }] }
+            },
+            "required": false
+          },
+          "template": [{ "id": "P3", "type": "number", "key": "score", "label": "得分" }]
+        }
+      ]
+    },
+    "mobile": {
+      "children": [
+        { "id": "M1", "type": "textfield", "key": "period", "label": "考核周期", "validate": { "required": true } },
+        {
+          "id": "M2",
+          "type": "subform",
+          "variant": "table",
+          "key": "subform",
+          "label": "科室得分表",
+          "rows": {
+            "mode": "fixed",
+            "item": { "key": "dept", "title": "得分科室" },
+            "rowSource": {
+              "kind": "single",
+              "dataSource": { "kind": "static", "options": [{ "label": "药剂科", "value": "pharmacy" }] }
+            },
+            "required": true
+          },
+          "template": [{ "id": "M3", "type": "number", "key": "score", "label": "得分" }]
+        }
+      ]
+    }
+  }
+}

@@ -904,6 +904,46 @@ func TestValidateRequiredPermissionFields(t *testing.T) {
 	}
 }
 
+// TestSingleDeviceFieldRequirement covers a form whose two devices present
+// different fields: neither submission can carry the other's, so the server
+// holds both only to what they share.
+func TestSingleDeviceFieldRequirement(t *testing.T) {
+	svc := NewValidationService(mustInitiatorCompositeInternal(nil))
+	columns := []approval.FormFieldDefinition{{Key: "score", Kind: approval.FieldNumber, Label: "Score", IsRequired: true}}
+	fields := []approval.FormFieldDefinition{
+		{Key: "period", Kind: approval.FieldInput, Label: "Period", IsRequired: true},
+		{Key: "pcScores", Kind: approval.FieldTable, Label: "Scores", Columns: columns, Device: approval.FormDevicePC},
+		{Key: "mobileScores", Kind: approval.FieldTable, Label: "Scores", Columns: columns, Device: approval.FormDeviceMobile, IsRequired: true},
+		{Key: "mobileConsent", Kind: approval.FieldBoolean, Label: "Consent", Device: approval.FormDeviceMobile, IsRequired: true},
+	}
+	rows := []any{map[string]any{"score": 90}}
+
+	t.Run("TheOtherDeviceSubmits", func(t *testing.T) {
+		data := NormalizeFormData(fields, map[string]any{"period": "2026-12", "pcScores": rows})
+		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, data), "A PC submission cannot be held to mobile fields")
+	})
+
+	t.Run("SharedFieldStaysRequired", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"pcScores": rows})
+		require.Error(t, err, "A field both devices present stays required")
+		assert.Contains(t, err.Error(), "Period", "The error should name the shared field")
+	})
+
+	t.Run("SubmittedValueIsStillValidated", func(t *testing.T) {
+		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"period": "2026-12", "mobileScores": []any{map[string]any{}}})
+		assert.Error(t, err, "A row that was submitted must still be complete")
+	})
+
+	t.Run("NodePermission", func(t *testing.T) {
+		permissions := map[string]approval.Permission{"mobileScores": approval.PermissionRequired}
+		assert.NoError(t, svc.ValidateRequiredPermissionFields(fields, permissions, map[string]any{"period": "2026-12"}),
+			"An approver on the other device has no way to fill it")
+
+		permissions["period"] = approval.PermissionRequired
+		assert.Error(t, svc.ValidateRequiredPermissionFields(fields, permissions, map[string]any{}), "A shared field stays required")
+	})
+}
+
 func TestValidateFormDataBooleanFields(t *testing.T) {
 	svc := NewValidationService(mustInitiatorCompositeInternal(nil))
 

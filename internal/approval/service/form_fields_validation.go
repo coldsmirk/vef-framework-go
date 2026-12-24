@@ -39,6 +39,10 @@ func (*FlowDefinitionService) ValidateFormFields(fields []approval.FormFieldDefi
 			return fmt.Errorf("%w: %q for field %q", errInvalidFormFieldKind, field.Kind, field.Key)
 		}
 
+		if field.Device != "" && !field.Device.IsValid() {
+			return fmt.Errorf("%w: %q for field %q", errInvalidFormDevice, field.Device, field.Key)
+		}
+
 		if err := validateDateGranularity(field, field.Key); err != nil {
 			return err
 		}

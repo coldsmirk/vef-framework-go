@@ -88,6 +88,19 @@ func TestValidateFormFields(t *testing.T) {
 	})
 }
 
+func TestValidateFormFieldsDevice(t *testing.T) {
+	svc := NewFlowDefinitionService()
+	field := func(device approval.FormDevice) []approval.FormFieldDefinition {
+		return []approval.FormFieldDefinition{{Key: "reason", Kind: approval.FieldInput, Label: "Reason", Device: device}}
+	}
+
+	for _, device := range []approval.FormDevice{"", approval.FormDevicePC, approval.FormDeviceMobile} {
+		assert.NoError(t, svc.ValidateFormFields(field(device)), "Device %q should be accepted", device)
+	}
+
+	assert.ErrorIs(t, svc.ValidateFormFields(field("tablet")), errInvalidFormDevice, "An unknown device would switch the requirement off unnoticed")
+}
+
 func TestValidateFormFieldsTableColumns(t *testing.T) {
 	svc := new(FlowDefinitionService)
 

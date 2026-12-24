@@ -15,8 +15,16 @@ type FormFieldDefinition struct {
 	// DefaultValue is the default value for this field.
 	DefaultValue any `json:"defaultValue,omitempty"`
 	// IsRequired indicates whether this field is required. On a FieldBoolean it
-	// means the value must be true.
+	// means the value must be true. The server enforces it on a field every
+	// submission can carry; see Device.
 	IsRequired bool `json:"isRequired,omitempty"`
+	// Device names the one device whose form presents this field, for a form
+	// designed for both. Empty means every designed device presents it. A
+	// submission does not say which device it came from, and one from the other
+	// device cannot carry this field, so requiring it — by IsRequired or by a
+	// node's PermissionRequired — is left to that device's form. A column has
+	// no device of its own: it follows its table.
+	Device FormDevice `json:"device,omitempty"`
 	// IsMultiple indicates whether a selection field (Kind == FieldSelect) holds
 	// multiple chosen values as a list (e.g., checkbox-group, multi-select).
 	// Drives condition operator validation and the flow designer's operator picker.
