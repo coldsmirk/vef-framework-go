@@ -22,6 +22,10 @@ type StartForm struct {
 	VersionID   string          `json:"versionId"`
 	Version     int             `json:"version"`
 	FormSchema  json.RawMessage `json:"formSchema,omitempty"`
+	// FieldPermissions is what the start node lets the applicant do with each
+	// top-level form field, every field named: the client applies it verbatim,
+	// as it does the detail view's, and Start enforces the same.
+	FieldPermissions map[string]approval.Permission `json:"fieldPermissions,omitempty"`
 	// Applicant is the snapshot the instance will record if the caller starts
 	// it now, resolved as Start resolves it — the form's `$applicant`, so a
 	// rule about the initiator evaluates at initiation exactly as it does

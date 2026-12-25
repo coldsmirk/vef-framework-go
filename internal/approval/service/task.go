@@ -930,7 +930,7 @@ func (s *TaskService) PrepareDecision(
 
 		if outcome != nil && outcome.FormData != nil {
 			snapshot := NormalizeFormData(tc.FormFields, business.Snapshot(tc.FormFields, outcome.FormData))
-			if err := validation.validateFormValues(ctx, tc.FormFields, snapshot); err != nil {
+			if err := validation.validateFormValues(ctx, tc.FormFields, nil, snapshot); err != nil {
 				return nil, err
 			}
 

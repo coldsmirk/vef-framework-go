@@ -204,12 +204,12 @@ func TestValidateFormData(t *testing.T) {
 	}
 
 	t.Run("ValidData", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"reason": "Travel", "amount": 20})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"reason": "Travel", "amount": 20})
 		assert.NoError(t, err, "Should accept valid form data")
 	})
 
 	t.Run("MissingRequiredField", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"amount": 20})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"amount": 20})
 
 		var re result.Error
 		require.ErrorAs(t, err, &re, "Should return business error")
@@ -217,7 +217,7 @@ func TestValidateFormData(t *testing.T) {
 	})
 
 	t.Run("UnknownField", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"reason": "Travel", "extra": true})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"reason": "Travel", "extra": true})
 
 		var re result.Error
 		require.ErrorAs(t, err, &re, "Should return business error")
@@ -225,7 +225,7 @@ func TestValidateFormData(t *testing.T) {
 	})
 
 	t.Run("InvalidStringLength", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"reason": "Go"})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"reason": "Go"})
 
 		var re result.Error
 		require.ErrorAs(t, err, &re, "Should return business error")
@@ -233,7 +233,7 @@ func TestValidateFormData(t *testing.T) {
 	})
 
 	t.Run("InvalidNumberType", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"reason": "Travel", "amount": "bad"})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"reason": "Travel", "amount": "bad"})
 
 		var re result.Error
 		require.ErrorAs(t, err, &re, "Should return business error")
@@ -241,12 +241,12 @@ func TestValidateFormData(t *testing.T) {
 	})
 
 	t.Run("RejectsPayloadOverTheAbsoluteCap", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"reason": "Travel", "amount": 20, "blob": strings.Repeat("x", config.DefaultFormDataMaxBytes+1)})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"reason": "Travel", "amount": 20, "blob": strings.Repeat("x", config.DefaultFormDataMaxBytes+1)})
 		require.ErrorIs(t, err, approval.ErrFormDataTooLarge, "Start / resubmit must reject a payload over the absolute size cap")
 	})
 
 	t.Run("SizeGuardAppliesWithoutSchema", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), nil, map[string]any{"blob": strings.Repeat("x", config.DefaultFormDataMaxBytes+1)})
+		err := svc.ValidateFormData(t.Context(), nil, nil, map[string]any{"blob": strings.Repeat("x", config.DefaultFormDataMaxBytes+1)})
 		require.ErrorIs(t, err, approval.ErrFormDataTooLarge, "Size guard must apply even when the flow has no form schema")
 	})
 }
@@ -262,17 +262,17 @@ func TestFormDataMaxBytesIsConfigurable(t *testing.T) {
 	payload := map[string]any{"blob": strings.Repeat("x", config.DefaultFormDataMaxBytes+1)}
 
 	t.Run("DefaultRejectsWhatTheRaisedLimitAccepts", func(t *testing.T) {
-		require.ErrorIs(t, NewValidationService(mustInitiatorCompositeInternal(nil)).ValidateFormData(t.Context(), nil, payload),
+		require.ErrorIs(t, NewValidationService(mustInitiatorCompositeInternal(nil)).ValidateFormData(t.Context(), nil, nil, payload),
 			approval.ErrFormDataTooLarge,
 			"The default cap must still reject the payload, or this test proves nothing")
 
-		require.NoError(t, NewValidationService(mustInitiatorCompositeInternal(nil), WithFormDataMaxBytes(raised)).ValidateFormData(t.Context(), nil, payload),
+		require.NoError(t, NewValidationService(mustInitiatorCompositeInternal(nil), WithFormDataMaxBytes(raised)).ValidateFormData(t.Context(), nil, nil, payload),
 			"A raised cap must accept a payload the default rejects")
 	})
 
 	t.Run("RaisedLimitStillRejectsBeyondIt", func(t *testing.T) {
 		svc := NewValidationService(mustInitiatorCompositeInternal(nil), WithFormDataMaxBytes(raised))
-		err := svc.ValidateFormData(t.Context(), nil, map[string]any{"blob": strings.Repeat("x", raised+1)})
+		err := svc.ValidateFormData(t.Context(), nil, nil, map[string]any{"blob": strings.Repeat("x", raised+1)})
 		require.ErrorIs(t, err, approval.ErrFormDataTooLarge, "Raising the cap must move the bound, not remove it")
 	})
 
@@ -282,7 +282,7 @@ func TestFormDataMaxBytesIsConfigurable(t *testing.T) {
 		for name, limit := range map[string]int{"Zero": 0, "Negative": -1} {
 			t.Run(name, func(t *testing.T) {
 				svc := NewValidationService(mustInitiatorCompositeInternal(nil), WithFormDataMaxBytes(limit))
-				require.ErrorIs(t, svc.ValidateFormData(t.Context(), nil, payload), approval.ErrFormDataTooLarge,
+				require.ErrorIs(t, svc.ValidateFormData(t.Context(), nil, nil, payload), approval.ErrFormDataTooLarge,
 					"A non-positive limit must fall back to the default, never to unbounded")
 			})
 		}
@@ -310,44 +310,45 @@ func TestValidateFormDataTableField(t *testing.T) {
 	valid := func(rows ...any) map[string]any { return map[string]any{"items": rows} }
 
 	t.Run("AcceptsValidRows", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, valid(map[string]any{"name": "hotel", "qty": 2}))
+		err := svc.ValidateFormData(t.Context(), fields, nil, valid(map[string]any{"name": "hotel", "qty": 2}))
 		assert.NoError(t, err, "a well-shaped detail row should validate")
 	})
 
 	t.Run("RequiredMeansAtLeastOneRow", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"items": []any{}})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"items": []any{}})
 		assert.Error(t, err, "an empty list on a required table is an empty value")
 	})
 
 	t.Run("RejectsNonListValue", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"items": "oops"})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"items": "oops"})
 		assert.Error(t, err, "a non-list table value must be rejected")
 	})
 
 	t.Run("RejectsNonObjectRow", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, valid("not-a-row"))
+		err := svc.ValidateFormData(t.Context(), fields, nil, valid("not-a-row"))
 		assert.Error(t, err, "a non-object row must be rejected")
 	})
 
 	t.Run("EnforcesRowBounds", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, valid(
+		err := svc.ValidateFormData(t.Context(), fields, nil, valid(
 			map[string]any{"name": "a"}, map[string]any{"name": "b"}, map[string]any{"name": "c"},
 		))
+
 		assert.Error(t, err, "row count above MaxLength must be rejected")
 	})
 
 	t.Run("EnforcesRequiredColumns", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, valid(map[string]any{"qty": 1}))
+		err := svc.ValidateFormData(t.Context(), fields, nil, valid(map[string]any{"qty": 1}))
 		assert.Error(t, err, "a required column missing in a row must be rejected")
 	})
 
 	t.Run("RejectsUndeclaredRowKeys", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, valid(map[string]any{"name": "ok", "ghost": 1}))
+		err := svc.ValidateFormData(t.Context(), fields, nil, valid(map[string]any{"name": "ok", "ghost": 1}))
 		assert.Error(t, err, "rows are closed like the top-level form — undeclared keys must be rejected")
 	})
 
 	t.Run("ValidatesColumnValuesPerRow", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, valid(map[string]any{"name": "ok", "qty": "NaN"}))
+		err := svc.ValidateFormData(t.Context(), fields, nil, valid(map[string]any{"name": "ok", "qty": "NaN"}))
 		assert.Error(t, err, "a non-numeric value in a number column must be rejected")
 	})
 }
@@ -402,111 +403,122 @@ func TestValidateFormDataFixedRowsTable(t *testing.T) {
 	}
 
 	t.Run("StaticAcceptsExactMatch", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{
 				row("c1", "虚构手术收费（8分）", "no", "张三"),
 				row(float64(2), "使用非卫生技术人员（10分）", "yes", "李四"),
 			},
 		})
+
 		assert.NoError(t, err, "rows matching frozen static items in order, value and label must validate")
 	})
 
 	t.Run("StaticAcceptsJSONNumberValue", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{
 				row("c1", "虚构手术收费（8分）", "no", "张三"),
 				row(json.Number("2"), "使用非卫生技术人员（10分）", "yes", "李四"),
 			},
 		})
+
 		assert.NoError(t, err, "json.Number values decoded with UseNumber must match numeric static items")
 
-		err = svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err = svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{
 				row("c1", "虚构手术收费（8分）", "no", "张三"),
 				row(json.Number("2.0"), "使用非卫生技术人员（10分）", "yes", "李四"),
 			},
 		})
+
 		assert.NoError(t, err, "json.Number whole-number float representation must match numeric static items")
 	})
 
 	t.Run("RemoteAcceptsJSONNumberValue", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), remoteFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), remoteFields, nil, map[string]any{
 			"checks": []any{
 				row(json.Number("101"), "接口项一", "no", "王五"),
 				row(json.Number("102"), "接口项二", "yes", "赵六"),
 			},
 		})
+
 		assert.NoError(t, err, "remote fixed rows with unique json.Number values must validate")
 	})
 
 	t.Run("StaticRejectsWrongRowCount", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{row("c1", "虚构手术收费（8分）", "no", "")},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("StaticRejectsSwappedOrder", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{
 				row(float64(2), "使用非卫生技术人员（10分）", "no", ""),
 				row("c1", "虚构手术收费（8分）", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("StaticRejectsTamperedLabel", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{
 				row("c1", "被篡改的条款文本", "no", ""),
 				row(float64(2), "使用非卫生技术人员（10分）", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("StaticRejectsTamperedValue", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{
 				row("wrong", "虚构手术收费（8分）", "no", ""),
 				row(float64(2), "使用非卫生技术人员（10分）", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RejectsUnknownRowKeysAlongsideHeader", func(t *testing.T) {
 		r := row("c1", "虚构手术收费（8分）", "no", "")
 		r["extra"] = "sneaky"
-		err := svc.ValidateFormData(t.Context(), staticFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), staticFields, nil, map[string]any{
 			"checks": []any{r, row(float64(2), "使用非卫生技术人员（10分）", "no", "")},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RequiredBlocksEmptyFixedTable", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), remoteFields, map[string]any{"checks": []any{}})
+		err := svc.ValidateFormData(t.Context(), remoteFields, nil, map[string]any{"checks": []any{}})
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RemoteAcceptsValidUniqueItems", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), remoteFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), remoteFields, nil, map[string]any{
 			"checks": []any{
 				row("r1", "接口项一", "no", "王五"),
 				row("r2", "接口项二", "yes", "赵六"),
 			},
 		})
+
 		assert.NoError(t, err, "remote fixed rows with valid shape and unique values must validate")
 	})
 
 	t.Run("RemoteRejectsDuplicateValues", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), remoteFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), remoteFields, nil, map[string]any{
 			"checks": []any{
 				row("r1", "接口项一", "no", ""),
 				row("r1", "接口项一重复", "yes", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
@@ -520,9 +532,10 @@ func TestValidateFormDataFixedRowsTable(t *testing.T) {
 		}
 
 		for _, cell := range badCells {
-			err := svc.ValidateFormData(t.Context(), remoteFields, map[string]any{
+			err := svc.ValidateFormData(t.Context(), remoteFields, nil, map[string]any{
 				"checks": []any{map[string]any{"item": cell, "hasIssue": "no"}},
 			})
+
 			requireFormValidationError(t, err)
 			assert.Contains(t, err.Error(), "自查内容", "error message should name ItemTitle")
 		}
@@ -616,7 +629,7 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 	}
 
 	t.Run("AcceptsValidGroupedRowsIncludingSameItemValueAcrossGroups", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("qual", "资质核查", "c1", "执业许可证", "no", "张三"),
 				grow("qual", "资质核查", float64(2), "诊疗科目", "yes", "李四"),
@@ -625,37 +638,41 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 				grow("fee", "收费核查", "c1", "收费同编码项", "yes", "赵六"),
 			},
 		})
+
 		assert.NoError(t, err, "valid grouped rows with repeated item values across distinct groups must validate")
 	})
 
 	t.Run("AllowsAbsentRemoteGroup", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
 				grow("qual", "资质核查", json.Number("2"), "诊疗科目", "no", ""),
 				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
 			},
 		})
+
 		assert.NoError(t, err, "a remote group may contribute zero rows")
 	})
 
 	t.Run("RejectsWrongGroupLabel", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("qual", "篡改后的组名", "c1", "执业许可证", "no", ""),
 				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
 				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RejectsUnknownGroupValue", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, nil, map[string]any{
 			"checks": []any{
 				grow("ghost", "未知组", "a", "项A", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
@@ -668,7 +685,7 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 			map[string]any{"value": "qual"},
 		}
 		for _, cell := range badGroupCells {
-			err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+			err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, nil, map[string]any{
 				"checks": []any{
 					map[string]any{
 						"group":    cell,
@@ -677,62 +694,68 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 					},
 				},
 			})
+
 			requireFormValidationError(t, err)
 		}
 	})
 
 	t.Run("RejectsGroupsOutOfOrder", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, nil, map[string]any{
 			"checks": []any{
 				grow("g2", "二组", "a", "项A", "no", ""),
 				grow("g1", "一组", "b", "项B", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RejectsGroupSplitIntoTwoSegments", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, nil, map[string]any{
 			"checks": []any{
 				grow("g1", "一组", "a", "项A", "no", ""),
 				grow("g2", "二组", "b", "项B", "no", ""),
 				grow("g1", "一组", "c", "项C", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RejectsAbsentStaticGroup", func(t *testing.T) {
 		// Missing trailing static group ("fee").
-		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
 				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 
 		// Missing leading static group ("qual").
-		err = svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err = svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RejectsStaticGroupItemCountOrContentMismatch", func(t *testing.T) {
 		// Too few items in "qual".
-		err := svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
 				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 
 		// Extra item in "fee".
-		err = svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err = svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("qual", "资质核查", "c1", "执业许可证", "no", ""),
 				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
@@ -740,27 +763,30 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 				grow("fee", "收费核查", "c2", "多余项", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 
 		// Wrong item label in "qual".
-		err = svc.ValidateFormData(t.Context(), mixedFields, map[string]any{
+		err = svc.ValidateFormData(t.Context(), mixedFields, nil, map[string]any{
 			"checks": []any{
 				grow("qual", "资质核查", "c1", "错误标签", "no", ""),
 				grow("qual", "资质核查", float64(2), "诊疗科目", "no", ""),
 				grow("fee", "收费核查", "c1", "收费同编码项", "no", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 		assert.Contains(t, err.Error(), "检查项", "item mismatch message should name ItemTitle")
 	})
 
 	t.Run("RejectsDuplicateItemWithinAGroup", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, nil, map[string]any{
 			"checks": []any{
 				grow("g1", "一组", "a", "项A", "no", ""),
 				grow("g1", "一组", "a", "项A重复", "yes", ""),
 			},
 		})
+
 		requireFormValidationError(t, err)
 		assert.Contains(t, err.Error(), "item", "item duplicate message should fall back to ItemKey when ItemTitle is empty")
 	})
@@ -769,16 +795,18 @@ func TestValidateFormDataGroupedFixedRowsTable(t *testing.T) {
 		r := grow("g1", "一组", "a", "项A", "no", "")
 		r["extra"] = "sneaky"
 
-		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, nil, map[string]any{
 			"checks": []any{r},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RequiredRejectsEmptyGroupedTable", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, map[string]any{
+		err := svc.ValidateFormData(t.Context(), dynamicOnlyFields, nil, map[string]any{
 			"checks": []any{},
 		})
+
 		requireFormValidationError(t, err)
 	})
 }
@@ -920,17 +948,17 @@ func TestSingleDeviceFieldRequirement(t *testing.T) {
 
 	t.Run("TheOtherDeviceSubmits", func(t *testing.T) {
 		data := NormalizeFormData(fields, map[string]any{"period": "2026-12", "pcScores": rows})
-		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, data), "A PC submission cannot be held to mobile fields")
+		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, nil, data), "A PC submission cannot be held to mobile fields")
 	})
 
 	t.Run("SharedFieldStaysRequired", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"pcScores": rows})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"pcScores": rows})
 		require.Error(t, err, "A field both devices present stays required")
 		assert.Contains(t, err.Error(), "Period", "The error should name the shared field")
 	})
 
 	t.Run("SubmittedValueIsStillValidated", func(t *testing.T) {
-		err := svc.ValidateFormData(t.Context(), fields, map[string]any{"period": "2026-12", "mobileScores": []any{map[string]any{}}})
+		err := svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"period": "2026-12", "mobileScores": []any{map[string]any{}}})
 		assert.Error(t, err, "A row that was submitted must still be complete")
 	})
 
@@ -1002,7 +1030,7 @@ func TestValidateFormDataBooleanFields(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := svc.ValidateFormData(t.Context(), fields, tt.formData)
+			err := svc.ValidateFormData(t.Context(), fields, nil, tt.formData)
 
 			if !tt.wantErr {
 				assert.NoError(t, err, "Should accept true and false as boolean answers")
@@ -1023,7 +1051,7 @@ func TestValidateFormDataTemporalFields(t *testing.T) {
 	assertRejected := func(t *testing.T, fields []approval.FormFieldDefinition, data map[string]any, msg string) {
 		t.Helper()
 
-		err := svc.ValidateFormData(t.Context(), fields, data)
+		err := svc.ValidateFormData(t.Context(), fields, nil, data)
 
 		var re result.Error
 		require.ErrorAs(t, err, &re, msg)
@@ -1073,7 +1101,7 @@ func TestValidateFormDataTemporalFields(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				fields := []approval.FormFieldDefinition{{Key: "d", Kind: approval.FieldDate, Granularity: tc.granularity, Label: "日期"}}
 				for _, v := range tc.valid {
-					assert.NoError(t, svc.ValidateFormData(t.Context(), fields, map[string]any{"d": v}), "valid value %q must pass", v)
+					assert.NoError(t, svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"d": v}), "valid value %q must pass", v)
 				}
 
 				for _, v := range tc.invalid {
@@ -1085,8 +1113,8 @@ func TestValidateFormDataTemporalFields(t *testing.T) {
 
 	t.Run("Datetime", func(t *testing.T) {
 		fields := []approval.FormFieldDefinition{{Key: "at", Kind: approval.FieldDatetime, Label: "时间"}}
-		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, map[string]any{"at": "2026-04-15 08:30:00"}))
-		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, map[string]any{"at": "2024-02-29 23:59:59"}))
+		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"at": "2026-04-15 08:30:00"}))
+		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, nil, map[string]any{"at": "2024-02-29 23:59:59"}))
 
 		for _, bad := range []any{
 			"2026-04-15",
@@ -1107,13 +1135,13 @@ func TestValidateFormDataTemporalFields(t *testing.T) {
 		quarterFields := []approval.FormFieldDefinition{{Key: "qspan", Kind: approval.FieldDateRange, Granularity: approval.DateGranularityQuarter, Label: "季度区间"}}
 
 		// Valid ranges including equal endpoints and both []any and []string slices.
-		assert.NoError(t, svc.ValidateFormData(t.Context(), dayFields, map[string]any{"span": []any{"2026-04-01", "2026-04-15"}}))
-		assert.NoError(t, svc.ValidateFormData(t.Context(), dayFields, map[string]any{"span": []string{"2026-04-15", "2026-04-15"}}))
-		assert.NoError(t, svc.ValidateFormData(t.Context(), quarterFields, map[string]any{"qspan": []any{"2026-Q1", "2026-Q4"}}))
-		assert.NoError(t, svc.ValidateFormData(t.Context(), quarterFields, map[string]any{"qspan": []any{"2026-Q2", "2026-Q2"}}))
+		assert.NoError(t, svc.ValidateFormData(t.Context(), dayFields, nil, map[string]any{"span": []any{"2026-04-01", "2026-04-15"}}))
+		assert.NoError(t, svc.ValidateFormData(t.Context(), dayFields, nil, map[string]any{"span": []string{"2026-04-15", "2026-04-15"}}))
+		assert.NoError(t, svc.ValidateFormData(t.Context(), quarterFields, nil, map[string]any{"qspan": []any{"2026-Q1", "2026-Q4"}}))
+		assert.NoError(t, svc.ValidateFormData(t.Context(), quarterFields, nil, map[string]any{"qspan": []any{"2026-Q2", "2026-Q2"}}))
 
 		// Empty slice is treated as empty: optional skips, required rejects.
-		assert.NoError(t, svc.ValidateFormData(t.Context(), dayFields, map[string]any{"span": []any{}}))
+		assert.NoError(t, svc.ValidateFormData(t.Context(), dayFields, nil, map[string]any{"span": []any{}}))
 		assertRejected(t, reqDayFields, map[string]any{"span": []any{}}, "empty list must fail required check")
 		assertRejected(t, reqDayFields, map[string]any{"span": []string{}}, "empty string slice must fail required check")
 
@@ -1144,7 +1172,7 @@ func TestValidateFormDataTemporalFields(t *testing.T) {
 			},
 		}}
 
-		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, map[string]any{
+		assert.NoError(t, svc.ValidateFormData(t.Context(), fields, nil, map[string]any{
 			"items": []any{
 				map[string]any{"month": "2026-04", "at": "2026-04-15 09:00:00", "span": []any{"2025", "2026"}},
 			},

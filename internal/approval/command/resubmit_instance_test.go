@@ -212,3 +212,50 @@ func (s *ResubmitInstanceTestSuite) TestResubmitShouldRejectInvalidFormDataBySch
 	s.Require().ErrorAs(err, &re, "Should return business error")
 	s.Assert().Equal(approval.ErrCodeFormValidationFailed, re.Code, "Should return form validation error code")
 }
+
+// TestResubmitKeepsWhatTheApplicantMayNotWrite pins that returning an instance
+// does not hand the approvers' fields to the applicant: their values stand
+// whatever the resubmission carries, and are not checked again, since the
+// applicant could not correct them.
+func (s *ResubmitInstanceTestSuite) TestResubmitKeepsWhatTheApplicantMayNotWrite() {
+	setPublishedFormFields(s.T(), s.ctx, s.db, s.fixture.VersionID, []approval.FormFieldDefinition{
+		{Key: "reason", Kind: approval.FieldInput, Label: "Reason", IsRequired: true},
+		{
+			Key: "grade", Kind: approval.FieldSelect, Label: "Grade",
+			Options: []approval.FieldOption{{Label: "A", Value: "a"}},
+		},
+	})
+	setStartFieldPermissions(s.T(), s.ctx, s.db, s.fixture.VersionID, map[string]approval.Permission{"grade": approval.PermissionVisible})
+
+	defer func() {
+		setPublishedFormFields(s.T(), s.ctx, s.db, s.fixture.VersionID, nil)
+		setStartFieldPermissions(s.T(), s.ctx, s.db, s.fixture.VersionID, nil)
+	}()
+
+	startNodeID := s.fixture.NodeIDs["start-1"]
+	instance := &approval.Instance{
+		TenantID:      "default",
+		FlowID:        s.fixture.FlowID,
+		FlowVersionID: s.fixture.VersionID,
+		Title:         "Returned Instance",
+		InstanceNo:    "RESUBMIT-004",
+		ApplicantID:   "applicant-1",
+		Status:        approval.InstanceReturned,
+		CurrentNodeID: &startNodeID,
+		FormData:      map[string]any{"reason": "old", "grade": "retired"},
+	}
+	_, err := s.db.NewInsert().Model(instance).Exec(s.ctx)
+	s.Require().NoError(err, "Should insert returned instance")
+
+	_, err = s.handler.Handle(s.ctx, command.ResubmitInstanceCmd{
+		InstanceID: instance.ID,
+		Operator:   approval.UserInfo{ID: "applicant-1", Name: "Applicant"},
+		FormData:   map[string]any{"reason": "new", "grade": "a"},
+		Caller:     approval.SystemCaller,
+	})
+	s.Require().NoError(err, "Should resubmit without answering for the approvers' field")
+
+	stored := approval.Instance{ID: instance.ID}
+	s.Require().NoError(s.db.NewSelect().Model(&stored).WherePK().Scan(s.ctx), "Should reload the instance")
+	s.Assert().Equal(map[string]any{"reason": "new", "grade": "retired"}, stored.FormData, "Only the writable field should change")
+}

@@ -794,6 +794,15 @@ func (s *DeployFlowTestSuite) TestBusinessCatalog() {
 		s.ErrorIs(err, approval.ErrInvalidFlowDesign, "An explicit rollback data strategy is inapplicable to business flows")
 	}
 
+	withStartPermissions := cmd
+	withStartPermissions.FlowDefinition = approvalFlowDef()
+	withStartPermissions.FlowDefinition.Nodes[0].Data = mustMarshal(approval.StartNodeData{
+		Name:             "Start",
+		FieldPermissions: map[string]approval.Permission{"reason": approval.PermissionHidden},
+	})
+	_, err = h.Handle(s.ctx, withStartPermissions)
+	s.ErrorIs(err, approval.ErrInvalidFlowDesign, "A business page collects the submission, so the start node cannot govern it")
+
 	_, err = s.db.NewUpdate().Model(flow).Set("instance_title_template", "{{.formData.typo}}").WherePK().Exec(s.ctx)
 	s.Require().NoError(err, "Should configure an unknown title field")
 	_, err = h.Handle(s.ctx, cmd)
@@ -802,6 +811,35 @@ func (s *DeployFlowTestSuite) TestBusinessCatalog() {
 	s.Require().NoError(err, "Should switch to an ordinary form")
 	_, err = h.Handle(s.ctx, cmd)
 	s.ErrorIs(err, approval.ErrInvalidTitleTemplate, "An ordinary flow must reject unknown title fields too")
+}
+
+// TestDeployStartFieldPermissions pins that the start node's permissions are
+// stored with the version and checked against its form like any other node's.
+func (s *DeployFlowTestSuite) TestDeployStartFieldPermissions() {
+	deploy := func(permissions map[string]approval.Permission) (*approval.FlowVersion, error) {
+		definition := simpleFlowDef()
+		definition.Nodes[0].Data = mustMarshal(approval.StartNodeData{Name: "Start", FieldPermissions: permissions})
+
+		return s.handler.Handle(s.ctx, command.DeployFlowCmd{
+			FlowID:         s.flowID,
+			FlowDefinition: definition,
+			FormSchema:     formEditorSchemaJSON(s.T(), formEditorWidget{Type: "textfield", Key: "reason", Label: "Reason"}),
+		})
+	}
+
+	permissions := map[string]approval.Permission{"reason": approval.PermissionHidden}
+	version, err := deploy(permissions)
+	s.Require().NoError(err, "Should deploy a start node with field permissions")
+
+	var start approval.FlowNode
+	s.Require().NoError(s.db.NewSelect().Model(&start).Where(func(cb orm.ConditionBuilder) {
+		cb.Equals("flow_version_id", version.ID).Equals("kind", approval.NodeStart)
+	}).Scan(s.ctx), "Should load the start node")
+	s.Assert().Equal(permissions, start.FieldPermissions, "The node should carry the configured permissions")
+
+	_, err = deploy(map[string]approval.Permission{"ghost": approval.PermissionHidden})
+	s.Require().ErrorIs(err, approval.ErrInvalidFlowDesign, "A permission on an unknown field must fail the deploy")
+	s.Assert().ErrorContains(err, "ghost", "The error must name the dangling field key")
 }
 
 func (s *DeployFlowTestSuite) TestDeployConditionOperatorValidation() {

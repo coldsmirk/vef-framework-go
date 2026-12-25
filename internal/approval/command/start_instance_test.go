@@ -256,6 +256,56 @@ func (s *StartInstanceTestSuite) TestStartStoresUntouchedBooleanAsFalse() {
 	})
 }
 
+// TestStartHonorsStartNodePermissions pins that the server, not the page,
+// decides what an applicant submits: a field the start node keeps from them is
+// neither required of them nor taken from them, and one it marks required must
+// be filled even where the form leaves it optional.
+func (s *StartInstanceTestSuite) TestStartHonorsStartNodePermissions() {
+	setPublishedFormFields(s.T(), s.ctx, s.db, s.fixture.VersionID, []approval.FormFieldDefinition{
+		{Key: "reason", Kind: approval.FieldInput, Label: "Reason"},
+		{Key: "approvedAmount", Kind: approval.FieldNumber, Label: "Approved amount", IsRequired: true},
+		{Key: "riskLevel", Kind: approval.FieldInput, Label: "Risk level", IsRequired: true},
+	})
+	setStartFieldPermissions(s.T(), s.ctx, s.db, s.fixture.VersionID, map[string]approval.Permission{
+		"reason":         approval.PermissionRequired,
+		"approvedAmount": approval.PermissionVisible,
+		"riskLevel":      approval.PermissionHidden,
+	})
+
+	defer func() {
+		setPublishedFormFields(s.T(), s.ctx, s.db, s.fixture.VersionID, nil)
+		setStartFieldPermissions(s.T(), s.ctx, s.db, s.fixture.VersionID, nil)
+	}()
+
+	start := func(formData map[string]any) (*approval.Instance, error) {
+		return s.handler.Handle(s.ctx, command.StartInstanceCmd{
+			FlowCode:  "apv-cmd-test-flow",
+			Applicant: approval.UserInfo{ID: "user-permissions", Name: "Applicant"},
+			FormData:  formData,
+			Caller:    approval.SystemCaller,
+		})
+	}
+
+	s.Run("DropsWhatTheApplicantMayNotWrite", func() {
+		instance, err := start(map[string]any{"reason": "Travel", "approvedAmount": 9999, "riskLevel": "low"})
+		s.Require().NoError(err, "Fields kept from the applicant must not be required of them")
+
+		var stored approval.Instance
+		s.Require().NoError(s.db.NewSelect().Model(&stored).
+			Where(func(cb orm.ConditionBuilder) { cb.PKEquals(instance.ID) }).
+			Scan(s.ctx), "Should reload the started instance")
+		s.Assert().Equal(map[string]any{"reason": "Travel"}, stored.FormData, "Only the writable field should be stored")
+	})
+
+	s.Run("EnforcesRequired", func() {
+		_, err := start(map[string]any{"reason": " "})
+
+		var re result.Error
+		s.Require().ErrorAs(err, &re, "A field the start node requires must be filled")
+		s.Assert().Equal(approval.ErrCodeFormValidationFailed, re.Code, "Should carry the form validation error code")
+	})
+}
+
 func (s *StartInstanceTestSuite) TestStartShouldRenderTemplateWithCompatibleKeys() {
 	defer func() {
 		_, err := s.db.NewUpdate().

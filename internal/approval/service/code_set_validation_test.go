@@ -70,20 +70,21 @@ func TestValidateFormDataCodeSet(t *testing.T) {
 	}
 
 	t.Run("AcceptsCodesTheDictionaryHolds", func(t *testing.T) {
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, map[string]any{
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, nil, map[string]any{
 			"gender": "M",
 			"skills": []any{"go", "ts"},
 		})
+
 		assert.NoError(t, err, "Should accept codes of the field's dictionary")
 	})
 
 	t.Run("RejectsACodeTheDictionaryDoesNotHold", func(t *testing.T) {
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, map[string]any{"gender": "X"})
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, nil, map[string]any{"gender": "X"})
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("ChecksEveryItemOfAMultipleSelection", func(t *testing.T) {
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, map[string]any{"skills": []string{"go", "rust"}})
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, nil, map[string]any{"skills": []string{"go", "rust"}})
 		requireFormValidationError(t, err)
 	})
 
@@ -93,9 +94,10 @@ func TestValidateFormDataCodeSet(t *testing.T) {
 			Columns: []approval.FormFieldDefinition{codeSetSelect("gender", "sys.gender")},
 		}}
 
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), table, map[string]any{
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), table, nil, map[string]any{
 			"members": []any{map[string]any{"gender": "M"}, map[string]any{"gender": "X"}},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
@@ -103,7 +105,7 @@ func TestValidateFormDataCodeSet(t *testing.T) {
 		loader := newRecordingLoader()
 		twice := []approval.FormFieldDefinition{codeSetSelect("gender", "sys.gender"), codeSetSelect("spouseGender", "sys.gender")}
 
-		err := newService(loader).ValidateFormData(t.Context(), twice, map[string]any{"gender": "M", "spouseGender": "F"})
+		err := newService(loader).ValidateFormData(t.Context(), twice, nil, map[string]any{"gender": "M", "spouseGender": "F"})
 		require.NoError(t, err, "Should accept codes of the field's dictionary")
 		assert.Equal(t, 1, loader.loads["sys.gender"], "Should load a dictionary shared by two fields once")
 	})
@@ -111,13 +113,13 @@ func TestValidateFormDataCodeSet(t *testing.T) {
 	t.Run("SkipsEmptyValues", func(t *testing.T) {
 		loader := newRecordingLoader()
 
-		err := newService(loader).ValidateFormData(t.Context(), fields, map[string]any{"gender": ""})
+		err := newService(loader).ValidateFormData(t.Context(), fields, nil, map[string]any{"gender": ""})
 		require.NoError(t, err, "An empty value is the required check's concern, not the dictionary's")
 		assert.Empty(t, loader.loads, "Should load no dictionary for an empty value")
 	})
 
 	t.Run("AcceptsAnyValueWithoutALoader", func(t *testing.T) {
-		err := newService(nil).ValidateFormData(t.Context(), fields, map[string]any{"gender": "X"})
+		err := newService(nil).ValidateFormData(t.Context(), fields, nil, map[string]any{"gender": "X"})
 		assert.NoError(t, err, "Without a host loader a code set value is accepted as a remote one is")
 	})
 
@@ -125,7 +127,7 @@ func TestValidateFormDataCodeSet(t *testing.T) {
 		loader := newRecordingLoader()
 		loader.err = errors.New("dictionary store unavailable")
 
-		err := newService(loader).ValidateFormData(t.Context(), fields, map[string]any{"gender": "M"})
+		err := newService(loader).ValidateFormData(t.Context(), fields, nil, map[string]any{"gender": "M"})
 		require.ErrorIs(t, err, loader.err, "Should fail the submission when the dictionary cannot be read")
 
 		var re result.Error
@@ -146,15 +148,17 @@ func TestValidateFormDataCodeSet(t *testing.T) {
 
 		// Both branch ("east") and leaf ("hz", "sh") codes are valid because
 		// backend validation checks against the whole dictionary without leafOnly.
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), treeFields, map[string]any{
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), treeFields, nil, map[string]any{
 			"region":  "east",
 			"regions": []any{"east", "hz", "sh"},
 		})
+
 		require.NoError(t, err, "Should accept both branch and leaf codes from a hierarchical code set")
 
-		err = newService(newRecordingLoader()).ValidateFormData(t.Context(), treeFields, map[string]any{
+		err = newService(newRecordingLoader()).ValidateFormData(t.Context(), treeFields, nil, map[string]any{
 			"regions": []any{"hz", "unknown_region"},
 		})
+
 		requireFormValidationError(t, err)
 	})
 }
@@ -181,24 +185,26 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 
 	t.Run("AcceptsTopLevelDictionaryCodesAndChecksColumns", func(t *testing.T) {
 		loader := newRecordingLoader()
-		err := newService(loader).ValidateFormData(t.Context(), fields, map[string]any{
+		err := newService(loader).ValidateFormData(t.Context(), fields, nil, map[string]any{
 			"checks": []any{
 				map[string]any{"item": map[string]any{"value": "go", "label": "Go"}, "gender": "M", "note": "ok"},
 				map[string]any{"item": map[string]any{"value": "ts", "label": "TypeScript"}, "gender": "F", "note": "ok"},
 			},
 		})
+
 		require.NoError(t, err, "top-level dictionary codes in fixed rows must pass")
 		assert.Equal(t, 1, loader.loads["hr.skill"], "dictionary should be loaded once per call")
 		assert.Equal(t, 1, loader.loads["sys.gender"], "column dictionary should be loaded once per call")
 	})
 
 	t.Run("RejectsCodeNotInDictionary", func(t *testing.T) {
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, map[string]any{
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, nil, map[string]any{
 			"checks": []any{
 				map[string]any{"item": map[string]any{"value": "go", "label": "Go"}},
 				map[string]any{"item": map[string]any{"value": "rust", "label": "Rust"}},
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
@@ -213,28 +219,31 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 				},
 			},
 		}}
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), unknownFields, map[string]any{
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), unknownFields, nil, map[string]any{
 			"checks": []any{map[string]any{"item": map[string]any{"value": "a", "label": "A"}}},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("RejectsDuplicateDictionaryValues", func(t *testing.T) {
-		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, map[string]any{
+		err := newService(newRecordingLoader()).ValidateFormData(t.Context(), fields, nil, map[string]any{
 			"checks": []any{
 				map[string]any{"item": map[string]any{"value": "go", "label": "Go"}},
 				map[string]any{"item": map[string]any{"value": "go", "label": "Go"}},
 			},
 		})
+
 		requireFormValidationError(t, err)
 	})
 
 	t.Run("AcceptsWithoutLoader", func(t *testing.T) {
-		err := newService(nil).ValidateFormData(t.Context(), fields, map[string]any{
+		err := newService(nil).ValidateFormData(t.Context(), fields, nil, map[string]any{
 			"checks": []any{
 				map[string]any{"item": map[string]any{"value": "anything", "label": "Any"}},
 			},
 		})
+
 		assert.NoError(t, err, "without a CodeSetLoader any unique valid item shape is accepted")
 	})
 
@@ -242,9 +251,10 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 		loader := newRecordingLoader()
 		loader.err = errors.New("dictionary store unavailable")
 
-		err := newService(loader).ValidateFormData(t.Context(), fields, map[string]any{
+		err := newService(loader).ValidateFormData(t.Context(), fields, nil, map[string]any{
 			"checks": []any{map[string]any{"item": map[string]any{"value": "go", "label": "Go"}}},
 		})
+
 		require.ErrorIs(t, err, loader.err, "loader errors must surface as system errors")
 
 		var re result.Error
@@ -292,7 +302,7 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 		}}
 
 		loader := newRecordingLoader()
-		err := newService(loader).ValidateFormData(t.Context(), groupedFields, map[string]any{
+		err := newService(loader).ValidateFormData(t.Context(), groupedFields, nil, map[string]any{
 			"checks": []any{
 				map[string]any{
 					"group": map[string]any{"value": "skills_a", "label": "技能组一"},
@@ -311,12 +321,13 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 				},
 			},
 		})
+
 		require.NoError(t, err, "valid grouped codeSet and remote rows must pass")
 		assert.Equal(t, 1, loader.loads["hr.skill"], "dictionary shared by two groups must be loaded once per call")
 		assert.Equal(t, 0, loader.loads["common.region"], "absent codeSet group must not fail or unnecessarily load")
 
 		// Invalid code in a codeSet group must fail with ItemTitle in the message.
-		err = newService(newRecordingLoader()).ValidateFormData(t.Context(), groupedFields, map[string]any{
+		err = newService(newRecordingLoader()).ValidateFormData(t.Context(), groupedFields, nil, map[string]any{
 			"checks": []any{
 				map[string]any{
 					"group": map[string]any{"value": "skills_a", "label": "技能组一"},
@@ -325,6 +336,7 @@ func TestValidateFormDataFixedRowsCodeSet(t *testing.T) {
 				},
 			},
 		})
+
 		requireFormValidationError(t, err)
 		assert.Contains(t, err.Error(), "检查项", "codeSet membership error should name ItemTitle")
 	})

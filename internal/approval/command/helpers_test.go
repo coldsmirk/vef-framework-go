@@ -186,6 +186,23 @@ func setPublishedFormFields(t testing.TB, ctx context.Context, db orm.DB, versio
 	require.NoError(t, err, "Should update published form fields")
 }
 
+// setStartFieldPermissions updates what the fixture version's start node lets
+// the applicant do with each form field.
+//
+//nolint:revive // t testing.TB is conventionally the first parameter in test helpers
+func setStartFieldPermissions(t testing.TB, ctx context.Context, db orm.DB, versionID string, permissions map[string]approval.Permission) {
+	t.Helper()
+
+	_, err := db.NewUpdate().
+		Model((*approval.FlowNode)(nil)).
+		Set("field_permissions", permissions).
+		Where(func(cb orm.ConditionBuilder) {
+			cb.Equals("flow_version_id", versionID).Equals("kind", approval.NodeStart)
+		}).
+		Exec(ctx)
+	require.NoError(t, err, "Should update the start node's field permissions")
+}
+
 // formEditorWidget is one simplified widget spec consumed by
 // formEditorSchemaJSON: the designer widget type, the bound key, and the few
 // value-bearing props the command tests exercise. Columns holds a subform's

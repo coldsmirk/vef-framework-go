@@ -204,7 +204,7 @@ func (h *modelBusinessHandler[M, P]) OnTaskAction(ctx context.Context, db orm.DB
 	var columns []string
 	for key, value := range ac.FormData {
 		perm := ac.FieldPermissions[key]
-		if f := h.columns[key]; f != nil && (perm == PermissionEditable || perm == PermissionRequired) {
+		if f := h.columns[key]; f != nil && perm.IsWritable() {
 			edits[key] = value
 
 			columns = append(columns, f.Name)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/uptrace/bun/dialect"
 
@@ -120,6 +119,8 @@ func (h *ResubmitInstanceHandler) Handle(ctx context.Context, cmd ResubmitInstan
 		return cqrs.Unit{}, fmt.Errorf("load flow version: %w", err)
 	}
 
+	var permissions map[string]approval.Permission
+
 	if instance.BusinessKind != nil {
 		flow := &approval.Flow{ID: instance.FlowID}
 		if err := db.NewSelect().Model(flow).WherePK().Scan(ctx); err != nil {
@@ -144,17 +145,16 @@ func (h *ResubmitInstanceHandler) Handle(ctx context.Context, cmd ResubmitInstan
 
 		instance.FormData = submission.FormData
 	} else {
-		if instance.FormData == nil {
-			instance.FormData = make(map[string]any, len(cmd.FormData))
+		permissions, err = service.LoadStartFieldPermissions(ctx, db, &version)
+		if err != nil {
+			return cqrs.Unit{}, err
 		}
 
-		if len(cmd.FormData) > 0 {
-			maps.Copy(instance.FormData, cmd.FormData)
-		}
+		instance.FormData = service.MergeSubmission(version.FormFields, permissions, instance.FormData, cmd.FormData)
 	}
 
 	instance.FormData = service.NormalizeFormData(version.FormFields, instance.FormData)
-	if err := h.validationSvc.ValidateFormData(ctx, version.FormFields, instance.FormData); err != nil {
+	if err := h.validationSvc.ValidateFormData(ctx, version.FormFields, permissions, instance.FormData); err != nil {
 		return cqrs.Unit{}, err
 	}
 

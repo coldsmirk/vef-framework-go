@@ -76,7 +76,11 @@ func (e *AnnotationEditor) validateAnchor(ctx context.Context, db orm.DB, ac *ap
 		}
 
 		var nodes []approval.FlowNode
-		if err := db.NewSelect().Model(&nodes).Select("id", "field_permissions").Where(func(cb orm.ConditionBuilder) { cb.Equals("flow_version_id", version.ID) }).Scan(ctx); err != nil {
+		if err := db.NewSelect().
+			Model(&nodes).
+			Select("id", "kind", "field_permissions").
+			Where(func(cb orm.ConditionBuilder) { cb.Equals("flow_version_id", version.ID) }).
+			Scan(ctx); err != nil {
 			return err
 		}
 

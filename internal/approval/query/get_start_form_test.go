@@ -65,13 +65,27 @@ func (s *GetStartFormTestSuite) SetupSuite() {
 	_, err = s.db.NewInsert().Model(flow1).Exec(s.ctx)
 	s.Require().NoError(err, "Should insert open flow")
 
-	_, err = s.db.NewInsert().Model(&approval.FlowVersion{
+	version1 := &approval.FlowVersion{
 		FlowID:     flow1.ID,
 		Version:    3,
 		Status:     approval.VersionPublished,
 		FormSchema: json.RawMessage(`{"fields": [{"key": "amount"}]}`),
-	}).Exec(s.ctx)
+		FormFields: []approval.FormFieldDefinition{
+			{Key: "amount", Kind: approval.FieldNumber},
+			{Key: "grade", Kind: approval.FieldInput},
+		},
+	}
+	_, err = s.db.NewInsert().Model(version1).Exec(s.ctx)
 	s.Require().NoError(err, "Should insert published version")
+
+	_, err = s.db.NewInsert().Model(&approval.FlowNode{
+		FlowVersionID:    version1.ID,
+		Key:              "start-1",
+		Kind:             approval.NodeStart,
+		Name:             "Start",
+		FieldPermissions: map[string]approval.Permission{"grade": approval.PermissionHidden},
+	}).Exec(s.ctx)
+	s.Require().NoError(err, "Should insert the start node")
 
 	// Flow 2: restricted to user-a, active, published.
 	flow2 := &approval.Flow{
@@ -175,6 +189,10 @@ func (s *GetStartFormTestSuite) TestGetStartForm() {
 		s.Assert().Equal(3, form.Version, "Should surface the published version number")
 		s.Assert().NotEmpty(form.VersionID, "Should surface the published version id")
 		s.Assert().JSONEq(`{"fields": [{"key": "amount"}]}`, string(form.FormSchema), "Form schema should be returned verbatim")
+		s.Assert().Equal(map[string]approval.Permission{
+			"amount": approval.PermissionEditable,
+			"grade":  approval.PermissionHidden,
+		}, form.FieldPermissions, "Every form field should carry what the start node grants, editable where it is silent")
 		s.Assert().Equal(approval.UserInfo{ID: "user-z", Name: "User Z"}, form.Applicant,
 			"Should return the applicant snapshot the instance would record, the form's $applicant")
 	})

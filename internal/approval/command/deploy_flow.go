@@ -171,6 +171,10 @@ func (h *DeployFlowHandler) validate(ctx context.Context, cmd DeployFlowCmd, flo
 			if _, present := data["rollbackDataStrategy"]; present {
 				return nil, fmt.Errorf("%w: node %q: rollbackDataStrategy cannot be set on a business flow", approval.ErrInvalidFlowDesign, node.ID)
 			}
+
+			if _, present := data["fieldPermissions"]; present && node.Kind == approval.NodeStart {
+				return nil, fmt.Errorf("%w: node %q: fieldPermissions cannot be set on the start node of a business flow", approval.ErrInvalidFlowDesign, node.ID)
+			}
 		}
 
 		descriptor := handler.Describe()

@@ -69,12 +69,14 @@ func resolvedTimeoutAction(data approval.NodeData) approval.TimeoutAction {
 
 // fieldPermissionsOf extracts a node's field-permission matrix and reports
 // whether the node is a CC node. Approval and handle nodes share
-// TaskNodeData.FieldPermissions; CC nodes carry their own field of the same
-// shape. Start, end, and condition nodes have no form-visible surface — their
+// TaskNodeData.FieldPermissions; start and CC nodes carry their own field of
+// the same shape. End and condition nodes have no form-visible surface — their
 // data types declare no FieldPermissions field at all — so they fall through
 // to a nil map, which the caller's loop naturally skips.
 func fieldPermissionsOf(data approval.NodeData) (permissions map[string]approval.Permission, isCC bool) {
 	switch typed := data.(type) {
+	case *approval.StartNodeData:
+		return typed.FieldPermissions, false
 	case *approval.ApprovalNodeData:
 		return typed.FieldPermissions, false
 	case *approval.HandleNodeData:

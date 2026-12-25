@@ -43,6 +43,11 @@ const (
 	DefaultHandlePassRule            = PassAny
 	DefaultHandleEmptyAssigneeAction = EmptyAssigneeAutoPass
 
+	// A field a node's FieldPermissions leaves out: the people working on an
+	// instance read it, while the applicant, who fills the form in, writes it.
+	DefaultFieldPermission      = PermissionVisible
+	DefaultStartFieldPermission = PermissionEditable
+
 	// DefaultUrgeCooldownMinutes is the urge cooldown applied when a node
 	// leaves UrgeCooldownMinutes at 0. The flow editor surfaces the same
 	// value in its placeholder text; keep the two in lockstep.
@@ -135,6 +140,12 @@ func applyTaskNodeData(node *FlowNode, data *TaskNodeData) {
 // StartNodeData contains data specific to start nodes.
 type StartNodeData struct {
 	BaseNodeData
+
+	// FieldPermissions is what the applicant may do with each form field, when
+	// starting, when resubmitting and, read-only, afterwards. An omitted field
+	// is DefaultStartFieldPermission. Not for a business flow, whose business
+	// page collects what is submitted.
+	FieldPermissions map[string]Permission `json:"fieldPermissions,omitempty"`
 }
 
 // Kind returns the node kind.
@@ -143,6 +154,7 @@ func (*StartNodeData) Kind() NodeKind { return NodeStart }
 // ApplyTo applies start node data to a FlowNode.
 func (d *StartNodeData) ApplyTo(node *FlowNode) {
 	applyBaseNodeData(node, &d.BaseNodeData)
+	node.FieldPermissions = d.FieldPermissions
 }
 
 // --- EndNodeData ---

@@ -126,6 +126,9 @@ func (h *StartInstanceHandler) Handle(ctx context.Context, cmd StartInstanceCmd)
 	flow, version := start.Flow, start.Version
 
 	instanceID := id.Generate()
+
+	var permissions map[string]approval.Permission
+
 	if version.BusinessKind != nil {
 		submission, err := h.businessRegistry.Submit(
 			ctx,
@@ -148,10 +151,17 @@ func (h *StartInstanceHandler) Handle(ctx context.Context, cmd StartInstanceCmd)
 		cmd.BusinessRef = &submission.BusinessRef
 	} else if version.BusinessBinding != nil {
 		return nil, approval.ErrBusinessKindRequired
+	} else {
+		permissions, err = service.LoadStartFieldPermissions(ctx, db, version)
+		if err != nil {
+			return nil, err
+		}
+
+		cmd.FormData = service.MergeSubmission(version.FormFields, permissions, nil, cmd.FormData)
 	}
 
 	cmd.FormData = service.NormalizeFormData(version.FormFields, cmd.FormData)
-	if err := h.validationSvc.ValidateFormData(ctx, version.FormFields, cmd.FormData); err != nil {
+	if err := h.validationSvc.ValidateFormData(ctx, version.FormFields, permissions, cmd.FormData); err != nil {
 		return nil, err
 	}
 

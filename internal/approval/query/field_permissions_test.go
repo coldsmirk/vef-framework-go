@@ -28,6 +28,19 @@ func permNode(id string, perms map[string]approval.Permission) approval.FlowNode
 	return n
 }
 
+// permStartNode builds a start node naming one field per permission.
+func permStartNode(editable, required, hidden, visible string) approval.FlowNode {
+	node := permNode("start", map[string]approval.Permission{
+		editable: approval.PermissionEditable,
+		required: approval.PermissionRequired,
+		hidden:   approval.PermissionHidden,
+		visible:  approval.PermissionVisible,
+	})
+	node.Kind = approval.NodeStart
+
+	return node
+}
+
 // permTask builds an assignee task for the merge fixtures.
 func permTask(assignee, nodeID string, status approval.TaskStatus) approval.Task {
 	return approval.Task{AssigneeID: assignee, NodeID: nodeID, Status: status}
@@ -206,6 +219,40 @@ func TestResolveViewerFieldPermissions(t *testing.T) {
 				"edit":  approval.PermissionEditable,
 				"req":   approval.PermissionEditable,
 				"hide":  approval.PermissionEditable,
+				"plain": approval.PermissionEditable,
+			},
+		},
+		{
+			// What the start node keeps from the applicant stays kept after the
+			// submission; what they filled in turns read-only.
+			name: "ApplicantRunningReadsWhatTheStartNodeShows",
+			bundle: &instanceDetailBundle{
+				FormFields: permFields("edit", "req", "hide", "seen", "plain"),
+				FlowNodes:  []approval.FlowNode{permStartNode("edit", "req", "hide", "seen")},
+				Instance:   approval.Instance{ApplicantID: "u", Status: approval.InstanceApproved},
+			},
+			userID: "u",
+			want: map[string]approval.Permission{
+				"edit":  approval.PermissionVisible,
+				"req":   approval.PermissionVisible,
+				"hide":  approval.PermissionHidden,
+				"seen":  approval.PermissionVisible,
+				"plain": approval.PermissionVisible,
+			},
+		},
+		{
+			name: "ApplicantResubmittableWritesWhatTheStartNodeGrants",
+			bundle: &instanceDetailBundle{
+				FormFields: permFields("edit", "req", "hide", "seen", "plain"),
+				FlowNodes:  []approval.FlowNode{permStartNode("edit", "req", "hide", "seen")},
+				Instance:   approval.Instance{ApplicantID: "u", Status: approval.InstanceReturned},
+			},
+			userID: "u",
+			want: map[string]approval.Permission{
+				"edit":  approval.PermissionEditable,
+				"req":   approval.PermissionRequired,
+				"hide":  approval.PermissionHidden,
+				"seen":  approval.PermissionVisible,
 				"plain": approval.PermissionEditable,
 			},
 		},

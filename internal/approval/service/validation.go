@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -99,18 +100,32 @@ func (*ValidationService) ValidateOpinion(node *approval.FlowNode, opinion strin
 
 // ValidateFormData validates submitted form data against the version's parsed
 // form fields (nil = a flow without a form), a code-set select's value against
-// its dictionary included.
-func (s *ValidationService) ValidateFormData(ctx context.Context, fields []approval.FormFieldDefinition, formData map[string]any) error {
+// its dictionary included. permissions are the start node's, which decide what
+// the applicant answers for: a field they may not write is neither required of
+// them nor checked, since they could not correct it, and one marked required
+// must be filled even where the form leaves it optional. Nil — a business
+// flow, whose handler produced the data — holds every field to the form alone.
+func (s *ValidationService) ValidateFormData(
+	ctx context.Context,
+	fields []approval.FormFieldDefinition,
+	permissions map[string]approval.Permission,
+	formData map[string]any,
+) error {
 	// Size guard runs first — applies even to flows without a form so
 	// callers cannot bypass the cap by omitting the field list.
 	if err := validateFormDataSize(formData, s.formDataMaxBytes); err != nil {
 		return err
 	}
 
-	return s.validateFormValues(ctx, fields, formData)
+	return s.validateFormValues(ctx, fields, permissions, formData)
 }
 
-func (s *ValidationService) validateFormValues(ctx context.Context, fields []approval.FormFieldDefinition, formData map[string]any) error {
+func (s *ValidationService) validateFormValues(
+	ctx context.Context,
+	fields []approval.FormFieldDefinition,
+	permissions map[string]approval.Permission,
+	formData map[string]any,
+) error {
 	if len(fields) == 0 {
 		return nil
 	}
@@ -130,7 +145,14 @@ func (s *ValidationService) validateFormValues(ctx context.Context, fields []app
 		}
 	}
 
+	answered := make([]approval.FormFieldDefinition, 0, len(fields))
+
 	for _, field := range fields {
+		permission := cmp.Or(permissions[field.Key], approval.PermissionEditable)
+		if !permission.IsWritable() {
+			continue
+		}
+
 		value := formData[field.Key]
 		if !isEmptyFormValue(value) {
 			if err := validateFormField(field, value); err != nil {
@@ -138,12 +160,14 @@ func (s *ValidationService) validateFormValues(ctx context.Context, fields []app
 			}
 		}
 
-		if field.IsRequired && !meetsRequirement(field, value) {
+		if (field.IsRequired || permission == approval.PermissionRequired) && !meetsRequirement(field, value) {
 			return requirementError(field)
 		}
+
+		answered = append(answered, field)
 	}
 
-	return validateCodeSetValues(ctx, s.codeSets, fields, formData)
+	return validateCodeSetValues(ctx, s.codeSets, answered, formData)
 }
 
 // ValidateRequiredPermissionFields ensures every field the node marks
@@ -1204,12 +1228,7 @@ func FilterEditableFormData(formData map[string]any, permissions map[string]appr
 	filtered := make(map[string]any, len(formData))
 
 	for k, v := range formData {
-		perm, hasPerm := permissions[k]
-		if !hasPerm {
-			continue
-		}
-
-		if perm == approval.PermissionEditable || perm == approval.PermissionRequired {
+		if permissions[k].IsWritable() {
 			filtered[k] = v
 		}
 	}

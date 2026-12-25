@@ -570,3 +570,8 @@ const (
 func (p Permission) IsValid() bool {
 	return p == PermissionVisible || p == PermissionEditable || p == PermissionHidden || p == PermissionRequired
 }
+
+// IsWritable reports whether the permission lets its holder fill the field in.
+func (p Permission) IsWritable() bool {
+	return p == PermissionEditable || p == PermissionRequired
+}

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"cmp"
+
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/engine"
 )
@@ -64,8 +66,15 @@ func ResolveViewerFieldPermissions(
 	}
 
 	nodePerms := make(map[string]map[string]approval.Permission, len(nodes))
+
+	var startPerms map[string]approval.Permission
+
 	for i := range nodes {
 		nodePerms[nodes[i].ID] = nodes[i].FieldPermissions
+
+		if nodes[i].Kind == approval.NodeStart {
+			startPerms = nodes[i].FieldPermissions
+		}
 	}
 
 	// Seed every field at hidden — the identity for the max merge below and the
@@ -76,20 +85,15 @@ func ResolveViewerFieldPermissions(
 		result[k] = approval.PermissionHidden
 	}
 
-	// contributeNodeMap merges a node's FieldPermissions into every form field.
-	// An absent node-map key defaults to visible; node-map keys with no matching
-	// form field are ignored (the loop ranges over form fields only). When
-	// downgrade is set, editable / required are clamped to visible (read-only
-	// contexts cannot grant write); hidden stays hidden.
-	contributeNodeMap := func(nodeID string, downgrade bool) {
-		perms := nodePerms[nodeID]
+	// contribute merges a node's FieldPermissions into every form field, taking
+	// fallback for an absent key; node-map keys with no matching form field are
+	// ignored (the loop ranges over form fields only). When downgrade is set,
+	// editable / required are clamped to visible (read-only contexts cannot
+	// grant write); hidden stays hidden.
+	contribute := func(perms map[string]approval.Permission, fallback approval.Permission, downgrade bool) {
 		for _, k := range keys {
-			p := approval.PermissionVisible
-			if got, ok := perms[k]; ok {
-				p = got
-			}
-
-			if downgrade && permissionRank[p] > permissionRank[approval.PermissionVisible] {
+			p := cmp.Or(perms[k], fallback)
+			if downgrade && p.IsWritable() {
 				p = approval.PermissionVisible
 			}
 
@@ -97,10 +101,8 @@ func ResolveViewerFieldPermissions(
 		}
 	}
 
-	contributeUniform := func(p approval.Permission) {
-		for _, k := range keys {
-			result[k] = strongerPermission(result[k], p)
-		}
+	contributeNodeMap := func(nodeID string, downgrade bool) {
+		contribute(nodePerms[nodeID], approval.DefaultFieldPermission, downgrade)
 	}
 
 	// Task contexts: the viewer's own tasks. A pending task grants the node's
@@ -129,22 +131,18 @@ func ResolveViewerFieldPermissions(
 		}
 
 		if cc.NodeID == nil {
-			contributeUniform(approval.PermissionVisible)
+			contribute(nil, approval.PermissionVisible, true)
 		} else {
 			contributeNodeMap(*cc.NodeID, true)
 		}
 	}
 
-	// Applicant context: the start node carries no permission config by design,
-	// so the applicant sees the whole form — editable while the instance can be
-	// resubmitted (that path accepts the full form), visible otherwise.
+	// Applicant context: the start node's permissions, at full strength while
+	// the instance can be resubmitted — the path that takes the applicant's
+	// edits — and read-only otherwise.
 	if inst.ApplicantID == userID {
-		applicantPerm := approval.PermissionVisible
-		if engine.InstanceStateMachine.CanTransition(inst.Status, approval.InstanceRunning) {
-			applicantPerm = approval.PermissionEditable
-		}
-
-		contributeUniform(applicantPerm)
+		canResubmit := engine.InstanceStateMachine.CanTransition(inst.Status, approval.InstanceRunning)
+		contribute(startPerms, approval.DefaultStartFieldPermission, !canResubmit)
 	}
 
 	return result

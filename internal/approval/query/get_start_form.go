@@ -47,12 +47,17 @@ func (h *GetStartFormHandler) Handle(ctx context.Context, query GetStartFormQuer
 		return nil, approval.ErrFlowNotFound
 	}
 
-	start, err := h.validationSvc.LoadInitiableFlow(ctx, db, tenantID, query.FlowCode, query.Applicant, "id", "version", "form_schema", "business_kind")
+	start, err := h.validationSvc.LoadInitiableFlow(ctx, db, tenantID, query.FlowCode, query.Applicant, "id", "version", "form_schema", "form_fields", "business_kind")
 	if err != nil {
 		return nil, err
 	}
 
 	flow, version := start.Flow, start.Version
+
+	permissions, err := service.LoadStartFieldPermissions(ctx, db, version)
+	if err != nil {
+		return nil, err
+	}
 
 	return &my.StartForm{
 		FlowID:           flow.ID,
@@ -63,6 +68,7 @@ func (h *GetStartFormHandler) Handle(ctx context.Context, query GetStartFormQuer
 		VersionID:        version.ID,
 		Version:          version.Version,
 		FormSchema:       version.FormSchema,
+		FieldPermissions: permissions,
 		BusinessKind:     version.BusinessKind,
 		Applicant:        query.Applicant,
 		InitiationWindow: start.Window,
