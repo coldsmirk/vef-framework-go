@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/coldsmirk/vef-framework-go/approval"
 )
 
 // TestTruncateRunes pins the rune-aware truncation that keeps a rendered
@@ -63,5 +65,16 @@ func TestRenderInstanceTitleTruncation(t *testing.T) {
 		got, err := renderInstanceTitle("{{.formData.note}}", data)
 		require.NoError(t, err, "short template must not error")
 		assert.Equal(t, "Travel", got, "sub-limit rendered title must be preserved verbatim")
+	})
+
+	t.Run("UnfilledFieldLeavesNoTrace", func(t *testing.T) {
+		fields := []approval.FormFieldDefinition{{Key: "note"}, {Key: "amount"}, {Key: "file"}}
+		formData := map[string]any{"note": "Travel", "file": nil}
+		data := map[string]any{"formData": titleFormData(fields, formData)}
+
+		got, err := renderInstanceTitle("{{.formData.note}}[{{.formData.amount}}][{{.formData.file}}]", data)
+		require.NoError(t, err, "a template reading unfilled fields must not error")
+		assert.Equal(t, "Travel[][]", got, "an absent or null field must render as nothing")
+		assert.Equal(t, map[string]any{"note": "Travel", "file": nil}, formData, "the stored form data must stay as submitted")
 	})
 }

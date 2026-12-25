@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"text/template"
 	"unicode/utf8"
 
@@ -165,7 +166,7 @@ func (h *StartInstanceHandler) Handle(ctx context.Context, cmd StartInstanceCmd)
 			"flowName":      flow.Name,
 			"flowCode":      flow.Code,
 			"instanceNo":    instanceNo,
-			"formData":      cmd.FormData,
+			"formData":      titleFormData(version.FormFields, cmd.FormData),
 			"applicantId":   cmd.Applicant.ID,
 			"applicantName": cmd.Applicant.Name,
 			"flow": map[string]any{
@@ -299,6 +300,24 @@ func renderInstanceTitle(titleTemplate string, data map[string]any) (string, err
 	}
 
 	return truncateRunes(buf.String(), instanceTitleMaxRunes), nil
+}
+
+// titleFormData returns the form data a title template reads, with an empty
+// string for every field that holds no value, such as one its linkage hid. A
+// template prints a missing key or a nil as "<no value>".
+func titleFormData(fields []approval.FormFieldDefinition, formData map[string]any) map[string]any {
+	filled := maps.Clone(formData)
+	if filled == nil {
+		filled = make(map[string]any, len(fields))
+	}
+
+	for _, field := range fields {
+		if filled[field.Key] == nil {
+			filled[field.Key] = ""
+		}
+	}
+
+	return filled
 }
 
 // truncateRunes returns s limited to at most maxRunes runes, counting
