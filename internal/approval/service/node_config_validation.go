@@ -66,12 +66,13 @@ func (s *FlowDefinitionService) validateApprovalNodeData(nodeID string, data *ap
 		return fmt.Errorf("%w: %q in node %q", errInvalidApprovalMethod, data.ApprovalMethod, nodeID)
 	}
 
-	if data.PassRule != "" && !data.PassRule.IsValid() {
-		return fmt.Errorf("%w: %q in node %q", errInvalidPassRule, data.PassRule, nodeID)
-	}
-
-	if err := validatePassThreshold(nodeID, data); err != nil {
-		return err
+	// A sequential node runs no pass rule of its own (see ApplyTo), so what
+	// its data still holds from having been parallel is not judged either.
+	sequential := cmp.Or(data.ApprovalMethod, approval.DefaultApprovalMethod) == approval.ApprovalSequential
+	if !sequential {
+		if err := validatePassCondition(nodeID, data); err != nil {
+			return err
+		}
 	}
 
 	if data.SameApplicantAction != "" && !data.SameApplicantAction.IsValid() {
@@ -103,12 +104,21 @@ func (s *FlowDefinitionService) validateApprovalNodeData(nodeID string, data *ap
 	// A sequential node advances its queue one task at a time, so a
 	// "parallel" addition has nothing to join — reject the configuration at
 	// deploy instead of letting every add attempt fail at runtime.
-	if cmp.Or(data.ApprovalMethod, approval.DefaultApprovalMethod) == approval.ApprovalSequential &&
-		slices.Contains(data.AddAssigneeTypes, approval.AddAssigneeParallel) {
+	if sequential && slices.Contains(data.AddAssigneeTypes, approval.AddAssigneeParallel) {
 		return fmt.Errorf("%w: node %q", errSequentialParallelAdd, nodeID)
 	}
 
 	return nil
+}
+
+// validatePassCondition validates what a parallel node needs to pass: the pass
+// rule with its threshold.
+func validatePassCondition(nodeID string, data *approval.ApprovalNodeData) error {
+	if data.PassRule != "" && !data.PassRule.IsValid() {
+		return fmt.Errorf("%w: %q in node %q", errInvalidPassRule, data.PassRule, nodeID)
+	}
+
+	return validatePassThreshold(nodeID, data)
 }
 
 // validatePassThreshold requires an explicit, in-range threshold for a pass

@@ -54,6 +54,14 @@ func TestValidateNodeConfig(t *testing.T) {
 		})
 	})
 
+	t.Run("SequentialIgnoresPassCondition", func(t *testing.T) {
+		err := NewFlowDefinitionService().validateNodeConfig("n1", &approval.ApprovalNodeData{
+			ApprovalMethod: approval.ApprovalSequential,
+			PassRule:       approval.PassRatio,
+		})
+		assert.NoError(t, err, "What a sequential node keeps from having been parallel should not be judged")
+	})
+
 	t.Run("PassCount", func(t *testing.T) {
 		tests := []struct {
 			name    string

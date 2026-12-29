@@ -71,9 +71,10 @@ func (m ApprovalMethod) IsValid() bool {
 }
 
 // PassRule represents the strategy for deciding node completion from its
-// task decisions. It applies under both approval methods: parallel nodes
-// count simultaneous votes, and a sequential node still consults its rule
-// after each decision (handle nodes pair sequential with PassAny).
+// task decisions. A designer chooses it for a parallel approval node, which
+// counts simultaneous votes. A sequential approval node always runs PassAll,
+// everyone approving in turn, and a handle node PassAny, since anyone finishing
+// the work is enough.
 type PassRule string
 
 const (

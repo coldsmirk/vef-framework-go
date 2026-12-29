@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/decimal"
 )
 
 // newFreshNode returns a zero-value FlowNode with only its kind set,
@@ -49,7 +50,7 @@ func TestApprovalNodeDataApplyTo(t *testing.T) {
 		FallbackUserIDs:      []string{"u1"},
 		IsTransferAllowed:    new(true),
 		TimeoutHours:         48,
-		ApprovalMethod:       approval.ApprovalSequential,
+		ApprovalMethod:       approval.ApprovalParallel,
 		PassRule:             approval.PassAny,
 		IsRollbackAllowed:    new(true),
 		IsAddAssigneeAllowed: new(true),
@@ -64,12 +65,43 @@ func TestApprovalNodeDataApplyTo(t *testing.T) {
 	assert.Equal(t, []string{"u1"}, node.FallbackUserIDs, "ApplyTo should set FallbackUserIDs")
 	assert.True(t, node.IsTransferAllowed, "ApplyTo should set IsTransferAllowed")
 	assert.Equal(t, 48, node.TimeoutHours, "ApplyTo should set TimeoutHours")
-	assert.Equal(t, approval.ApprovalSequential, node.ApprovalMethod, "ApplyTo should keep an explicit ApprovalMethod")
+	assert.Equal(t, approval.ApprovalParallel, node.ApprovalMethod, "ApplyTo should keep an explicit ApprovalMethod")
 	assert.Equal(t, approval.PassAny, node.PassRule, "ApplyTo should keep an explicit PassRule")
 	assert.True(t, node.IsRollbackAllowed, "ApplyTo should set IsRollbackAllowed")
 	assert.True(t, node.IsAddAssigneeAllowed, "ApplyTo should set IsAddAssigneeAllowed")
 	assert.Equal(t, []approval.AddAssigneeType{approval.AddAssigneeBefore}, node.AddAssigneeTypes, "ApplyTo should set AddAssigneeTypes")
 	assert.Equal(t, approval.NodeApproval, data.Kind(), "Kind() should return NodeApproval")
+}
+
+// TestApprovalNodeDataPassCondition tests how ApplyTo resolves what a node
+// needs to pass.
+func TestApprovalNodeDataPassCondition(t *testing.T) {
+	configured := func(method approval.ApprovalMethod) *approval.ApprovalNodeData {
+		return &approval.ApprovalNodeData{
+			ApprovalMethod: method,
+			PassRule:       approval.PassFixedCount,
+			PassRatio:      decimal.NewFromInt(60),
+			PassCount:      2,
+		}
+	}
+
+	t.Run("ParallelKeepsRule", func(t *testing.T) {
+		data := configured(approval.ApprovalParallel)
+		node := newFreshNode(approval.NodeApproval)
+		data.ApplyTo(node)
+
+		assert.Equal(t, approval.PassFixedCount, node.PassRule, "A parallel node should keep its pass rule")
+		assert.Equal(t, 2, node.PassCount, "A parallel node should keep its threshold")
+	})
+
+	t.Run("SequentialRunsAllWhateverIsLeftOver", func(t *testing.T) {
+		node := newFreshNode(approval.NodeApproval)
+		configured(approval.ApprovalSequential).ApplyTo(node)
+
+		assert.Equal(t, approval.PassAll, node.PassRule, "Everyone approves in turn on a sequential node")
+		assert.True(t, node.PassRatio.IsZero(), "A leftover ratio should not reach a sequential node")
+		assert.Zero(t, node.PassCount, "A leftover count should not reach a sequential node")
+	})
 }
 
 func TestApprovalNodeDataApplyToDefaults(t *testing.T) {

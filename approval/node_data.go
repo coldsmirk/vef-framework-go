@@ -211,9 +211,7 @@ func (d *ApprovalNodeData) ApplyTo(node *FlowNode) {
 
 	node.EmptyAssigneeAction = cmp.Or(d.EmptyAssigneeAction, DefaultEmptyAssigneeAction)
 	node.ApprovalMethod = cmp.Or(d.ApprovalMethod, DefaultApprovalMethod)
-	node.PassRule = cmp.Or(d.PassRule, DefaultPassRule)
-	node.PassRatio = d.PassRatio
-	node.PassCount = d.PassCount
+	d.applyPassRule(node)
 	node.SameApplicantAction = cmp.Or(d.SameApplicantAction, DefaultSameApplicantAction)
 	node.ConsecutiveApproverAction = cmp.Or(d.ConsecutiveApproverAction, DefaultConsecutiveApproverAction)
 	node.RollbackType = cmp.Or(d.RollbackType, DefaultRollbackType)
@@ -224,6 +222,22 @@ func (d *ApprovalNodeData) ApplyTo(node *FlowNode) {
 	node.AddAssigneeTypes = d.AddAssigneeTypes
 	node.IsRemoveAssigneeAllowed = orTrue(d.IsRemoveAssigneeAllowed)
 	node.IsManualCCAllowed = orTrue(d.IsManualCCAllowed)
+}
+
+// applyPassRule resolves what the node needs to pass. The rule weighs
+// simultaneous votes, so it belongs to parallel approval: in a sequential queue
+// everyone approves in turn, and whatever the designer kept from the time the
+// node was parallel is not read.
+func (d *ApprovalNodeData) applyPassRule(node *FlowNode) {
+	if node.ApprovalMethod == ApprovalSequential {
+		node.PassRule = PassAll
+
+		return
+	}
+
+	node.PassRule = cmp.Or(d.PassRule, DefaultPassRule)
+	node.PassRatio = d.PassRatio
+	node.PassCount = d.PassCount
 }
 
 // --- HandleNodeData ---
