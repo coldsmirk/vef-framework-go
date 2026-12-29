@@ -32,13 +32,19 @@ func (p *ApprovalProcessor) Process(ctx context.Context, pc *ProcessContext) (*P
 		return nil, err
 	}
 
-	assignees, err := resolveNodeAssignees(ctx, pc)
+	assignees, groups, err := resolveNodeAssignees(ctx, pc)
 	if err != nil {
 		return nil, err
 	}
 
 	if len(assignees) == 0 {
 		return handleEmptyAssignee(ctx, pc, p.assigneeService)
+	}
+
+	// Checked before the same-applicant policy, which may pass the node on the
+	// applicant's seat alone, and again after it, since it may take a seat away.
+	if !quorumReachableBy(pc.Node, groups, assignees) {
+		return handleUnreachableQuorum(ctx, pc, p.assigneeService)
 	}
 
 	assignees, decided, err := p.applySameApplicantPolicy(ctx, pc, assignees)
@@ -48,6 +54,10 @@ func (p *ApprovalProcessor) Process(ctx context.Context, pc *ProcessContext) (*P
 
 	if decided != nil {
 		return decided, nil
+	}
+
+	if !quorumReachableBy(pc.Node, groups, assignees) {
+		return handleUnreachableQuorum(ctx, pc, p.assigneeService)
 	}
 
 	events, err := p.createApprovalTasks(ctx, pc, assignees)
@@ -110,7 +120,8 @@ func (*ApprovalProcessor) createApprovalTasks(ctx context.Context, pc *ProcessCo
 // that emptied the set and fell back to EmptyAssigneeAction). Auto-pass over a
 // mixed set is settled per task after creation — see entryAutoPassRule.
 func (p *ApprovalProcessor) applySameApplicantPolicy(ctx context.Context, pc *ProcessContext, assignees []approval.ResolvedAssignee) ([]approval.ResolvedAssignee, *ProcessResult, error) {
-	if !containsAssignee(assignees, pc.Instance.ApplicantID) {
+	applicantSeat := slices.IndexFunc(assignees, func(seat approval.ResolvedAssignee) bool { return seat.User.ID == pc.Instance.ApplicantID })
+	if applicantSeat < 0 {
 		return assignees, nil, nil
 	}
 
@@ -135,7 +146,7 @@ func (p *ApprovalProcessor) applySameApplicantPolicy(ctx context.Context, pc *Pr
 		return p.excludeApplicant(ctx, pc, assignees)
 
 	case approval.SameApplicantTransferSuperior:
-		superior, err := p.resolveSuperiorSeat(ctx, pc)
+		superior, err := p.resolveSuperiorSeat(ctx, pc, assignees[applicantSeat].RuleIDs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -150,13 +161,7 @@ func (p *ApprovalProcessor) applySameApplicantPolicy(ctx context.Context, pc *Pr
 		}
 
 		replaced := slices.Clone(assignees)
-		for i := range replaced {
-			if replaced[i].User.ID == pc.Instance.ApplicantID {
-				replaced[i] = actors[0]
-
-				break
-			}
-		}
+		replaced[applicantSeat] = actors[0]
 
 		return replaced, nil, nil
 
@@ -177,8 +182,10 @@ func (p *ApprovalProcessor) excludeApplicant(ctx context.Context, pc *ProcessCon
 }
 
 // resolveSuperiorSeat resolves the applicant's superior into a seat, with the
-// person snapshot taken through the canonical UserInfoResolver.
-func (p *ApprovalProcessor) resolveSuperiorSeat(ctx context.Context, pc *ProcessContext) (approval.ResolvedAssignee, error) {
+// person snapshot taken through the canonical UserInfoResolver. The superior
+// takes part under the rules of the applicant's seat, but for the groups they
+// belong to themselves.
+func (p *ApprovalProcessor) resolveSuperiorSeat(ctx context.Context, pc *ProcessContext, ruleIDs []string) (approval.ResolvedAssignee, error) {
 	superiorInfo, err := getSuperior(ctx, p.assigneeService, pc.Instance.ApplicantID)
 	if err != nil {
 		return approval.ResolvedAssignee{}, err
@@ -196,7 +203,12 @@ func (p *ApprovalProcessor) resolveSuperiorSeat(ctx context.Context, pc *Process
 	info := infos[superiorInfo.ID]
 	info.ID = superiorInfo.ID
 
-	return approval.ResolvedAssignee{User: info}, nil
+	groups, err := ResolveSeatGroups(ctx, pc.DB, pc.Registry.Groupings(), pc.NodeResolveContext(), ruleIDs, info)
+	if err != nil {
+		return approval.ResolvedAssignee{}, err
+	}
+
+	return approval.ResolvedAssignee{User: info, RuleIDs: ruleIDs, Groups: groups}, nil
 }
 
 // autoPassRule decides whether a just-created task may be cleared without its

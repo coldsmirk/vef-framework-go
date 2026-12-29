@@ -1,6 +1,9 @@
 package query
 
-import "github.com/coldsmirk/vef-framework-go/approval"
+import (
+	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/engine"
+)
 
 // buildInstanceTimeline projects the visit trail into the chronological,
 // node-by-node account of the path the instance actually took: one entry per
@@ -51,6 +54,7 @@ func buildInstanceTimeline(bundle *instanceDetailBundle) []approval.TimelineEntr
 				entry.PassCount = new(node.PassCount)
 			}
 
+			entry.GroupQuorum = engine.GroupQuorumProgress(node, idx.tasksByVisit[visit.ID], bundle.Groupings)
 			entry.Participants = buildParticipants(idx.tasksByVisit[visit.ID], idx.finisherLogs)
 
 		case approval.NodeHandle:

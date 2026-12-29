@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -425,16 +426,27 @@ func (h *ApplyHandoversHandler) moveTask(
 		item.Successor = &actor.User
 	}
 
-	duplicate, err := db.NewSelect().Model((*approval.Task)(nil)).Where(func(cb orm.ConditionBuilder) {
-		cb.Equals("visit_id", task.VisitID).Equals("assignee_id", actor.User.ID).NotEquals("id", task.ID).In("status", activeHandoverTasks)
-	}).ForUpdate().Exists(ctx)
+	held, err := findHeldSeat(ctx, db, task, actor.User.ID)
 	if err != nil {
 		return err
 	}
 
+	if held != nil {
+		mergeable, err := h.mergeSeat(ctx, db, node, held, task)
+		if err != nil {
+			return err
+		}
+
+		if !mergeable {
+			report.Unassigned = append(report.Unassigned, item)
+
+			return nil
+		}
+	}
+
 	logHandover(ctx, item, node.ID, move.change.Reason, batch.operator)
 
-	if duplicate {
+	if held != nil {
 		if err := h.nodes.RemoveTask(ctx, db, inst, node, task, &actor); err != nil {
 			return err
 		}
@@ -464,6 +476,56 @@ func (h *ApplyHandoversHandler) moveTask(
 	report.Transferred = append(report.Transferred, item)
 
 	return nil
+}
+
+// findHeldSeat returns the active seat userID already holds beside task in the
+// same visit, nil when they hold none.
+func findHeldSeat(ctx context.Context, db orm.DB, task *approval.Task, userID string) (*approval.Task, error) {
+	var held []approval.Task
+	if err := db.NewSelect().Model(&held).Where(func(cb orm.ConditionBuilder) {
+		cb.Equals("visit_id", task.VisitID).Equals("assignee_id", userID).NotEquals("id", task.ID).In("status", activeHandoverTasks)
+	}).Limit(1).ForUpdate().Scan(ctx); err != nil {
+		return nil, err
+	}
+
+	if len(held) == 0 {
+		return nil, nil
+	}
+
+	return &held[0], nil
+}
+
+// mergeSeat makes the seat the successor holds count for everything the retired
+// one stood for. It reports false, changing nothing, when the node's group
+// quorum needs more people than the two seats leave: one approval cannot stand
+// for two of a group, and retiring the seat would then reject the instance over
+// a change of staff.
+func (*ApplyHandoversHandler) mergeSeat(ctx context.Context, db orm.DB, node *approval.FlowNode, held, retired *approval.Task) (bool, error) {
+	engine.MergeSeat(held, retired)
+
+	err := service.EnsureGroupQuorumReachable(ctx, db, node, retired.VisitID, func(tasks []approval.Task) []approval.Task {
+		for i := range tasks {
+			switch tasks[i].ID {
+			case held.ID:
+				tasks[i].ApproverGroups = held.ApproverGroups
+			case retired.ID:
+				tasks[i].Status = approval.TaskRemoved
+			}
+		}
+
+		return tasks
+	})
+	if errors.Is(err, approval.ErrGroupQuorumUnreachable) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	_, err = db.NewUpdate().Model(held).Select("assignee_rule_ids", "approver_groups").WherePK().Exec(ctx)
+
+	return err == nil, err
 }
 
 func (h *ApplyHandoversHandler) moveReceipt(

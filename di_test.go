@@ -150,8 +150,23 @@ func (*HostInitiatorResolver) Permits(context.Context, *approval.InitiatorResolv
 	return false, nil
 }
 
+// HostGroupingResolver is shaped like an application's own grouping.
+type HostGroupingResolver struct{}
+
+func (*HostGroupingResolver) Describe() approval.KindDescriptor[approval.GroupingKind] {
+	return approval.KindDescriptor[approval.GroupingKind]{
+		Kind:      "specialty",
+		Label:     "Specialty",
+		Selection: approval.SelectionNone,
+	}
+}
+
+func (*HostGroupingResolver) Resolve(context.Context, *approval.GroupingContext) ([]approval.ApproverGroupMembers, error) {
+	return nil, nil
+}
+
 // TestProvideApprovalResolversReachTheirGroups pins the same property for the
-// three principal vocabularies. A resolver that misses its group is not an
+// open approval vocabularies. A resolver that misses its group is not an
 // error: the kind simply never becomes deployable and never appears in the
 // designer, which reads as "the framework ignores my extension".
 func TestProvideApprovalResolversReachTheirGroups(t *testing.T) {
@@ -161,6 +176,7 @@ func TestProvideApprovalResolversReachTheirGroups(t *testing.T) {
 		Assignees  []approval.AssigneeResolver  `group:"vef:approval:assignee_resolvers"`
 		CCs        []approval.CCResolver        `group:"vef:approval:cc_resolvers"`
 		Initiators []approval.InitiatorResolver `group:"vef:approval:initiator_resolvers"`
+		Groupings  []approval.GroupingResolver  `group:"vef:approval:grouping_resolvers"`
 	}
 
 	var collected collector
@@ -169,6 +185,7 @@ func TestProvideApprovalResolversReachTheirGroups(t *testing.T) {
 		ProvideApprovalAssigneeResolver(func() approval.AssigneeResolver { return new(HostAssigneeResolver) }),
 		ProvideApprovalCCResolver(func() approval.CCResolver { return new(HostCCResolver) }),
 		ProvideApprovalInitiatorResolver(func() approval.InitiatorResolver { return new(HostInitiatorResolver) }),
+		ProvideApprovalGroupingResolver(func() approval.GroupingResolver { return new(HostGroupingResolver) }),
 		fx.Invoke(func(c collector) { collected = c }),
 		fx.NopLogger,
 	)
@@ -186,6 +203,10 @@ func TestProvideApprovalResolversReachTheirGroups(t *testing.T) {
 	require.Len(t, collected.Initiators, 1, "A host initiator resolver must reach the group the composite assembles from")
 	require.Equal(t, approval.InitiatorKind("ward_supervisor"), collected.Initiators[0].Describe().Kind,
 		"The collected initiator resolver should be the one that was registered")
+
+	require.Len(t, collected.Groupings, 1, "A host grouping resolver must reach the group the composite assembles from")
+	require.Equal(t, approval.GroupingKind("specialty"), collected.Groupings[0].Describe().Kind,
+		"The collected grouping resolver should be the one that was registered")
 }
 
 // HostCodeMapKey addresses a host-stored code map by code set and direction.

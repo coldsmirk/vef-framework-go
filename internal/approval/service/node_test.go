@@ -85,7 +85,7 @@ func (s *NodeServiceTestSuite) SetupTest() {
 		strategy.NewRatioPassStrategy(),
 	}
 
-	registry := strategy.NewStrategyRegistry(passRules, nil, mustAssigneeComposite(), mustCCComposite(), nil)
+	registry := strategy.NewStrategyRegistry(passRules, nil, mustAssigneeComposite(), mustCCComposite(), nil, nil)
 	processors := []engine.NodeProcessor{
 		engine.NewStartProcessor(),
 		engine.NewEndProcessor(),

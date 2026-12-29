@@ -96,6 +96,7 @@ const (
 	ErrCodeLastAssigneeRemoval      = 40214
 	ErrCodeInvalidTransferTarget    = 40215
 	ErrCodeNoUsersSpecified         = 40216
+	ErrCodeGroupQuorumUnreachable   = 40217
 
 	ErrCodeNoAssignee            = 40301
 	ErrCodeAssigneeResolveFailed = 40302
@@ -271,7 +272,10 @@ var (
 	ErrInvalidRollbackTarget    = result.Err(i18n.T("approval_invalid_rollback_target"), result.WithCode(ErrCodeInvalidRollbackTarget))
 	ErrLastAssigneeRemoval      = result.Err(i18n.T("approval_last_assignee_removal"), result.WithCode(ErrCodeLastAssigneeRemoval))
 	ErrInvalidTransferTarget    = result.Err(i18n.T("approval_invalid_transfer_target"), result.WithCode(ErrCodeInvalidTransferTarget))
-	ErrNoUsersSpecified         = result.Err(i18n.T("approval_no_users_specified"), result.WithCode(ErrCodeNoUsersSpecified))
+	// ErrGroupQuorumUnreachable refuses a change of approvers after which the
+	// node's GroupQuorum could no longer be met.
+	ErrGroupQuorumUnreachable = result.Err(i18n.T("approval_group_quorum_unreachable"), result.WithCode(ErrCodeGroupQuorumUnreachable))
+	ErrNoUsersSpecified       = result.Err(i18n.T("approval_no_users_specified"), result.WithCode(ErrCodeNoUsersSpecified))
 
 	ErrNoAssignee            = result.Err(i18n.T("approval_no_assignee"), result.WithCode(ErrCodeNoAssignee))
 	ErrAssigneeResolveFailed = result.Err(i18n.T("approval_assignee_resolve_failed"), result.WithCode(ErrCodeAssigneeResolveFailed))

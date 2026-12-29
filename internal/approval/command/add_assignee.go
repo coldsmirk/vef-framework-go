@@ -136,6 +136,11 @@ func (h *AddAssigneeHandler) Handle(ctx context.Context, cmd AddAssigneeCmd) (cq
 	pendingDeadline := shared.ComputeTaskDeadline(node.TimeoutHours)
 	userInfos := shared.ResolveUserInfoMapSilent(ctx, h.userResolver, insertUsers)
 
+	groups, err := h.joinGroups(ctx, db, instance, node, task, shared.UserInfos(insertUsers, userInfos))
+	if err != nil {
+		return cqrs.Unit{}, err
+	}
+
 	// insertBase is the sort position of the first inserted task. Parallel
 	// nodes append after the node's max sort order — position is cosmetic
 	// there. Sequential nodes splice into the live queue relative to the
@@ -200,6 +205,8 @@ func (h *AddAssigneeHandler) Handle(ctx context.Context, cmd AddAssigneeCmd) (cq
 			SortOrder:              insertBase + i,
 			ParentTaskID:           new(task.ID),
 			AddAssigneeType:        &cmd.AddType,
+			AssigneeRuleIDs:        task.AssigneeRuleIDs,
+			ApproverGroups:         groups[i],
 		}
 		switch {
 		case cmd.AddType == approval.AddAssigneeAfter, sequential && i > 0:
@@ -241,4 +248,34 @@ func (h *AddAssigneeHandler) Handle(ctx context.Context, cmd AddAssigneeCmd) (cq
 	)
 
 	return cqrs.Unit{}, nil
+}
+
+// joinGroups returns the groups each added user counts for, index-aligned with
+// users. They join under the anchor's assignee rules. An addition can put the
+// node's group quorum out of reach too: under an all-groups quorum someone who
+// brings in a new group makes that group necessary.
+func (h *AddAssigneeHandler) joinGroups(
+	ctx context.Context,
+	db orm.DB,
+	instance *approval.Instance,
+	node *approval.FlowNode,
+	anchor *approval.Task,
+	users []approval.UserInfo,
+) ([][]approval.ApproverGroup, error) {
+	groups := make([][]approval.ApproverGroup, len(users))
+	joined := make([]approval.Task, len(users))
+
+	for i, user := range users {
+		resolved, err := h.taskSvc.SeatGroups(ctx, db, instance, node, anchor, user, h.userResolver)
+		if err != nil {
+			return nil, err
+		}
+
+		groups[i] = resolved
+		joined[i] = approval.Task{Status: approval.TaskWaiting, AssigneeRuleIDs: anchor.AssigneeRuleIDs, ApproverGroups: resolved}
+	}
+
+	return groups, service.EnsureGroupQuorumReachable(ctx, db, node, anchor.VisitID, func(tasks []approval.Task) []approval.Task {
+		return append(tasks, joined...)
+	})
 }

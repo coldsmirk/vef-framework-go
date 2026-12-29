@@ -161,6 +161,7 @@ type FlowNode struct {
 	PassRule                  PassRule                  `json:"passRule" bun:"pass_rule"`
 	PassRatio                 decimal.Decimal           `json:"passRatio" bun:"pass_ratio,type:numeric(5,2)"`
 	PassCount                 int                       `json:"passCount" bun:"pass_count"`
+	GroupQuorum               *GroupQuorum              `json:"groupQuorum,omitempty" bun:"group_quorum,type:jsonb,nullzero"`
 	EmptyAssigneeAction       EmptyAssigneeAction       `json:"emptyAssigneeAction" bun:"empty_assignee_action"`
 	FallbackUserIDs           []string                  `json:"fallbackUserIds" bun:"fallback_user_ids,type:jsonb"`
 	AdminUserIDs              []string                  `json:"adminUserIds" bun:"admin_user_ids,type:jsonb"`
@@ -352,6 +353,14 @@ type Task struct {
 	PredecessorDepartmentID   *string          `json:"predecessorDepartmentId" bun:"predecessor_department_id,nullzero"`
 	PredecessorDepartmentName *string          `json:"predecessorDepartmentName" bun:"predecessor_department_name,nullzero"`
 	HandoverReason            *string          `json:"handoverReason,omitempty" bun:"handover_reason,nullzero"`
+	// AssigneeRuleIDs are the node's assignee rules the task takes part under.
+	// Someone who takes over or joins a seat inherits them. Empty on the tasks
+	// of the people an EmptyAssigneeAction called in, who decide in place of
+	// the configured approvers.
+	AssigneeRuleIDs []string `json:"assigneeRuleIds,omitempty" bun:"assignee_rule_ids,type:jsonb,nullzero"`
+	// ApproverGroups are the groups the task's approval counts for under the
+	// node's GroupQuorum, recorded when the task is created.
+	ApproverGroups []ApproverGroup `json:"approverGroups,omitempty" bun:"approver_groups,type:jsonb,nullzero"`
 }
 
 // Assignee returns the task assignee as a person snapshot.

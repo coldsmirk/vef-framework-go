@@ -17,14 +17,15 @@ var Module = fx.Module(
 
 	fx.Provide(
 		// Deploy validation accepts exactly the boot-registered vocabularies
-		// — aggregate kinds from vef.ProvideApprovalAggregator, assignee and
-		// CC kinds from the composite resolvers — so a host extension becomes
+		// — aggregate kinds from vef.ProvideApprovalAggregator, assignee, CC
+		// and grouping kinds from the composite resolvers — so a host extension becomes
 		// deployable automatically, with no second list to update.
 		fx.Annotate(
 			func(
 				aggregators []approval.Aggregator,
 				assignees *strategy.CompositeAssigneeResolver,
 				ccs *strategy.CompositeCCResolver,
+				groupings *strategy.CompositeGroupingResolver,
 			) *FlowDefinitionService {
 				kinds := make([]approval.AggregateKind, 0, len(aggregators))
 				for _, aggregator := range aggregators {
@@ -35,6 +36,7 @@ var Module = fx.Module(
 					WithAggregateKinds(kinds...),
 					WithAssigneeKinds(assignees.Descriptors()...),
 					WithCCKinds(ccs.Descriptors()...),
+					WithGroupingKinds(groupings.Descriptors()...),
 				)
 			},
 			fx.ParamTags(`group:"vef:approval:aggregators"`),
@@ -45,8 +47,18 @@ var Module = fx.Module(
 		// framework rebuild. The host's data-dictionary loader is optional: a
 		// host with none accepts any value for a code-set select field.
 		fx.Annotate(
-			func(cfg *config.ApprovalConfig, codeSets mold.CodeSetLoader, biz *business.Registry) *TaskService {
-				return NewTaskService(WithBusinessRegistry(biz), WithFormDataMaxBytes(cfg.EffectiveFormDataMaxBytes()), WithCodeSetLoader(codeSets))
+			func(
+				cfg *config.ApprovalConfig,
+				codeSets mold.CodeSetLoader,
+				biz *business.Registry,
+				groupings *strategy.CompositeGroupingResolver,
+			) *TaskService {
+				return NewTaskService(
+					WithBusinessRegistry(biz),
+					WithFormDataMaxBytes(cfg.EffectiveFormDataMaxBytes()),
+					WithCodeSetLoader(codeSets),
+					WithGroupings(groupings),
+				)
 			},
 			fx.ParamTags(``, `optional:"true"`),
 		),

@@ -340,7 +340,7 @@ func (s *ApproveTaskTestSuite) TestBusinessViews() {
 		return vc.Viewer.ID, nil
 	}})
 	globals := service.NewFormGlobalsService(nil)
-	my := query.NewGetMyInstanceDetailHandler(s.db, reg, globals, nil)
+	my := query.NewGetMyInstanceDetailHandler(s.db, reg, globals, nil, nil)
 	viewer := task.Assignee()
 	req := query.GetMyInstanceDetailQuery{InstanceID: inst.ID, Viewer: viewer}
 	detail, err := my.Handle(s.ctx, req)
@@ -360,7 +360,7 @@ func (s *ApproveTaskTestSuite) TestBusinessViews() {
 	_, err = my.Handle(s.ctx, req)
 	s.ErrorIs(err, approval.ErrAccessDenied, "An outsider cannot request the host view")
 	s.Nil(seen, "Deny access before running host code")
-	admin := query.NewGetAdminInstanceDetailHandler(s.db, globals, reg)
+	admin := query.NewGetAdminInstanceDetailHandler(s.db, globals, reg, nil)
 	full, err := admin.Handle(s.ctx, query.GetAdminInstanceDetailQuery{InstanceID: inst.ID, Viewer: approval.UserInfo{ID: "admin"}, Caller: approval.SystemCaller})
 	s.Require().NoError(err, "An authorized administrator may read the full business view")
 	s.Equal("admin", full.BusinessView, "The host receives the administrative viewer")

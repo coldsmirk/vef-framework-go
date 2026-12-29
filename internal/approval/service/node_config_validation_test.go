@@ -54,10 +54,41 @@ func TestValidateNodeConfig(t *testing.T) {
 		})
 	})
 
+	t.Run("GroupQuorum", func(t *testing.T) {
+		const host approval.GroupingKind = "specialty"
+
+		svc := NewFlowDefinitionService(WithGroupingKinds(
+			approval.KindDescriptor[approval.GroupingKind]{Kind: approval.GroupingDepartment, Label: "Department", Selection: approval.SelectionNone},
+			approval.KindDescriptor[approval.GroupingKind]{Kind: host, Label: "Specialty", Selection: approval.SelectionNone},
+		))
+
+		tests := []struct {
+			name    string
+			quorum  approval.GroupQuorum
+			wantErr error
+		}{
+			{"AcceptsFixedCount", approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleFixedCount, GroupCount: 2}, nil},
+			{"AcceptsAllWithoutCount", approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleAll}, nil},
+			{"AcceptsHostGrouping", approval.GroupQuorum{GroupBy: host, GroupRule: approval.GroupRuleAll, MinPerGroup: 2}, nil},
+			{"RejectsUnregisteredGrouping", approval.GroupQuorum{GroupBy: approval.GroupingAssigneeRule, GroupRule: approval.GroupRuleAll}, errInvalidGroupingKind},
+			{"RejectsUnknownRule", approval.GroupQuorum{GroupBy: approval.GroupingDepartment}, errInvalidGroupRule},
+			{"RejectsMissingCount", approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleFixedCount}, errGroupCountOutOfRange},
+			{"RejectsNegativePerGroup", approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleAll, MinPerGroup: -1}, errMinPerGroupOutOfRange},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				err := svc.validateNodeConfig("n1", &approval.ApprovalNodeData{GroupQuorum: &tt.quorum})
+				assert.ErrorIs(t, err, tt.wantErr, "The quorum should validate as expected")
+			})
+		}
+	})
+
 	t.Run("SequentialIgnoresPassCondition", func(t *testing.T) {
 		err := NewFlowDefinitionService().validateNodeConfig("n1", &approval.ApprovalNodeData{
 			ApprovalMethod: approval.ApprovalSequential,
 			PassRule:       approval.PassRatio,
+			GroupQuorum:    &approval.GroupQuorum{GroupBy: "retired"},
 		})
 		assert.NoError(t, err, "What a sequential node keeps from having been parallel should not be judged")
 	})

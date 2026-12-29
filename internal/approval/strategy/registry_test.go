@@ -23,12 +23,16 @@ func newBuiltinRegistry(t *testing.T) *StrategyRegistry {
 	initiators, err := NewCompositeInitiatorResolver(BuiltinInitiatorResolvers(nil), nil)
 	require.NoError(t, err, "Should build built-in initiator resolvers")
 
+	groupings, err := NewCompositeGroupingResolver(BuiltinGroupingResolvers(assignees), nil)
+	require.NoError(t, err, "Should build built-in grouping resolvers")
+
 	return NewStrategyRegistry(
 		[]approval.PassRuleStrategy{NewAllPassStrategy(), NewAnyPassStrategy(), NewRatioPassStrategy(), NewFixedCountPassStrategy()},
 		[]approval.ConditionEvaluator{NewFieldConditionEvaluator(), NewExpressionConditionEvaluator(nil)},
 		assignees,
 		ccs,
 		initiators,
+		groupings,
 	)
 }
 
@@ -42,10 +46,11 @@ func TestNewStrategyRegistry(t *testing.T) {
 		assert.Len(t, r.Assignees().Descriptors(), len(expectedAssigneeKinds), "Should register every built-in assignee kind")
 		assert.Len(t, r.CCs().Descriptors(), len(expectedCCKinds), "Should register every built-in CC kind")
 		assert.Len(t, r.Initiators().Descriptors(), len(expectedInitiatorKinds), "Should register every built-in initiator kind")
+		assert.Len(t, r.Groupings().Descriptors(), len(expectedGroupingKinds), "Should register every built-in grouping kind")
 	})
 
 	t.Run("NilSlices", func(t *testing.T) {
-		r := NewStrategyRegistry(nil, nil, nil, nil, nil)
+		r := NewStrategyRegistry(nil, nil, nil, nil, nil, nil)
 
 		assert.Empty(t, r.passRules, "Should have no pass rules for nil input")
 		assert.Empty(t, r.conditions, "Should have no conditions for nil input")
@@ -93,11 +98,19 @@ func TestValidateBuiltins(t *testing.T) {
 		require.ErrorIs(t, r.ValidateBuiltins(), errBuiltinInitiatorMissing, "Should report the missing initiator kind")
 	})
 
+	t.Run("MissingGroupingKind", func(t *testing.T) {
+		r := newBuiltinRegistry(t)
+		delete(r.groupings.resolvers, approval.GroupingDepartment)
+
+		require.ErrorIs(t, r.ValidateBuiltins(), errBuiltinGroupingMissing, "Should report the missing grouping kind")
+	})
+
 	t.Run("NilComposites", func(t *testing.T) {
 		r := NewStrategyRegistry(
 			[]approval.PassRuleStrategy{NewAllPassStrategy(), NewAnyPassStrategy(), NewRatioPassStrategy(), NewFixedCountPassStrategy()},
 			[]approval.ConditionEvaluator{NewFieldConditionEvaluator(), NewExpressionConditionEvaluator(nil)},
 			nil, nil, nil,
+			nil,
 		)
 
 		require.ErrorIs(t, r.ValidateBuiltins(), errNilResolver, "A registry without resolvers should not validate")
@@ -109,6 +122,7 @@ func TestGetPassRuleStrategy(t *testing.T) {
 	r := NewStrategyRegistry(
 		[]approval.PassRuleStrategy{NewAllPassStrategy()},
 		nil, nil, nil, nil,
+		nil,
 	)
 
 	t.Run("Found", func(t *testing.T) {
@@ -129,6 +143,7 @@ func TestGetConditionEvaluator(t *testing.T) {
 		nil,
 		[]approval.ConditionEvaluator{NewFieldConditionEvaluator()},
 		nil, nil, nil,
+		nil,
 	)
 
 	t.Run("Found", func(t *testing.T) {

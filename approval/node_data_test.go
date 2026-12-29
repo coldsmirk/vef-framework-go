@@ -82,16 +82,21 @@ func TestApprovalNodeDataPassCondition(t *testing.T) {
 			PassRule:       approval.PassFixedCount,
 			PassRatio:      decimal.NewFromInt(60),
 			PassCount:      2,
+			GroupQuorum:    &approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleFixedCount, GroupCount: 2},
 		}
 	}
 
-	t.Run("ParallelKeepsRule", func(t *testing.T) {
+	t.Run("ParallelKeepsRuleAndQuorum", func(t *testing.T) {
 		data := configured(approval.ApprovalParallel)
 		node := newFreshNode(approval.NodeApproval)
 		data.ApplyTo(node)
 
 		assert.Equal(t, approval.PassFixedCount, node.PassRule, "A parallel node should keep its pass rule")
 		assert.Equal(t, 2, node.PassCount, "A parallel node should keep its threshold")
+		assert.Equal(t,
+			&approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleFixedCount, GroupCount: 2, MinPerGroup: 1},
+			node.GroupQuorum, "One approval should represent a group unless the design says otherwise")
+		assert.Zero(t, data.GroupQuorum.MinPerGroup, "ApplyTo should leave the node data as the designer wrote it")
 	})
 
 	t.Run("SequentialRunsAllWhateverIsLeftOver", func(t *testing.T) {
@@ -101,6 +106,7 @@ func TestApprovalNodeDataPassCondition(t *testing.T) {
 		assert.Equal(t, approval.PassAll, node.PassRule, "Everyone approves in turn on a sequential node")
 		assert.True(t, node.PassRatio.IsZero(), "A leftover ratio should not reach a sequential node")
 		assert.Zero(t, node.PassCount, "A leftover count should not reach a sequential node")
+		assert.Nil(t, node.GroupQuorum, "A leftover quorum should not reach a sequential node")
 	})
 }
 

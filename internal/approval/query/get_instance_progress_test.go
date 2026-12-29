@@ -69,7 +69,7 @@ func (s *GetInstanceProgressTestSuite) SetupSuite() {
 	kinds, err := business.NewRegistry([]approval.BusinessHandler{s.kind, new(ClosedKindHandler)}, func(approval.BusinessKindDescriptor) error { return nil })
 	s.Require().NoError(err, "Should register the kinds")
 
-	s.handler = query.NewGetInstanceProgressHandler(s.db, kinds)
+	s.handler = query.NewGetInstanceProgressHandler(s.db, kinds, nil)
 	s.fixture = setupQueryFixture(s.T(), s.ctx, s.db, "progress-flow", 1)
 }
 

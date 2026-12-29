@@ -77,15 +77,27 @@ func (h *ReassignTaskHandler) Handle(ctx context.Context, cmd ReassignTaskCmd) (
 	oldAssignee := task.Assignee()
 	newAssignee := shared.ResolveUserInfo(ctx, h.userResolver, newAssigneeID)
 
+	groups, err := h.taskSvc.SeatGroups(ctx, db, instance, node, task, newAssignee, h.userResolver)
+	if err != nil {
+		return cqrs.Unit{}, err
+	}
+
+	if err := service.EnsureGroupQuorumReachable(ctx, db, node, task.VisitID, service.ReplaceSeat(task.ID, groups)); err != nil {
+		return cqrs.Unit{}, err
+	}
+
+	// The task stays Pending throughout — only its owner changed, and with them
+	// the groups its approval counts for.
+	task.AssigneeID = newAssignee.ID
+	task.AssigneeName = newAssignee.Name
+	task.AssigneeDepartmentID = newAssignee.DepartmentID
+	task.AssigneeDepartmentName = newAssignee.DepartmentName
+	task.ApproverGroups = groups
+
 	if _, err := db.NewUpdate().
-		Model((*approval.Task)(nil)).
-		Set("assignee_id", newAssignee.ID).
-		Set("assignee_name", newAssignee.Name).
-		Set("assignee_department_id", newAssignee.DepartmentID).
-		Set("assignee_department_name", newAssignee.DepartmentName).
-		Where(func(cb orm.ConditionBuilder) {
-			cb.PKEquals(task.ID)
-		}).
+		Model(task).
+		Select("assignee_id", "assignee_name", "assignee_department_id", "assignee_department_name", "approver_groups").
+		WherePK().
 		Exec(ctx); err != nil {
 		return cqrs.Unit{}, fmt.Errorf("update task assignee: %w", err)
 	}
@@ -107,15 +119,6 @@ func (h *ReassignTaskHandler) Handle(ctx context.Context, cmd ReassignTaskCmd) (
 	}
 
 	behavior.ActionLogCollectorFromContext(ctx).Add(actionLog)
-
-	// The task stays Pending throughout — only its owner changed — so reflect
-	// the new owner before announcing the activation that tells them it is
-	// theirs. TaskReassignedEvent takes both parties explicitly and is
-	// unaffected.
-	task.AssigneeID = newAssignee.ID
-	task.AssigneeName = newAssignee.Name
-	task.AssigneeDepartmentID = newAssignee.DepartmentID
-	task.AssigneeDepartmentName = newAssignee.DepartmentName
 
 	behavior.EventCollectorFromContext(ctx).Add(
 		approval.NewTaskReassignedEvent(instance, task, node, oldAssignee, newAssignee, cmd.Reason),

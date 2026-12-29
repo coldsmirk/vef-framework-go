@@ -35,6 +35,9 @@ type FlowDefinitionService struct {
 	// kind is validated like a built-in without a line of framework code.
 	assigneeKinds map[approval.AssigneeKind]approval.SelectionMode
 	ccKinds       map[approval.CCKind]approval.SelectionMode
+	// groupingKinds is the same contract for the groupings a group quorum may
+	// divide approvers by, none of which takes designer input.
+	groupingKinds map[approval.GroupingKind]approval.SelectionMode
 }
 
 // FlowDefinitionOption configures a FlowDefinitionService.
@@ -63,6 +66,13 @@ func WithCCKinds(descriptors ...approval.KindDescriptor[approval.CCKind]) FlowDe
 	}
 }
 
+// WithGroupingKinds sets the grouping kinds deploy validation accepts.
+func WithGroupingKinds(descriptors ...approval.KindDescriptor[approval.GroupingKind]) FlowDefinitionOption {
+	return func(s *FlowDefinitionService) {
+		s.groupingKinds = shared.SelectionIndex(descriptors)
+	}
+}
+
 // NewFlowDefinitionService creates a new FlowDefinitionService. Every kind
 // vocabulary defaults to the framework built-ins, so a test constructs the
 // service with no arguments; the production module passes the full
@@ -72,6 +82,7 @@ func NewFlowDefinitionService(opts ...FlowDefinitionOption) *FlowDefinitionServi
 		aggregateKinds: collections.NewHashSetFrom(approval.AggregateSum, approval.AggregateCount, approval.AggregateAvg),
 		assigneeKinds:  shared.SelectionIndex(strategy.BuiltinAssigneeKinds()),
 		ccKinds:        shared.SelectionIndex(strategy.BuiltinCCKinds()),
+		groupingKinds:  shared.SelectionIndex(strategy.BuiltinGroupingKinds()),
 	}
 
 	for _, opt := range opts {

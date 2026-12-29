@@ -50,6 +50,10 @@ var obsoleteTables = []string{
 	"apv_flow_form_field",
 }
 
+// jsonColumn spells a JSON document column on the dialects that have a type
+// for one; the others keep it as text.
+var jsonColumn = map[config.DBKind]string{config.Postgres: "JSONB", config.MySQL: "JSON"}
+
 // addedColumns are the approval columns introduced after their table first
 // shipped: Migrate adds them to an existing table and Verify requires them.
 var addedColumns = []sqlmigration.AddedColumn{
@@ -59,20 +63,17 @@ var addedColumns = []sqlmigration.AddedColumn{
 	{Table: "apv_flow_version", Name: "business_kind", Definition: "VARCHAR(64)", Comment: "Business Kind"},
 	{Table: "apv_instance", Name: "business_kind", Definition: "VARCHAR(64)", Comment: "Business Kind"},
 	{Table: "apv_flow_node", Name: "pass_count", Definition: "INTEGER NOT NULL DEFAULT 0", Comment: "Pass Count"},
-	{Table: "apv_flow", Name: "initiation_window", Definition: "TEXT", DialectDefinitions: map[config.DBKind]string{config.Postgres: "JSONB", config.MySQL: "JSON"}, Comment: "Initiation Window"},
+	{Table: "apv_flow", Name: "initiation_window", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Initiation Window"},
 	{Table: "apv_flow", Name: "is_shared", Definition: "BOOLEAN NOT NULL DEFAULT false", Comment: "Shared"},
 	{Table: "apv_task", Name: "predecessor_id", Definition: "VARCHAR(32)", Comment: "Predecessor"},
 	{Table: "apv_task", Name: "predecessor_name", Definition: "VARCHAR(128)", Comment: "Predecessor Name"},
 	{Table: "apv_task", Name: "predecessor_department_id", Definition: "VARCHAR(32)", Comment: "Predecessor Dept"},
 	{Table: "apv_task", Name: "predecessor_department_name", Definition: "VARCHAR(128)", Comment: "Predecessor Dept Name"},
 	{Table: "apv_task", Name: "handover_reason", Definition: "VARCHAR(64)", Comment: "Handover Reason"},
-	{
-		Table:              "apv_flow_version",
-		Name:               "form_migration",
-		Definition:         "TEXT",
-		DialectDefinitions: map[config.DBKind]string{config.Postgres: "JSONB", config.MySQL: "JSON"},
-		Comment:            "Form Migration",
-	},
+	{Table: "apv_flow_version", Name: "form_migration", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Form Migration"},
+	{Table: "apv_flow_node", Name: "group_quorum", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Group Quorum"},
+	{Table: "apv_task", Name: "assignee_rule_ids", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Assignee Rules"},
+	{Table: "apv_task", Name: "approver_groups", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Approver Groups"},
 	{Table: "apv_form_storage", Name: "layout_revision", Definition: "INTEGER NOT NULL DEFAULT 1", Comment: "Layout Revision"},
 }
 

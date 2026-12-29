@@ -406,7 +406,9 @@ func (s *Scanner) transferToAdmin(ctx context.Context, tx orm.DB, task *approval
 		// Each replacement inherits the timed-out task's parent link, sort
 		// order, and visit binding, so auto-transferring a "before"
 		// add-assignee child still reactivates its suspended parent once an
-		// admin acts (mirrors the user-initiated transfer path).
+		// admin acts (mirrors the user-initiated transfer path). Unlike there
+		// it also keeps the groups the seat counts for: nobody chose the admin
+		// for their own, they answer for the approver who did not act.
 		newTask := &approval.Task{
 			TenantID:        task.TenantID,
 			InstanceID:      task.InstanceID,
@@ -417,6 +419,8 @@ func (s *Scanner) transferToAdmin(ctx context.Context, tx orm.DB, task *approval
 			Deadline:        pendingDeadline,
 			ParentTaskID:    task.ParentTaskID,
 			AddAssigneeType: task.AddAssigneeType,
+			AssigneeRuleIDs: task.AssigneeRuleIDs,
+			ApproverGroups:  task.ApproverGroups,
 		}
 		engine.AssignTask(newTask, actor)
 

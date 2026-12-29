@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_node (
     is_read_confirm_required BOOLEAN NOT NULL DEFAULT false,
     branches JSONB,
     pass_count INTEGER NOT NULL DEFAULT 0,
+    group_quorum JSONB,
     CONSTRAINT uk_apv_flow_node__flow_version_id_key UNIQUE (flow_version_id, key),
     CONSTRAINT fk_apv_flow_node__flow_version_id FOREIGN KEY (flow_version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -232,6 +233,7 @@ COMMENT ON COLUMN apv_flow_node.approval_method IS 'Method';
 COMMENT ON COLUMN apv_flow_node.pass_rule IS 'Pass Rule';
 COMMENT ON COLUMN apv_flow_node.pass_ratio IS 'Pass Ratio';
 COMMENT ON COLUMN apv_flow_node.pass_count IS 'Pass Count';
+COMMENT ON COLUMN apv_flow_node.group_quorum IS 'Group Quorum';
 COMMENT ON COLUMN apv_flow_node.empty_assignee_action IS 'Empty Action';
 COMMENT ON COLUMN apv_flow_node.fallback_user_ids IS 'Fallbacks';
 COMMENT ON COLUMN apv_flow_node.admin_user_ids IS 'Admins';
@@ -518,6 +520,8 @@ CREATE TABLE IF NOT EXISTS apv_task (
     predecessor_department_id VARCHAR(32),
     predecessor_department_name VARCHAR(128),
     handover_reason VARCHAR(64),
+    assignee_rule_ids JSONB,
+    approver_groups JSONB,
     sort_order INTEGER NOT NULL DEFAULT 0,
     -- Task status
     status VARCHAR(16) NOT NULL DEFAULT 'pending',
@@ -561,6 +565,8 @@ COMMENT ON COLUMN apv_task.predecessor_name IS 'Predecessor Name';
 COMMENT ON COLUMN apv_task.predecessor_department_id IS 'Predecessor Dept';
 COMMENT ON COLUMN apv_task.predecessor_department_name IS 'Predecessor Dept Name';
 COMMENT ON COLUMN apv_task.handover_reason IS 'Handover Reason';
+COMMENT ON COLUMN apv_task.assignee_rule_ids IS 'Assignee Rules';
+COMMENT ON COLUMN apv_task.approver_groups IS 'Approver Groups';
 COMMENT ON COLUMN apv_task.sort_order IS 'Sort';
 COMMENT ON COLUMN apv_task.status IS 'Status';
 COMMENT ON COLUMN apv_task.read_at IS 'Read';

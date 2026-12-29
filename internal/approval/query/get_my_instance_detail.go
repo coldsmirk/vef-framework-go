@@ -12,6 +12,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/approval/engine"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/service"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
@@ -31,17 +32,24 @@ type GetMyInstanceDetailHandler struct {
 	registry    *business.Registry
 	formGlobals *service.FormGlobalsService
 	validation  *service.ValidationService
+	groupings   *strategy.CompositeGroupingResolver
 }
 
 // NewGetMyInstanceDetailHandler creates a new GetMyInstanceDetailHandler.
-func NewGetMyInstanceDetailHandler(db orm.DB, registry *business.Registry, formGlobals *service.FormGlobalsService, validation *service.ValidationService) *GetMyInstanceDetailHandler {
-	return &GetMyInstanceDetailHandler{db: db, registry: registry, formGlobals: formGlobals, validation: validation}
+func NewGetMyInstanceDetailHandler(
+	db orm.DB,
+	registry *business.Registry,
+	formGlobals *service.FormGlobalsService,
+	validation *service.ValidationService,
+	groupings *strategy.CompositeGroupingResolver,
+) *GetMyInstanceDetailHandler {
+	return &GetMyInstanceDetailHandler{db: db, registry: registry, formGlobals: formGlobals, validation: validation, groupings: groupings}
 }
 
 func (h *GetMyInstanceDetailHandler) Handle(ctx context.Context, query GetMyInstanceDetailQuery) (*my.InstanceDetail, error) {
 	db := contextx.DB(ctx, h.db)
 
-	bundle, err := loadInstanceDetailBundle(ctx, db, query.InstanceID)
+	bundle, err := loadInstanceDetailBundle(ctx, db, query.InstanceID, h.groupings)
 	if err != nil {
 		return nil, err
 	}

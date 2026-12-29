@@ -25,6 +25,9 @@ const (
 	autoPassReasonConsecutiveApprover = "审批人在上一节点已通过，自动通过"
 	excludeReasonSameApplicant        = "审批人与发起人相同，按节点配置回避"
 	cancelReasonEntryNodePassed       = "节点已通过，剩余任务无需处理"
+	autoPassReasonQuorum              = "审批人无法满足同意人员的来源要求，按节点配置自动通过"
+	autoRejectReasonQuorum            = "审批人无法满足同意人员的来源要求，按节点配置自动拒绝"
+	transferReasonQuorum              = "审批人无法满足同意人员的来源要求，按节点配置转交处理"
 )
 
 // AutoPassReasonSameApplicant is exported (unlike its siblings above) because
@@ -107,21 +110,74 @@ func saveFormSnapshot(ctx context.Context, pc *ProcessContext) error {
 }
 
 // resolveNodeAssignees maps configured seats through the shared actor pipeline.
-func resolveNodeAssignees(ctx context.Context, pc *ProcessContext) ([]approval.ResolvedAssignee, error) {
-	assignees, err := resolveAssignees(ctx, pc)
+// On a node with a group quorum the seats are grouped before the pipeline, so
+// each counts for its original assignee's groups whoever ends up in it; the
+// groups the rules named are returned beside the seats.
+func resolveNodeAssignees(ctx context.Context, pc *ProcessContext) ([]approval.ResolvedAssignee, []approval.ApproverGroup, error) {
+	rules, err := loadAssigneeRules(ctx, pc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return pc.actors().Actors(ctx, pc.DB, assignees, pc.UserResolver)
+	base := pc.NodeResolveContext()
+
+	seats, err := pc.Registry.Assignees().ResolveAll(ctx, rules, base)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := completeDepartments(ctx, pc.UserResolver, seats); err != nil {
+		return nil, nil, err
+	}
+
+	var groups []approval.ApproverGroup
+
+	if pc.Node.GroupQuorum != nil {
+		groups, err = groupSeats(ctx, pc.Registry.Groupings(), base, rules, seats)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	actors, err := pc.actors().Actors(ctx, pc.DB, seats, pc.UserResolver)
+
+	return actors, groups, err
 }
 
-// resolveAssignees loads the node's assignee configs and resolves them to concrete users.
-func resolveAssignees(ctx context.Context, pc *ProcessContext) ([]approval.ResolvedAssignee, error) {
-	var assignees []approval.FlowNodeAssignee
+// completeDepartments fills in the department of every seat whose assignee rule
+// resolved to a bare person. UserInfoResolver is where a host states whom it
+// knows in which department, so a person is recorded, and grouped, the same way
+// whichever rule brought them in.
+func completeDepartments(ctx context.Context, users approval.UserInfoResolver, seats []approval.ResolvedAssignee) error {
+	var ids []string
+
+	for _, seat := range seats {
+		if seat.User.DepartmentID == nil {
+			ids = append(ids, seat.User.ID)
+		}
+	}
+
+	infos, err := shared.ResolveUserInfoMap(ctx, users, shared.NormalizeUniqueIDs(ids))
+	if err != nil {
+		return fmt.Errorf("resolve assignee departments: %w", err)
+	}
+
+	for i := range seats {
+		if user := &seats[i].User; user.DepartmentID == nil {
+			info := infos[user.ID]
+			user.DepartmentID, user.DepartmentName = info.DepartmentID, info.DepartmentName
+		}
+	}
+
+	return nil
+}
+
+// loadAssigneeRules loads the node's assignee configs in designer order.
+func loadAssigneeRules(ctx context.Context, pc *ProcessContext) ([]approval.FlowNodeAssignee, error) {
+	var rules []approval.FlowNodeAssignee
 
 	if err := pc.DB.NewSelect().
-		Model(&assignees).
+		Model(&rules).
 		Where(func(cb orm.ConditionBuilder) {
 			cb.Equals("node_id", pc.Node.ID)
 		}).
@@ -130,13 +186,13 @@ func resolveAssignees(ctx context.Context, pc *ProcessContext) ([]approval.Resol
 		return nil, fmt.Errorf("load node assignees: %w", err)
 	}
 
-	return pc.Registry.Assignees().ResolveAll(ctx, assignees, pc.NodeResolveContext())
+	return rules, nil
 }
 
-// deduplicateAssignees removes duplicate assignees based on the receiving
-// user's ID.
+// deduplicateAssignees keeps one seat per receiving user, the first, which
+// goes on counting for the rules and groups of the seats folded into it.
 func deduplicateAssignees(assignees []approval.ResolvedAssignee) []approval.ResolvedAssignee {
-	seen := collections.NewHashSet[string]()
+	position := make(map[string]int, len(assignees))
 	result := make([]approval.ResolvedAssignee, 0, len(assignees))
 
 	for _, a := range assignees {
@@ -144,10 +200,14 @@ func deduplicateAssignees(assignees []approval.ResolvedAssignee) []approval.Reso
 			continue
 		}
 
-		if !seen.Add(a.User.ID) {
+		if i, ok := position[a.User.ID]; ok {
+			result[i].RuleIDs = mergeRuleIDs(result[i].RuleIDs, a.RuleIDs...)
+			result[i].Groups = mergeGroups(result[i].Groups, a.Groups...)
+
 			continue
 		}
 
+		position[a.User.ID] = len(result)
 		result = append(result, a)
 	}
 
@@ -265,13 +325,15 @@ func (r *ActorResolution) applyDelegation(
 // node visit that created it — every task belongs to exactly one visit.
 func buildTask(pc *ProcessContext, assignee approval.ResolvedAssignee, deadline *timex.DateTime) *approval.Task {
 	task := &approval.Task{
-		TenantID:   pc.Instance.TenantID,
-		InstanceID: pc.Instance.ID,
-		NodeID:     pc.Node.ID,
-		VisitID:    pc.Visit.ID,
-		SortOrder:  0,
-		Status:     approval.TaskPending,
-		Deadline:   deadline,
+		TenantID:        pc.Instance.TenantID,
+		InstanceID:      pc.Instance.ID,
+		NodeID:          pc.Node.ID,
+		VisitID:         pc.Visit.ID,
+		SortOrder:       0,
+		Status:          approval.TaskPending,
+		Deadline:        deadline,
+		AssigneeRuleIDs: assignee.RuleIDs,
+		ApproverGroups:  assignee.Groups,
 	}
 
 	AssignTask(task, assignee)
@@ -380,10 +442,38 @@ func handleEmptyAssignee(ctx context.Context, pc *ProcessContext, assigneeServic
 	switch pc.Node.EmptyAssigneeAction {
 	case approval.EmptyAssigneeAutoPass:
 		return nodeAutoPassResult(ctx, pc, autoPassReasonEmptyAssignee)
-
 	case approval.EmptyAssigneeAutoReject:
 		return nodeAutoRejectResult(ctx, pc, autoRejectReasonEmptyAssignee)
+	default:
+		return callInStandIns(ctx, pc, assigneeService)
+	}
+}
 
+// handleUnreachableQuorum settles a node whose resolved approvers could not
+// meet its group quorum were they all to approve. They cannot decide it any
+// more than nobody could, so the node's EmptyAssigneeAction applies, with the
+// cause on record: the approvers do exist, and a node decided without them
+// would otherwise read as a fault.
+func handleUnreachableQuorum(ctx context.Context, pc *ProcessContext, assigneeService approval.AssigneeService) (*ProcessResult, error) {
+	switch pc.Node.EmptyAssigneeAction {
+	case approval.EmptyAssigneeAutoPass:
+		return nodeAutoPassResult(ctx, pc, autoPassReasonQuorum)
+	case approval.EmptyAssigneeAutoReject:
+		return nodeAutoRejectResult(ctx, pc, autoRejectReasonQuorum)
+	default:
+		if err := recordSystemActionLog(ctx, pc, nil, transferReasonQuorum); err != nil {
+			return nil, err
+		}
+
+		return callInStandIns(ctx, pc, assigneeService)
+	}
+}
+
+// callInStandIns opens the node to the people its EmptyAssigneeAction names.
+// Their tasks carry no assignee rule, which is what frees the visit from the
+// node's group quorum: they decide in place of the groups.
+func callInStandIns(ctx context.Context, pc *ProcessContext, assigneeService approval.AssigneeService) (*ProcessResult, error) {
+	switch pc.Node.EmptyAssigneeAction {
 	case approval.EmptyAssigneeTransferAdmin:
 		return createTasksForUsers(ctx, pc, pc.Node.AdminUserIDs)
 

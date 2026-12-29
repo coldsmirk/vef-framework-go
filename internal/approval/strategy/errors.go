@@ -11,6 +11,8 @@ var (
 	ErrAssigneeResolverNotFound  = errors.New("assignee resolver not found")
 	ErrCCResolverNotFound        = errors.New("cc resolver not found")
 	ErrInitiatorResolverNotFound = errors.New("initiator resolver not found")
+	ErrGroupingResolverNotFound  = errors.New("grouping resolver not found")
+	errGroupKeyEmpty             = errors.New("grouping resolver returned a group without a key")
 
 	// Registry lookup errors.
 	ErrPassRuleNotFound           = errors.New("pass rule strategy not found")
@@ -26,6 +28,7 @@ var (
 	errNilResolver           = errors.New("nil resolver registered")
 	errInvalidKindDescriptor = errors.New("invalid kind descriptor")
 	errDuplicateHostKind     = errors.New("two host resolvers registered for the same kind")
+	errGroupingSelection     = errors.New("a grouping takes no designer input, so its selection must be none")
 
 	// Registry validation errors. Surface during boot when the framework
 	// strategy module is missing one of the built-in enum values.
@@ -33,5 +36,6 @@ var (
 	errBuiltinAssigneeMissing  = errors.New("no AssigneeResolver registered for built-in AssigneeKind")
 	errBuiltinCCMissing        = errors.New("no CCResolver registered for built-in CCKind")
 	errBuiltinInitiatorMissing = errors.New("no InitiatorResolver registered for built-in InitiatorKind")
+	errBuiltinGroupingMissing  = errors.New("no GroupingResolver registered for built-in GroupingKind")
 	errBuiltinEvaluatorMissing = errors.New("no ConditionEvaluator registered for built-in ConditionKind")
 )

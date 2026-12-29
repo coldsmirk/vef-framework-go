@@ -334,7 +334,8 @@ func (c *CompositeAssigneeResolver) Describe(kind approval.AssigneeKind) (approv
 	return resolver.Describe(), true
 }
 
-// ResolveAll resolves every configured assignee rule of a node in order.
+// ResolveAll resolves every configured assignee rule of a node in order, each
+// seat naming the rule it came from.
 func (c *CompositeAssigneeResolver) ResolveAll(
 	ctx context.Context,
 	assignees []approval.FlowNodeAssignee,
@@ -356,6 +357,10 @@ func (c *CompositeAssigneeResolver) ResolveAll(
 			return streams.Empty[approval.ResolvedAssignee](), fmt.Errorf("composite assignee resolver %q: %w", assignee.Kind, err)
 		}
 
-		return streams.FromSlice(resolved), nil
+		return streams.MapTo(streams.FromSlice(resolved), func(seat approval.ResolvedAssignee) approval.ResolvedAssignee {
+			seat.RuleIDs = []string{assignee.ID}
+
+			return seat
+		}), nil
 	}))
 }

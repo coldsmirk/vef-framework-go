@@ -36,6 +36,7 @@ type options struct {
 	formDataMaxBytes int
 	codeSets         mold.CodeSetLoader
 	calendar         calendar.Calendar
+	groupings        *strategy.CompositeGroupingResolver
 }
 
 // WithBusinessRegistry enables business task actions for registered kinds.
@@ -54,6 +55,12 @@ func WithFormDataMaxBytes(limit int) Option {
 // accepts any value for such a field.
 func WithCodeSetLoader(loader mold.CodeSetLoader) Option {
 	return func(o *options) { o.codeSets = loader }
+}
+
+// WithGroupings sets the groupings an approver's groups are resolved by when
+// they take over or join a seat of a node with a group quorum.
+func WithGroupings(groupings *strategy.CompositeGroupingResolver) Option {
+	return func(o *options) { o.groupings = groupings }
 }
 
 func resolveOptions(opts []Option) options {

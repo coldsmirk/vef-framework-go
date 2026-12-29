@@ -6,6 +6,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/contextx"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/security"
@@ -23,19 +24,20 @@ type GetInstanceProgressQuery struct {
 
 // GetInstanceProgressHandler handles the GetInstanceProgressQuery.
 type GetInstanceProgressHandler struct {
-	db       orm.DB
-	registry *business.Registry
+	db        orm.DB
+	registry  *business.Registry
+	groupings *strategy.CompositeGroupingResolver
 }
 
 // NewGetInstanceProgressHandler creates a new GetInstanceProgressHandler.
-func NewGetInstanceProgressHandler(db orm.DB, registry *business.Registry) *GetInstanceProgressHandler {
-	return &GetInstanceProgressHandler{db: db, registry: registry}
+func NewGetInstanceProgressHandler(db orm.DB, registry *business.Registry, groupings *strategy.CompositeGroupingResolver) *GetInstanceProgressHandler {
+	return &GetInstanceProgressHandler{db: db, registry: registry, groupings: groupings}
 }
 
 func (h *GetInstanceProgressHandler) Handle(ctx context.Context, query GetInstanceProgressQuery) (*approval.InstanceProgress, error) {
 	db := contextx.DB(ctx, h.db)
 
-	bundle, err := loadInstanceDetailBundle(ctx, db, query.InstanceID)
+	bundle, err := loadInstanceDetailBundle(ctx, db, query.InstanceID, h.groupings)
 	if err != nil {
 		return nil, err
 	}

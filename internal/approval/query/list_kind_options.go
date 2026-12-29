@@ -8,7 +8,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 )
 
-// ListKindOptionsQuery asks for the assignee / CC / initiator kinds this
+// ListKindOptionsQuery asks for the assignee / CC / initiator / grouping kinds this
 // application accepts — what the flow designer offers in its rule editors.
 type ListKindOptionsQuery struct {
 	cqrs.BaseQuery
@@ -33,5 +33,6 @@ func (h *ListKindOptionsHandler) Handle(context.Context, ListKindOptionsQuery) (
 		Assignees:  h.registry.Assignees().Descriptors(),
 		CCs:        h.registry.CCs().Descriptors(),
 		Initiators: h.registry.Initiators().Descriptors(),
+		Groupings:  h.registry.Groupings().Descriptors(),
 	}, nil
 }

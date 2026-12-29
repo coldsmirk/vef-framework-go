@@ -8,7 +8,7 @@ import (
 
 // Module provides built-in strategies with FX group extensibility.
 //
-// The three principal vocabularies — assignee, CC, initiator — are built here
+// The open vocabularies — assignee, CC, initiator, grouping — are built here
 // rather than collected from a group, so that host registrations can be
 // overlaid deterministically: a host resolver replaces the built-in of the same
 // kind in place, and anything else is appended. Collecting built-ins and host
@@ -39,6 +39,10 @@ var Module = fx.Module(
 		fx.Annotate(
 			newCompositeInitiatorResolver,
 			fx.ParamTags(``, `group:"vef:approval:initiator_resolvers"`),
+		),
+		fx.Annotate(
+			newCompositeGroupingResolver,
+			fx.ParamTags(``, `group:"vef:approval:grouping_resolvers"`),
 		),
 
 		// Aggregators (detail-table folds for aggregate field conditions)
@@ -107,7 +111,16 @@ func BuiltinInitiatorResolvers(svc approval.AssigneeService) []approval.Initiato
 	}
 }
 
-// BuiltinAssigneeKinds and BuiltinCCKinds return the descriptors of the
+// BuiltinGroupingResolvers returns the framework's own grouping resolvers in
+// designer order.
+func BuiltinGroupingResolvers(assignees *CompositeAssigneeResolver) []approval.GroupingResolver {
+	return []approval.GroupingResolver{
+		NewDepartmentGroupingResolver(),
+		NewAssigneeRuleGroupingResolver(assignees),
+	}
+}
+
+// BuiltinAssigneeKinds, BuiltinCCKinds, and BuiltinGroupingKinds return the descriptors of the
 // framework's own vocabularies — the default set deploy validation falls back
 // to when no composite is injected (a test constructing the service bare).
 func BuiltinAssigneeKinds() []approval.KindDescriptor[approval.AssigneeKind] {
@@ -116,6 +129,10 @@ func BuiltinAssigneeKinds() []approval.KindDescriptor[approval.AssigneeKind] {
 
 func BuiltinCCKinds() []approval.KindDescriptor[approval.CCKind] {
 	return describeAll(BuiltinCCResolvers(nil))
+}
+
+func BuiltinGroupingKinds() []approval.KindDescriptor[approval.GroupingKind] {
+	return describeAll(BuiltinGroupingResolvers(nil))
 }
 
 func newCompositeAssigneeResolver(svc approval.AssigneeService, hosts []approval.AssigneeResolver) (*CompositeAssigneeResolver, error) {
@@ -128,4 +145,8 @@ func newCompositeCCResolver(svc approval.AssigneeService, hosts []approval.CCRes
 
 func newCompositeInitiatorResolver(svc approval.AssigneeService, hosts []approval.InitiatorResolver) (*CompositeInitiatorResolver, error) {
 	return NewCompositeInitiatorResolver(BuiltinInitiatorResolvers(svc), hosts)
+}
+
+func newCompositeGroupingResolver(assignees *CompositeAssigneeResolver, hosts []approval.GroupingResolver) (*CompositeGroupingResolver, error) {
+	return NewCompositeGroupingResolver(BuiltinGroupingResolvers(assignees), hosts)
 }

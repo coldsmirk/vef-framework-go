@@ -40,16 +40,23 @@ func (b *ProcessorTestBase) InitRegistry() {
 		panic(err)
 	}
 
+	groupings, err := strategy.NewCompositeGroupingResolver(strategy.BuiltinGroupingResolvers(assignees), nil)
+	if err != nil {
+		panic(err)
+	}
+
 	b.Registry = strategy.NewStrategyRegistry(
 		[]approval.PassRuleStrategy{
 			strategy.NewAllPassStrategy(),
 			strategy.NewAnyPassStrategy(),
 			strategy.NewRatioPassStrategy(),
+			strategy.NewFixedCountPassStrategy(),
 		},
 		nil,
 		assignees,
 		ccs,
 		nil,
+		groupings,
 	)
 }
 

@@ -67,6 +67,16 @@ func TestDeduplicateAssignees(t *testing.T) {
 				assigneeOf("u1"),
 			},
 		},
+		{
+			name: "KeepsWhatFoldedSeatsStoodFor",
+			assignees: []approval.ResolvedAssignee{
+				{User: approval.UserInfo{ID: "u1"}, RuleIDs: []string{"r1"}, Groups: []approval.ApproverGroup{{Key: "g1"}}},
+				{User: approval.UserInfo{ID: "u1"}, RuleIDs: []string{"r2"}, Groups: []approval.ApproverGroup{{Key: "g1"}, {Key: "g2"}}},
+			},
+			expected: []approval.ResolvedAssignee{
+				{User: approval.UserInfo{ID: "u1"}, RuleIDs: []string{"r1", "r2"}, Groups: []approval.ApproverGroup{{Key: "g1"}, {Key: "g2"}}},
+			},
+		},
 	}
 
 	for _, tt := range tests {

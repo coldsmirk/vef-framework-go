@@ -9,6 +9,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/approval"
 	"github.com/coldsmirk/vef-framework-go/approval/admin"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/service"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/page"
 	"github.com/coldsmirk/vef-framework-go/result"
@@ -70,6 +71,8 @@ type instanceDetailBundle struct {
 	// pinned to the same version, used to build the read-only progress graph.
 	// Nil when the version has no graph or is missing.
 	FlowSchema *approval.FlowDefinition
+	// Groupings names the grouping behind a node's group quorum.
+	Groupings *strategy.CompositeGroupingResolver
 }
 
 // participation reports how the user takes part in the instance.
@@ -98,7 +101,7 @@ func (b *instanceDetailBundle) currentNodeName() *string {
 // tasks, action logs, flow nodes plus their name map, visits, CC and urge
 // records). It returns (nil, approval.ErrInstanceNotFound) when the instance does
 // not exist, so callers can apply their own auth gate before or after this call.
-func loadInstanceDetailBundle(ctx context.Context, db orm.DB, instanceID string) (*instanceDetailBundle, error) {
+func loadInstanceDetailBundle(ctx context.Context, db orm.DB, instanceID string, groupings *strategy.CompositeGroupingResolver) (*instanceDetailBundle, error) {
 	var instance approval.Instance
 
 	instance.ID = instanceID
@@ -196,6 +199,7 @@ func loadInstanceDetailBundle(ctx context.Context, db orm.DB, instanceID string)
 		FormSchema:  version.FormSchema,
 		FormFields:  version.FormFields,
 		FlowSchema:  version.FlowSchema,
+		Groupings:   groupings,
 	}, nil
 }
 

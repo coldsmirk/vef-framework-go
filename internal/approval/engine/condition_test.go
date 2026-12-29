@@ -49,7 +49,7 @@ func subjectMatch(kind approval.ConditionKind, matchSubject string) *MockConditi
 }
 
 func newRegistry(evaluators ...approval.ConditionEvaluator) *strategy.StrategyRegistry {
-	return strategy.NewStrategyRegistry(nil, evaluators, nil, nil, nil)
+	return strategy.NewStrategyRegistry(nil, evaluators, nil, nil, nil, nil)
 }
 
 func newProcessContext(branches []approval.ConditionBranch, registry *strategy.StrategyRegistry) *ProcessContext {
@@ -410,6 +410,7 @@ func TestEvaluateGroupConditions(t *testing.T) {
 			strategy.NewExpressionConditionEvaluator(exprlang.New()),
 		},
 		nil, nil, nil,
+		nil,
 	)
 
 	t.Run("FieldCondition", func(t *testing.T) {

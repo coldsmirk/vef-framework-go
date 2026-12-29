@@ -56,11 +56,20 @@ type RoleMembershipChecker interface {
 // ResolvedAssignee represents a resolved assignee with optional delegation
 // info: User is who receives the task; Delegator is set when the task arrived
 // via delegation and names the original assignee.
+//
+// RuleIDs and Groups are the engine's: it fills them for every seat, so an
+// AssigneeResolver leaves them empty.
 type ResolvedAssignee struct {
 	User           UserInfo
 	Delegator      *UserInfo
 	Predecessor    *UserInfo
 	HandoverReason string
+	// RuleIDs are the assignee rules that resolved to this seat.
+	RuleIDs []string
+	// Groups are the groups the seat counts for under the node's GroupQuorum.
+	// They are the original assignee's, so they stay with the seat when a
+	// handover or a delegation puts someone else in it.
+	Groups []ApproverGroup
 }
 
 // PrincipalDepartmentResolver resolves department info from a security principal.

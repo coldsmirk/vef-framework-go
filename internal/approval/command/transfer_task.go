@@ -57,6 +57,8 @@ func (h *TransferTaskHandler) Handle(ctx context.Context, cmd TransferTaskCmd) (
 
 	action := &approval.TaskActionContext{Action: approval.ActionTransfer, Operator: cmd.Operator, Opinion: cmd.Opinion, FormData: cmd.FormData}
 
+	var transferToGroups []approval.ApproverGroup
+
 	tc, err := h.taskSvc.PrepareDecision(ctx, db, cmd.TaskID, cmd.Caller, action, h.validationSvc, func(ac *approval.TaskActionContext) error {
 		if !ac.Node.IsTransferAllowed {
 			return approval.ErrTransferNotAllowed
@@ -82,7 +84,12 @@ func (h *TransferTaskHandler) Handle(ctx context.Context, cmd TransferTaskCmd) (
 
 		ac.TransferTo = new(shared.ResolveUserInfo(ctx, h.userResolver, transferToID))
 
-		return nil
+		transferToGroups, err = h.taskSvc.SeatGroups(ctx, db, ac.Instance, ac.Node, ac.Task, *ac.TransferTo, h.userResolver)
+		if err != nil {
+			return err
+		}
+
+		return service.EnsureGroupQuorumReachable(ctx, db, ac.Node, ac.Task.VisitID, service.ReplaceSeat(ac.Task.ID, transferToGroups))
 	})
 	if err != nil {
 		return cqrs.Unit{}, err
@@ -101,8 +108,9 @@ func (h *TransferTaskHandler) Handle(ctx context.Context, cmd TransferTaskCmd) (
 	// and, below, adopts the original's active children (so transferring the
 	// parent of "after" children does not orphan them). Without this a transfer
 	// severs the parent/child link and reintroduces the parallel-node deadlock.
-	// It also inherits the original's visit binding — the replacement acts in
-	// the same traversal of the node.
+	// It also inherits the original's visit binding and assignee rules — the
+	// replacement acts in the same traversal of the node, in the same seat —
+	// while counting for the groups the new assignee belongs to.
 	newTask := &approval.Task{
 		TenantID:               instance.TenantID,
 		InstanceID:             instance.ID,
@@ -117,6 +125,8 @@ func (h *TransferTaskHandler) Handle(ctx context.Context, cmd TransferTaskCmd) (
 		Deadline:               task.Deadline,
 		ParentTaskID:           task.ParentTaskID,
 		AddAssigneeType:        task.AddAssigneeType,
+		AssigneeRuleIDs:        task.AssigneeRuleIDs,
+		ApproverGroups:         transferToGroups,
 	}
 	if _, err := db.NewInsert().Model(newTask).Exec(ctx); err != nil {
 		return cqrs.Unit{}, fmt.Errorf("insert transfer task: %w", err)

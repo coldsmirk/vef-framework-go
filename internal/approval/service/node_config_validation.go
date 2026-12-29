@@ -70,7 +70,7 @@ func (s *FlowDefinitionService) validateApprovalNodeData(nodeID string, data *ap
 	// its data still holds from having been parallel is not judged either.
 	sequential := cmp.Or(data.ApprovalMethod, approval.DefaultApprovalMethod) == approval.ApprovalSequential
 	if !sequential {
-		if err := validatePassCondition(nodeID, data); err != nil {
+		if err := s.validatePassCondition(nodeID, data); err != nil {
 			return err
 		}
 	}
@@ -112,13 +112,46 @@ func (s *FlowDefinitionService) validateApprovalNodeData(nodeID string, data *ap
 }
 
 // validatePassCondition validates what a parallel node needs to pass: the pass
-// rule with its threshold.
-func validatePassCondition(nodeID string, data *approval.ApprovalNodeData) error {
+// rule with its threshold, and the group quorum beside it.
+func (s *FlowDefinitionService) validatePassCondition(nodeID string, data *approval.ApprovalNodeData) error {
 	if data.PassRule != "" && !data.PassRule.IsValid() {
 		return fmt.Errorf("%w: %q in node %q", errInvalidPassRule, data.PassRule, nodeID)
 	}
 
-	return validatePassThreshold(nodeID, data)
+	if err := validatePassThreshold(nodeID, data); err != nil {
+		return err
+	}
+
+	return s.validateGroupQuorum(nodeID, data.GroupQuorum)
+}
+
+// validateGroupQuorum accepts exactly the registered groupings and requires the
+// thresholds the quorum reads. An omitted MinPerGroup resolves to its default.
+// Whether the approvers can form that many groups is unknown here, since they
+// resolve at run time; a node entered without enough of them falls to its
+// EmptyAssigneeAction.
+func (s *FlowDefinitionService) validateGroupQuorum(nodeID string, quorum *approval.GroupQuorum) error {
+	if quorum == nil {
+		return nil
+	}
+
+	if _, ok := s.groupingKinds[quorum.GroupBy]; !ok {
+		return fmt.Errorf("%w: %q in node %q", errInvalidGroupingKind, quorum.GroupBy, nodeID)
+	}
+
+	if !quorum.GroupRule.IsValid() {
+		return fmt.Errorf("%w: %q in node %q", errInvalidGroupRule, quorum.GroupRule, nodeID)
+	}
+
+	if quorum.GroupRule == approval.GroupRuleFixedCount && quorum.GroupCount <= 0 {
+		return fmt.Errorf("%w: got %d in node %q", errGroupCountOutOfRange, quorum.GroupCount, nodeID)
+	}
+
+	if quorum.MinPerGroup < 0 {
+		return fmt.Errorf("%w: got %d in node %q", errMinPerGroupOutOfRange, quorum.MinPerGroup, nodeID)
+	}
+
+	return nil
 }
 
 // validatePassThreshold requires an explicit, in-range threshold for a pass

@@ -257,7 +257,7 @@ func (e *FlowEngine) EvaluateNodeCompletion(ctx context.Context, db orm.DB, inst
 
 	err = db.NewSelect().
 		Model(&tasks).
-		Select("status").
+		Select("status", "assignee_rule_ids", "approver_groups").
 		Where(func(cb orm.ConditionBuilder) {
 			cb.Equals("visit_id", visit.ID)
 		}).
@@ -275,17 +275,22 @@ func (e *FlowEngine) EvaluatePassRuleWithTasks(node *approval.FlowNode, tasks []
 	return evaluatePassRule(e.registry, node, tasks)
 }
 
-// evaluatePassRule applies the node's pass rule to the given task set,
-// including the deadlock guard. Both the DB-backed EvaluateNodeCompletion and
-// the in-memory EvaluatePassRuleWithTasks (used by the remove-assignee
-// simulation) route through here — as does the entry-time auto-pass sweep in
-// the approval processor — so the paths cannot diverge on guard semantics: a
-// removal the engine would let through must not be rejected by the
-// simulation, and vice versa.
+// evaluatePassRule decides the node over the given task set: the pass rule,
+// deadlock guard included, together with the group quorum, which must both
+// hold. The DB-backed EvaluateNodeCompletion, the in-memory
+// EvaluatePassRuleWithTasks (used by the remove-assignee simulation) and the
+// entry-time auto-pass sweep in the approval processor all route through here,
+// so the paths cannot diverge on guard semantics: a removal the engine would
+// let through must not be rejected by the simulation, and vice versa.
 func evaluatePassRule(registry *strategy.StrategyRegistry, node *approval.FlowNode, tasks []approval.Task) (approval.PassRuleResult, error) {
 	passStrategy, err := registry.GetPassRuleStrategy(node.PassRule)
 	if err != nil {
 		return approval.PassRulePending, err
+	}
+
+	quorumResult := evaluateGroupQuorum(node, tasks)
+	if quorumResult == approval.PassRuleRejected {
+		return approval.PassRuleRejected, nil
 	}
 
 	prc := buildPassRuleContext(node, tasks)
@@ -298,7 +303,14 @@ func evaluatePassRule(registry *strategy.StrategyRegistry, node *approval.FlowNo
 		return approval.PassRulePassed, nil
 	}
 
-	return passStrategy.Evaluate(prc), nil
+	// Whoever is undecided can approve under both, so the rule and the quorum
+	// are each still reachable exactly when they are reachable together.
+	ruleResult := passStrategy.Evaluate(prc)
+	if ruleResult == approval.PassRulePassed {
+		return quorumResult, nil
+	}
+
+	return ruleResult, nil
 }
 
 func buildPassRuleContext(node *approval.FlowNode, tasks []approval.Task) approval.PassRuleContext {

@@ -28,6 +28,7 @@ const (
 	DefaultExecutionType             = ExecutionManual
 	DefaultApprovalMethod            = ApprovalParallel
 	DefaultPassRule                  = PassAll
+	DefaultMinPerGroup               = 1
 	DefaultEmptyAssigneeAction       = EmptyAssigneeAutoReject
 	DefaultSameApplicantAction       = SameApplicantSelfApprove
 	DefaultConsecutiveApproverAction = ConsecutiveApproverNone
@@ -186,6 +187,7 @@ type ApprovalNodeData struct {
 	PassRule                  PassRule                  `json:"passRule,omitempty"`
 	PassRatio                 decimal.Decimal           `json:"passRatio"`
 	PassCount                 int                       `json:"passCount,omitempty"`
+	GroupQuorum               *GroupQuorum              `json:"groupQuorum,omitempty"`
 	SameApplicantAction       SameApplicantAction       `json:"sameApplicantAction,omitempty"`
 	ConsecutiveApproverAction ConsecutiveApproverAction `json:"consecutiveApproverAction,omitempty"`
 	RollbackType              RollbackType              `json:"rollbackType,omitempty"`
@@ -224,10 +226,10 @@ func (d *ApprovalNodeData) ApplyTo(node *FlowNode) {
 	node.IsManualCCAllowed = orTrue(d.IsManualCCAllowed)
 }
 
-// applyPassRule resolves what the node needs to pass. The rule weighs
-// simultaneous votes, so it belongs to parallel approval: in a sequential queue
-// everyone approves in turn, and whatever the designer kept from the time the
-// node was parallel is not read.
+// applyPassRule resolves what the node needs to pass. The rule and the group
+// quorum weigh simultaneous votes, so they belong to parallel approval: in a
+// sequential queue everyone approves in turn, and whatever the designer kept
+// from the time the node was parallel is not read.
 func (d *ApprovalNodeData) applyPassRule(node *FlowNode) {
 	if node.ApprovalMethod == ApprovalSequential {
 		node.PassRule = PassAll
@@ -238,6 +240,12 @@ func (d *ApprovalNodeData) applyPassRule(node *FlowNode) {
 	node.PassRule = cmp.Or(d.PassRule, DefaultPassRule)
 	node.PassRatio = d.PassRatio
 	node.PassCount = d.PassCount
+
+	if d.GroupQuorum != nil {
+		quorum := *d.GroupQuorum
+		quorum.MinPerGroup = cmp.Or(quorum.MinPerGroup, DefaultMinPerGroup)
+		node.GroupQuorum = &quorum
+	}
 }
 
 // --- HandleNodeData ---

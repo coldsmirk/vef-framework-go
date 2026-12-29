@@ -47,19 +47,20 @@ const (
 // entries). Milestone entries (withdraw / terminate / void) hold a single activity
 // describing who closed the instance and why.
 type TimelineEntry struct {
-	Kind           TimelineEntryKind `json:"kind"`
-	NodeID         *string           `json:"nodeId,omitempty"`
-	Name           string            `json:"name,omitempty"`
-	Status         NodeVisitStatus   `json:"status,omitempty"`
-	ExecutionType  string            `json:"executionType,omitempty"`
-	ApprovalMethod string            `json:"approvalMethod,omitempty"`
-	PassRule       string            `json:"passRule,omitempty"`
-	PassRatio      *decimal.Decimal  `json:"passRatio,omitempty"`
-	PassCount      *int              `json:"passCount,omitempty"`
-	Participants   []NodeParticipant `json:"participants,omitempty"`
-	CCRecipients   []CCRecipient     `json:"ccRecipients,omitempty"`
-	Activities     []Activity        `json:"activities,omitempty"`
-	StartedAt      timex.DateTime    `json:"startedAt"`
-	FinishedAt     *timex.DateTime   `json:"finishedAt,omitempty"`
-	VisitID        *string           `json:"visitId,omitempty"`
+	Kind           TimelineEntryKind    `json:"kind"`
+	NodeID         *string              `json:"nodeId,omitempty"`
+	Name           string               `json:"name,omitempty"`
+	Status         NodeVisitStatus      `json:"status,omitempty"`
+	ExecutionType  string               `json:"executionType,omitempty"`
+	ApprovalMethod string               `json:"approvalMethod,omitempty"`
+	PassRule       string               `json:"passRule,omitempty"`
+	PassRatio      *decimal.Decimal     `json:"passRatio,omitempty"`
+	PassCount      *int                 `json:"passCount,omitempty"`
+	GroupQuorum    *GroupQuorumProgress `json:"groupQuorum,omitempty"`
+	Participants   []NodeParticipant    `json:"participants,omitempty"`
+	CCRecipients   []CCRecipient        `json:"ccRecipients,omitempty"`
+	Activities     []Activity           `json:"activities,omitempty"`
+	StartedAt      timex.DateTime       `json:"startedAt"`
+	FinishedAt     *timex.DateTime      `json:"finishedAt,omitempty"`
+	VisitID        *string              `json:"visitId,omitempty"`
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/contextx"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/service"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/internal/cqrs"
 	"github.com/coldsmirk/vef-framework-go/orm"
 )
@@ -29,17 +30,18 @@ type GetAdminInstanceDetailHandler struct {
 	db          orm.DB
 	registry    *business.Registry
 	formGlobals *service.FormGlobalsService
+	groupings   *strategy.CompositeGroupingResolver
 }
 
 // NewGetAdminInstanceDetailHandler creates a new GetAdminInstanceDetailHandler.
-func NewGetAdminInstanceDetailHandler(db orm.DB, formGlobals *service.FormGlobalsService, registry *business.Registry) *GetAdminInstanceDetailHandler {
-	return &GetAdminInstanceDetailHandler{db: db, registry: registry, formGlobals: formGlobals}
+func NewGetAdminInstanceDetailHandler(db orm.DB, formGlobals *service.FormGlobalsService, registry *business.Registry, groupings *strategy.CompositeGroupingResolver) *GetAdminInstanceDetailHandler {
+	return &GetAdminInstanceDetailHandler{db: db, registry: registry, formGlobals: formGlobals, groupings: groupings}
 }
 
 func (h *GetAdminInstanceDetailHandler) Handle(ctx context.Context, query GetAdminInstanceDetailQuery) (*admin.InstanceDetail, error) {
 	db := contextx.DB(ctx, h.db)
 
-	bundle, err := loadInstanceDetailBundle(ctx, db, query.InstanceID)
+	bundle, err := loadInstanceDetailBundle(ctx, db, query.InstanceID, h.groupings)
 	if err != nil {
 		return nil, err
 	}

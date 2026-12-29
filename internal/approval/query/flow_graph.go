@@ -1,6 +1,9 @@
 package query
 
-import "github.com/coldsmirk/vef-framework-go/approval"
+import (
+	"github.com/coldsmirk/vef-framework-go/approval"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/engine"
+)
 
 // buildInstanceFlowGraph projects the instance's pinned flow definition into a
 // React Flow–ready graph annotated with per-node progress. Node identity is the
@@ -54,6 +57,15 @@ func buildInstanceFlowGraph(bundle *instanceDetailBundle) approval.InstanceFlowG
 			case approval.PassFixedCount:
 				data.PassCount = new(fn.PassCount)
 			}
+
+			// The quorum is met anew on each visit, so the node reports where
+			// its latest stands.
+			var latest []approval.Task
+			if visits := idx.visitsByNode[fn.ID]; len(visits) > 0 {
+				latest = idx.tasksByVisit[visits[len(visits)-1].ID]
+			}
+
+			data.GroupQuorum = engine.GroupQuorumProgress(&fn, latest, bundle.Groupings)
 
 		case approval.NodeHandle:
 			// Handle nodes claim-and-do; approvalMethod / passRule do not apply.

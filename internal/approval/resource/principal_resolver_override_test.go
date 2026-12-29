@@ -74,6 +74,27 @@ func (*WardBoardCCResolver) Resolve(context.Context, *approval.CCResolveContext)
 	return []string{wardBoardUserID}, nil
 }
 
+// wardGroupingKind is a host's own way of dividing approvers.
+const wardGroupingKind approval.GroupingKind = "ward"
+
+// WardGroupingResolver is a host approval.GroupingResolver registered through
+// the public helper. It puts everyone in one group named after the applicant's
+// tenant, which proves it saw the running instance.
+type WardGroupingResolver struct{}
+
+func (*WardGroupingResolver) Describe() approval.KindDescriptor[approval.GroupingKind] {
+	return approval.KindDescriptor[approval.GroupingKind]{Kind: wardGroupingKind, Label: "病区", Selection: approval.SelectionNone}
+}
+
+func (*WardGroupingResolver) Resolve(_ context.Context, gc *approval.GroupingContext) ([]approval.ApproverGroupMembers, error) {
+	group := approval.ApproverGroupMembers{Key: "ward-1", Name: "Ward of " + gc.Instance.TenantID}
+	for _, user := range gc.Users {
+		group.UserIDs = append(group.UserIDs, user.ID)
+	}
+
+	return []approval.ApproverGroupMembers{group}, nil
+}
+
 // PrincipalResolverOverrideTestSuite proves the whole chain a host assignee
 // kind travels: vef.ProvideApprovalAssigneeResolver → the fx group → the
 // composite resolver → deploy validation accepting the kind → the engine
@@ -98,6 +119,7 @@ func (s *PrincipalResolverOverrideTestSuite) SetupSuite() {
 	s.db, s.token = setupResourceApp(&s.Suite,
 		vef.ProvideApprovalAssigneeResolver(func() approval.AssigneeResolver { return new(HeadNurseResolver) }),
 		vef.ProvideApprovalCCResolver(func() approval.CCResolver { return new(WardBoardCCResolver) }),
+		vef.ProvideApprovalGroupingResolver(func() approval.GroupingResolver { return new(WardGroupingResolver) }),
 	)
 
 	cat := &approval.FlowCategory{
@@ -181,6 +203,11 @@ func (s *PrincipalResolverOverrideTestSuite) TestHostAssigneeKindIsOfferedAndExe
 	s.Require().NotNil(describedCC, "A host-registered CC kind must appear in the designer catalog")
 	s.Equal("病区管理组", describedCC["label"], "The CC catalog must carry the label the resolver describes")
 
+	groupings, ok := options["groupings"].([]any)
+	s.Require().True(ok, "The catalog must carry the grouping vocabulary")
+	s.Require().Len(groupings, 3, "The host grouping should be offered beside the built-ins")
+	s.Equal(string(wardGroupingKind), groupings[2].(map[string]any)["kind"], "A host grouping should follow the built-ins")
+
 	flowID := s.rpcID("approval/flow", "create", map[string]any{
 		"tenantId":   "default",
 		"code":       flowCode,
@@ -216,8 +243,9 @@ func (s *PrincipalResolverOverrideTestSuite) TestHostAssigneeKindIsOfferedAndExe
 					ID:   "approval-1",
 					Kind: approval.NodeApproval,
 					Data: mustMarshal(approval.ApprovalNodeData{
-						Name:      "审批",
-						Assignees: []approval.AssigneeDefinition{{Kind: headNurseKind, SortOrder: 1}},
+						Name:        "审批",
+						Assignees:   []approval.AssigneeDefinition{{Kind: headNurseKind, SortOrder: 1}},
+						GroupQuorum: &approval.GroupQuorum{GroupBy: wardGroupingKind, GroupRule: approval.GroupRuleAll},
 					}),
 				},
 				{ID: "end-1", Kind: approval.NodeEnd, Data: mustMarshal(approval.EndNodeData{Name: "结束"})},
@@ -251,6 +279,8 @@ func (s *PrincipalResolverOverrideTestSuite) TestHostAssigneeKindIsOfferedAndExe
 		"The task must be assigned to whom the host resolver returned, proving the engine resolved through it")
 	s.Contains(tasks[0].AssigneeName, "Head Nurse",
 		"The snapshot must carry what the host resolver reported")
+	s.Equal([]approval.ApproverGroup{{Key: "ward-1", Name: "Ward of default"}}, tasks[0].ApproverGroups,
+		"The task must record the group the host grouping answered with")
 
 	var ccRecords []approval.CCRecord
 

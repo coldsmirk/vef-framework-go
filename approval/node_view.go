@@ -29,6 +29,34 @@ type NodeParticipant struct {
 	TransferTo     *UserInfo       `json:"transferTo,omitempty"`
 	Predecessor    *UserInfo       `json:"predecessor,omitempty"`
 	HandoverReason string          `json:"handoverReason,omitempty"`
+	// Groups are the groups this approval counts for under the node's
+	// GroupQuorum.
+	Groups []ApproverGroup `json:"groups,omitempty"`
+}
+
+// GroupQuorumProgress is how far one traversal of an approval node has met its
+// GroupQuorum: the quorum itself, with the grouping's label resolved, and the
+// groups taking part. Absent where the node has none, and where an
+// EmptyAssigneeAction had someone else decide in the approvers' place.
+type GroupQuorumProgress struct {
+	GroupQuorum
+
+	// GroupByLabel is the grouping's display label.
+	GroupByLabel string `json:"groupByLabel"`
+	// Groups are the groups taking part, empty before the node is reached.
+	Groups []ApproverGroupProgress `json:"groups"`
+}
+
+// ApproverGroupProgress is one group's share in a GroupQuorum.
+type ApproverGroupProgress struct {
+	ApproverGroup
+
+	// ApprovedCount is how many of its members approved.
+	ApprovedCount int `json:"approvedCount"`
+	// PendingCount is how many of its members have yet to decide.
+	PendingCount int `json:"pendingCount"`
+	// IsMet reports that enough of its members approved to represent it.
+	IsMet bool `json:"isMet"`
 }
 
 // Activity is a side action recorded at a node: who did what, when, and the

@@ -69,8 +69,8 @@ func (m SelectionMode) RequiresFormField() bool {
 	return m == SelectionFormField
 }
 
-// KindDescriptor is the designer-facing metadata for one assignee, CC, or
-// initiator kind: the kind's identifier, its display label, and the input the
+// KindDescriptor is the designer-facing metadata for one assignee, CC,
+// initiator, or grouping kind: the kind's identifier, its display label, and the input the
 // designer must collect for it. Resolvers return it from Describe, which makes
 // the registered resolver set the single source of truth for three things that
 // previously drifted independently — the enum the engine accepts, the rules
@@ -103,8 +103,8 @@ func (d KindDescriptor[K]) Validate() error {
 	return nil
 }
 
-// KindOptions is the flow designer's catalog: every assignee, CC, and
-// initiator kind the running application actually accepts, in the order the
+// KindOptions is the flow designer's catalog: every assignee, CC, initiator,
+// and grouping kind the running application actually accepts, in the order the
 // designer should offer them.
 //
 // It exists because the designer's options and the server's validation used to
@@ -116,4 +116,5 @@ type KindOptions struct {
 	Assignees  []KindDescriptor[AssigneeKind]  `json:"assignees"`
 	CCs        []KindDescriptor[CCKind]        `json:"ccs"`
 	Initiators []KindDescriptor[InitiatorKind] `json:"initiators"`
+	Groupings  []KindDescriptor[GroupingKind]  `json:"groupings"`
 }

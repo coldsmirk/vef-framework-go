@@ -588,7 +588,7 @@ type ListKindOptionsParams struct {
 	api.P
 }
 
-// ListKindOptions returns the assignee / CC / initiator kinds this application
+// ListKindOptions returns the assignee / CC / initiator / grouping kinds this application
 // accepts, so the flow designer offers exactly what a deploy will validate.
 func (r *FlowResource) ListKindOptions(ctx fiber.Ctx, _ ListKindOptionsParams) error {
 	options, err := cqrs.Send[query.ListKindOptionsQuery, *approval.KindOptions](

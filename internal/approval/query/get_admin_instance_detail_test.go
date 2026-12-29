@@ -32,7 +32,7 @@ type GetAdminInstanceDetailTestSuite struct {
 }
 
 func (s *GetAdminInstanceDetailTestSuite) SetupSuite() {
-	s.handler = query.NewGetAdminInstanceDetailHandler(s.db, formGlobalsExposing("region"), nil)
+	s.handler = query.NewGetAdminInstanceDetailHandler(s.db, formGlobalsExposing("region"), nil, nil)
 
 	fix := setupQueryFixture(s.T(), s.ctx, s.db, "adid", 0)
 	s.flowID = fix.FlowID

@@ -86,7 +86,7 @@ func (s *ScannerTestSuite) SetupSuite() {
 		strategy.NewAnyPassStrategy(),
 		strategy.NewRatioPassStrategy(),
 	}
-	registry := strategy.NewStrategyRegistry(passRules, nil, mustAssigneeComposite(), mustCCComposite(), nil)
+	registry := strategy.NewStrategyRegistry(passRules, nil, mustAssigneeComposite(), mustCCComposite(), nil, nil)
 	s.bus = eventtest.NewFakeBus()
 	eng := engine.NewFlowEngine(registry, []engine.NodeProcessor{
 		engine.NewStartProcessor(),
@@ -585,6 +585,37 @@ func (s *ScannerTestSuite) TestTransferAdminTimeoutShouldStartDeadlineForNewAdmi
 		adminTasks[0].Deadline.Unwrap().After(adminTasks[0].CreatedAt.AddHours(3).Unwrap()),
 		"Transferred pending admin task deadline should be computed from transfer time",
 	)
+}
+
+// TestTransferAdminKeepsTheSeat pins that an administrator answers for the
+// approver who did not act: their approval counts for that seat's groups under
+// the node's group quorum, not for their own.
+func (s *ScannerTestSuite) TestTransferAdminKeepsTheSeat() {
+	_, task := s.createTimeoutScenarioWithTaskStatus(approval.TimeoutActionTransferAdmin, approval.TaskPending)
+	task.AssigneeRuleIDs = []string{"rule-1"}
+	task.ApproverGroups = []approval.ApproverGroup{{Key: "surgery", Name: "Surgery"}}
+	_, err := s.db.NewUpdate().Model(task).Select("assignee_rule_ids", "approver_groups").WherePK().Exec(s.ctx)
+	s.Require().NoError(err, "Should seed the seat's groups")
+
+	_, err = s.db.NewUpdate().
+		Model((*approval.FlowNode)(nil)).
+		Set("admin_user_ids", []string{"admin-seat"}).
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(task.NodeID) }).
+		Exec(s.ctx)
+	s.Require().NoError(err, "Should configure the node administrator")
+
+	s.scanner.ScanTimeouts(s.ctx)
+
+	var replacements []approval.Task
+	s.Require().NoError(s.db.NewSelect().Model(&replacements).Where(func(cb orm.ConditionBuilder) {
+		cb.Equals("instance_id", task.InstanceID).NotEquals("id", task.ID)
+	}).Scan(s.ctx), "Should load the administrators' tasks")
+	s.Require().NotEmpty(replacements, "The timeout should hand the task to the administrators")
+
+	for _, replacement := range replacements {
+		s.Equal(task.AssigneeRuleIDs, replacement.AssigneeRuleIDs, "The seat should keep its assignee rules")
+		s.Equal(task.ApproverGroups, replacement.ApproverGroups, "The seat should keep its groups")
+	}
 }
 
 func (s *ScannerTestSuite) TestScanTimeoutsShouldLockInstanceBeforeTask() {

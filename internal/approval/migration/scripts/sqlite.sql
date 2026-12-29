@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_node (
     is_read_confirm_required BOOLEAN NOT NULL DEFAULT 0,
     branches TEXT,
     pass_count INTEGER NOT NULL DEFAULT 0,
+    group_quorum TEXT,
     CONSTRAINT uk_apv_flow_node__flow_version_id_key UNIQUE (flow_version_id, key),
     CONSTRAINT fk_apv_flow_node__flow_version_id FOREIGN KEY (flow_version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -345,6 +346,8 @@ CREATE TABLE IF NOT EXISTS apv_task (
     predecessor_department_id VARCHAR(32),
     predecessor_department_name VARCHAR(128),
     handover_reason VARCHAR(64),
+    assignee_rule_ids TEXT,
+    approver_groups TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     -- Task status
     status VARCHAR(16) NOT NULL DEFAULT 'pending',

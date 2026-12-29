@@ -549,6 +549,26 @@ func ProvideApprovalInitiatorResolver(constructor any, paramTags ...string) fx.O
 	)
 }
 
+// ProvideApprovalGroupingResolver registers a way of dividing a node's
+// approvers into groups, which a flow can then require approvals from (see
+// approval.GroupQuorum) — with the same override- and descriptor-driven
+// semantics as ProvideApprovalAssigneeResolver. The constructor must return an
+// approval.GroupingResolver.
+//
+// A grouping takes no designer input: describing one with anything but
+// approval.SelectionNone fails at boot.
+//
+//	vef.ProvideApprovalGroupingResolver(newSpecialtyGroupingResolver)
+func ProvideApprovalGroupingResolver(constructor any, paramTags ...string) fx.Option {
+	return fx.Provide(
+		fx.Annotate(
+			constructor,
+			fx.ParamTags(paramTags...),
+			fx.ResultTags(`group:"vef:approval:grouping_resolvers"`),
+		),
+	)
+}
+
 // ProvideApprovalFormSchemaParser overrides the framework's default
 // approval.FormSchemaParser — the built-in vef-framework-react form-editor
 // parser — with a host implementation. The replacement is wholesale, not

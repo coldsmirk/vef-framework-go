@@ -31,7 +31,10 @@ type ApplyHandoversInput struct {
 	Caller   CallerContext
 }
 
-// HandoverReport lists moved work, work without successors, and instances awaiting the applicant.
+// HandoverReport lists moved work, work left where it is, and instances
+// awaiting the applicant. Work stays when its holder has no successor, or when
+// the successor already holds a seat at the node and the two together could no
+// longer meet its GroupQuorum; such an item names the successor.
 type HandoverReport struct {
 	Transferred       []HandoverItem `json:"transferred"`
 	Unassigned        []HandoverItem `json:"unassigned"`

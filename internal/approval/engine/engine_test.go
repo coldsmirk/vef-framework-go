@@ -94,6 +94,7 @@ func TestEvaluatePassRuleWithTasks(t *testing.T) {
 	reg := strategy.NewStrategyRegistry(
 		[]approval.PassRuleStrategy{strategy.NewAllPassStrategy()},
 		nil, nil, nil, nil,
+		nil,
 	)
 	eng := engine.NewFlowEngine(reg, nil, nil, nil, nil, nil, nil)
 	node := &approval.FlowNode{PassRule: approval.PassAll, PassRatio: decimal.NewFromInt(0)}
@@ -182,6 +183,7 @@ func (s *FlowEngineTestSuite) SetupSuite() {
 		[]approval.PassRuleStrategy{strategy.NewAllPassStrategy()},
 		nil,
 		assignees,
+		nil,
 		nil,
 		nil,
 	)

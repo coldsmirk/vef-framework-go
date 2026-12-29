@@ -68,18 +68,19 @@ type FlowGraphNode struct {
 // conclusion (FinishedAt is nil while the node is executing). Enum-derived
 // fields are emitted as strings to match the rest of the detail response.
 type FlowGraphNodeData struct {
-	Name           string             `json:"name"`
-	Status         NodeProgressStatus `json:"status"`
-	ExecutionType  string             `json:"executionType,omitempty"`
-	ApprovalMethod string             `json:"approvalMethod,omitempty"`
-	PassRule       string             `json:"passRule,omitempty"`
-	PassRatio      *decimal.Decimal   `json:"passRatio,omitempty"`
-	PassCount      *int               `json:"passCount,omitempty"`
-	Participants   []NodeParticipant  `json:"participants,omitempty"`
-	CCRecipients   []CCRecipient      `json:"ccRecipients,omitempty"`
-	Activities     []Activity         `json:"activities,omitempty"`
-	StartedAt      *timex.DateTime    `json:"startedAt,omitempty"`
-	FinishedAt     *timex.DateTime    `json:"finishedAt,omitempty"`
+	Name           string               `json:"name"`
+	Status         NodeProgressStatus   `json:"status"`
+	ExecutionType  string               `json:"executionType,omitempty"`
+	ApprovalMethod string               `json:"approvalMethod,omitempty"`
+	PassRule       string               `json:"passRule,omitempty"`
+	PassRatio      *decimal.Decimal     `json:"passRatio,omitempty"`
+	PassCount      *int                 `json:"passCount,omitempty"`
+	GroupQuorum    *GroupQuorumProgress `json:"groupQuorum,omitempty"`
+	Participants   []NodeParticipant    `json:"participants,omitempty"`
+	CCRecipients   []CCRecipient        `json:"ccRecipients,omitempty"`
+	Activities     []Activity           `json:"activities,omitempty"`
+	StartedAt      *timex.DateTime      `json:"startedAt,omitempty"`
+	FinishedAt     *timex.DateTime      `json:"finishedAt,omitempty"`
 }
 
 // FlowGraphEdge is one React Flow edge connecting two nodes by their ids.

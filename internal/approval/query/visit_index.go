@@ -201,6 +201,7 @@ func buildParticipants(tasks []approval.Task, finisherLogs map[string]approval.A
 			Status:      string(task.Status),
 			Deadline:    task.Deadline,
 			IsTimeout:   task.IsTimeout,
+			Groups:      task.ApproverGroups,
 		}
 
 		if task.HandoverReason != nil {

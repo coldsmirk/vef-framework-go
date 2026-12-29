@@ -12,6 +12,7 @@ import (
 	"github.com/coldsmirk/vef-framework-go/internal/approval/business"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/engine"
 	"github.com/coldsmirk/vef-framework-go/internal/approval/shared"
+	"github.com/coldsmirk/vef-framework-go/internal/approval/strategy"
 	"github.com/coldsmirk/vef-framework-go/mold"
 	"github.com/coldsmirk/vef-framework-go/orm"
 	"github.com/coldsmirk/vef-framework-go/result"
@@ -58,6 +59,7 @@ type TaskService struct {
 	business         *business.Registry
 	formDataMaxBytes int
 	codeSets         mold.CodeSetLoader
+	groupings        *strategy.CompositeGroupingResolver
 }
 
 // NewTaskService creates a new TaskService.
@@ -69,6 +71,7 @@ func NewTaskService(opts ...Option) *TaskService {
 		business:          resolved.business,
 		formDataMaxBytes:  resolved.formDataMaxBytes,
 		codeSets:          resolved.codeSets,
+		groupings:         resolved.groupings,
 	}
 }
 
@@ -816,7 +819,8 @@ func (*TaskService) IsInstanceParticipant(ctx context.Context, db orm.DB, instan
 
 // CanRemoveAssigneeTask determines whether removing a task can still drive the
 // node to progress (either through remaining actionable tasks or immediate
-// completion under pass-rule evaluation).
+// completion under pass-rule evaluation). A removal that would leave the node's
+// group quorum out of reach is refused with approval.ErrGroupQuorumUnreachable.
 func (*TaskService) CanRemoveAssigneeTask(ctx context.Context, db orm.DB, eng *engine.FlowEngine, node *approval.FlowNode, task approval.Task) (bool, error) {
 	var tasks []approval.Task
 
@@ -840,6 +844,10 @@ func (*TaskService) CanRemoveAssigneeTask(ctx context.Context, db orm.DB, eng *e
 		} else if tasks[i].Status == approval.TaskPending || tasks[i].Status == approval.TaskWaiting {
 			hasOtherActionable = true
 		}
+	}
+
+	if !engine.IsGroupQuorumReachable(node, tasks) {
+		return false, approval.ErrGroupQuorumUnreachable
 	}
 
 	if hasOtherActionable {

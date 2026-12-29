@@ -15,6 +15,7 @@ type StrategyRegistry struct {
 	assignees  *CompositeAssigneeResolver
 	ccs        *CompositeCCResolver
 	initiators *CompositeInitiatorResolver
+	groupings  *CompositeGroupingResolver
 }
 
 // expectedPassRules lists the built-in PassRule values the framework guarantees
@@ -55,6 +56,13 @@ var expectedInitiatorKinds = []approval.InitiatorKind{
 	approval.InitiatorDepartment,
 }
 
+// expectedGroupingKinds lists the built-in GroupingKind values the framework
+// guarantees have a registered resolver.
+var expectedGroupingKinds = []approval.GroupingKind{
+	approval.GroupingDepartment,
+	approval.GroupingAssigneeRule,
+}
+
 // expectedConditionKinds lists the built-in ConditionKind values the framework
 // guarantees have a registered evaluator. Missing registrations surface at boot.
 var expectedConditionKinds = []approval.ConditionKind{
@@ -63,7 +71,7 @@ var expectedConditionKinds = []approval.ConditionKind{
 }
 
 // NewStrategyRegistry creates a registry from the pass-rule and condition
-// strategy groups plus the three composite principal resolvers. It does not
+// strategy groups plus the composite principal and grouping resolvers. It does not
 // validate completeness on construction so test suites can build registries
 // with partial strategy sets. Production modules call ValidateBuiltins via
 // fx.Invoke after construction.
@@ -73,6 +81,7 @@ func NewStrategyRegistry(
 	assignees *CompositeAssigneeResolver,
 	ccs *CompositeCCResolver,
 	initiators *CompositeInitiatorResolver,
+	groupings *CompositeGroupingResolver,
 ) *StrategyRegistry {
 	return &StrategyRegistry{
 		passRules: streams.AssociateBy(streams.FromSlice(passRules), func(r approval.PassRuleStrategy) approval.PassRule {
@@ -84,6 +93,7 @@ func NewStrategyRegistry(
 		assignees:  assignees,
 		ccs:        ccs,
 		initiators: initiators,
+		groupings:  groupings,
 	}
 }
 
@@ -92,7 +102,7 @@ func NewStrategyRegistry(
 // invokes this during boot so misconfigurations surface immediately rather
 // than as a runtime "strategy not found" error deep inside a flow.
 //
-// It covers the three principal vocabularies too. They are open registries —
+// It covers the principal and grouping vocabularies too. They are open registries —
 // a host may add kinds and override built-ins — but a built-in kind that no
 // longer resolves means the framework's own registration list and its
 // constants drifted apart, and every flow already using that kind would fail
@@ -110,7 +120,7 @@ func (r *StrategyRegistry) ValidateBuiltins() error {
 		}
 	}
 
-	if r.assignees == nil || r.ccs == nil || r.initiators == nil {
+	if r.assignees == nil || r.ccs == nil || r.initiators == nil || r.groupings == nil {
 		return errNilResolver
 	}
 
@@ -122,7 +132,11 @@ func (r *StrategyRegistry) ValidateBuiltins() error {
 		return err
 	}
 
-	return requireKinds(r.initiators.resolvers, expectedInitiatorKinds, errBuiltinInitiatorMissing)
+	if err := requireKinds(r.initiators.resolvers, expectedInitiatorKinds, errBuiltinInitiatorMissing); err != nil {
+		return err
+	}
+
+	return requireKinds(r.groupings.resolvers, expectedGroupingKinds, errBuiltinGroupingMissing)
 }
 
 // GetPassRuleStrategy returns the pass rule strategy for the given rule.
@@ -153,3 +167,6 @@ func (r *StrategyRegistry) CCs() *CompositeCCResolver { return r.ccs }
 
 // Initiators returns the composite initiator resolver.
 func (r *StrategyRegistry) Initiators() *CompositeInitiatorResolver { return r.initiators }
+
+// Groupings returns the composite grouping resolver.
+func (r *StrategyRegistry) Groupings() *CompositeGroupingResolver { return r.groupings }

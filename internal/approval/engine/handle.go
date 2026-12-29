@@ -29,7 +29,7 @@ func (p *HandleProcessor) Process(ctx context.Context, pc *ProcessContext) (*Pro
 		return nil, err
 	}
 
-	assignees, err := resolveNodeAssignees(ctx, pc)
+	assignees, _, err := resolveNodeAssignees(ctx, pc)
 	if err != nil {
 		return nil, err
 	}

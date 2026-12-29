@@ -50,6 +50,15 @@ func mustAssigneeComposite() *strategy.CompositeAssigneeResolver {
 	return composite
 }
 
+func mustGroupingComposite() *strategy.CompositeGroupingResolver {
+	composite, err := strategy.NewCompositeGroupingResolver(strategy.BuiltinGroupingResolvers(mustAssigneeComposite()), nil)
+	if err != nil {
+		panic(err)
+	}
+
+	return composite
+}
+
 func mustCCComposite() *strategy.CompositeCCResolver {
 	composite, err := strategy.NewCompositeCCResolver(strategy.BuiltinCCResolvers(nil), nil)
 	if err != nil {
@@ -421,7 +430,14 @@ func buildTestEngineWithUsers(db orm.DB, hooks *engine.LifecycleHookRunner, user
 		strategy.NewFixedCountPassStrategy(),
 	}
 
-	registry := strategy.NewStrategyRegistry(passRules, []approval.ConditionEvaluator{strategy.NewFieldConditionEvaluator()}, mustAssigneeComposite(), mustCCComposite(), nil)
+	registry := strategy.NewStrategyRegistry(
+		passRules,
+		[]approval.ConditionEvaluator{strategy.NewFieldConditionEvaluator()},
+		mustAssigneeComposite(),
+		mustCCComposite(),
+		nil,
+		mustGroupingComposite(),
+	)
 
 	processors := []engine.NodeProcessor{
 		engine.NewStartProcessor(),
@@ -438,7 +454,7 @@ func buildTestEngineWithUsers(db orm.DB, hooks *engine.LifecycleHookRunner, user
 
 // buildTestServices creates the standard service instances for command tests.
 func buildTestServices(eng *engine.FlowEngine) (*service.TaskService, *service.NodeService, *service.ValidationService) {
-	taskSvc := service.NewTaskService()
+	taskSvc := service.NewTaskService(service.WithGroupings(mustGroupingComposite()))
 	nodeSvc := service.NewNodeService(eng, eventtest.NewFakeBus(), taskSvc, nil, mustCCComposite(), nil)
 	validSvc := service.NewValidationService(mustInitiatorComposite(nil))
 

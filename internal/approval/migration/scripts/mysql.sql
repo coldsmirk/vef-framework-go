@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_node (
     is_read_confirm_required BOOLEAN NOT NULL DEFAULT false COMMENT 'Read Confirm',
     branches JSON COMMENT 'Branches',
     pass_count INTEGER NOT NULL DEFAULT 0 COMMENT 'Pass Count',
+    group_quorum JSON COMMENT 'Group Quorum',
     CONSTRAINT pk_apv_flow_node PRIMARY KEY (id),
     CONSTRAINT uk_apv_flow_node__flow_version_id_key UNIQUE (flow_version_id, `key`),
     CONSTRAINT fk_apv_flow_node__flow_version_id FOREIGN KEY (flow_version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -355,6 +356,8 @@ CREATE TABLE IF NOT EXISTS apv_task (
     predecessor_department_id VARCHAR(32) COMMENT 'Predecessor Dept',
     predecessor_department_name VARCHAR(128) COMMENT 'Predecessor Dept Name',
     handover_reason VARCHAR(64) COMMENT 'Handover Reason',
+    assignee_rule_ids JSON COMMENT 'Assignee Rules',
+    approver_groups JSON COMMENT 'Approver Groups',
     sort_order INTEGER NOT NULL DEFAULT 0 COMMENT 'Sort',
     -- Task status
     status VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT 'Status',
