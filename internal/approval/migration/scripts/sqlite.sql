@@ -159,6 +159,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_node (
     branches TEXT,
     pass_count INTEGER NOT NULL DEFAULT 0,
     group_quorum TEXT,
+    reject_rule VARCHAR(16) NOT NULL DEFAULT 'unreachable',
     CONSTRAINT uk_apv_flow_node__flow_version_id_key UNIQUE (flow_version_id, key),
     CONSTRAINT fk_apv_flow_node__flow_version_id FOREIGN KEY (flow_version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE
 );

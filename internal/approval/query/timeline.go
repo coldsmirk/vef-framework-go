@@ -55,6 +55,7 @@ func buildInstanceTimeline(bundle *instanceDetailBundle) []approval.TimelineEntr
 			}
 
 			entry.GroupQuorum = engine.GroupQuorumProgress(node, idx.tasksByVisit[visit.ID], bundle.Groupings)
+			entry.RejectRule = string(node.RejectRule)
 			entry.Participants = buildParticipants(idx.tasksByVisit[visit.ID], idx.finisherLogs)
 
 		case approval.NodeHandle:

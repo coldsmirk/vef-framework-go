@@ -162,6 +162,7 @@ type FlowNode struct {
 	PassRatio                 decimal.Decimal           `json:"passRatio" bun:"pass_ratio,type:numeric(5,2)"`
 	PassCount                 int                       `json:"passCount" bun:"pass_count"`
 	GroupQuorum               *GroupQuorum              `json:"groupQuorum,omitempty" bun:"group_quorum,type:jsonb,nullzero"`
+	RejectRule                RejectRule                `json:"rejectRule" bun:"reject_rule"`
 	EmptyAssigneeAction       EmptyAssigneeAction       `json:"emptyAssigneeAction" bun:"empty_assignee_action"`
 	FallbackUserIDs           []string                  `json:"fallbackUserIds" bun:"fallback_user_ids,type:jsonb"`
 	AdminUserIDs              []string                  `json:"adminUserIds" bun:"admin_user_ids,type:jsonb"`

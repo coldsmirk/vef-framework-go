@@ -213,6 +213,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_node (
     branches JSONB,
     pass_count INTEGER NOT NULL DEFAULT 0,
     group_quorum JSONB,
+    reject_rule VARCHAR(16) NOT NULL DEFAULT 'unreachable',
     CONSTRAINT uk_apv_flow_node__flow_version_id_key UNIQUE (flow_version_id, key),
     CONSTRAINT fk_apv_flow_node__flow_version_id FOREIGN KEY (flow_version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -234,6 +235,7 @@ COMMENT ON COLUMN apv_flow_node.pass_rule IS 'Pass Rule';
 COMMENT ON COLUMN apv_flow_node.pass_ratio IS 'Pass Ratio';
 COMMENT ON COLUMN apv_flow_node.pass_count IS 'Pass Count';
 COMMENT ON COLUMN apv_flow_node.group_quorum IS 'Group Quorum';
+COMMENT ON COLUMN apv_flow_node.reject_rule IS 'Reject Rule';
 COMMENT ON COLUMN apv_flow_node.empty_assignee_action IS 'Empty Action';
 COMMENT ON COLUMN apv_flow_node.fallback_user_ids IS 'Fallbacks';
 COMMENT ON COLUMN apv_flow_node.admin_user_ids IS 'Admins';

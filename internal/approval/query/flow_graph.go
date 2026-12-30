@@ -66,6 +66,7 @@ func buildInstanceFlowGraph(bundle *instanceDetailBundle) approval.InstanceFlowG
 			}
 
 			data.GroupQuorum = engine.GroupQuorumProgress(&fn, latest, bundle.Groupings)
+			data.RejectRule = string(fn.RejectRule)
 
 		case approval.NodeHandle:
 			// Handle nodes claim-and-do; approvalMethod / passRule do not apply.

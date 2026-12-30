@@ -429,6 +429,33 @@ func (s *ScannerTestSuite) TestAutoRejectTimeoutShouldCompleteFlowAsRejected() {
 	s.Assert().Equal(approval.InstanceRejected, updatedInstance.Status, "Instance should become rejected after timeout auto-reject")
 }
 
+func (s *ScannerTestSuite) TestAutoRejectTimeoutCountsAsTheFirstRejection() {
+	instance, task := s.createTimeoutScenario(approval.TimeoutActionAutoReject)
+
+	_, err := s.db.NewUpdate().
+		Model((*approval.FlowNode)(nil)).
+		Set("pass_rule", approval.PassAny).
+		Set("reject_rule", approval.RejectAny).
+		Where(func(cb orm.ConditionBuilder) { cb.PKEquals(task.NodeID) }).
+		Exec(s.ctx)
+	s.Require().NoError(err, "Should let the first decision decide the node")
+
+	colleague := &approval.Task{
+		TenantID: task.TenantID, InstanceID: instance.ID, NodeID: task.NodeID, VisitID: task.VisitID,
+		AssigneeID: "approver-2", Status: approval.TaskPending,
+	}
+	_, err = s.db.NewInsert().Model(colleague).Exec(s.ctx)
+	s.Require().NoError(err, "Should seat a colleague without a deadline")
+
+	s.scanner.ScanTimeouts(s.ctx)
+
+	s.Require().NoError(s.db.NewSelect().Model(instance).WherePK().Scan(s.ctx), "Instance should reload")
+	s.Assert().Equal(approval.InstanceRejected, instance.Status, "One automatic rejection should reject the instance")
+
+	s.Require().NoError(s.db.NewSelect().Model(colleague).WherePK().Scan(s.ctx), "The colleague's task should reload")
+	s.Assert().Equal(approval.TaskCanceled, colleague.Status, "The colleague should have nothing left to decide")
+}
+
 type adminHandover map[string]approval.Handover
 
 func (m adminHandover) ResolveHandovers(context.Context, *approval.HandoverContext, []string) (map[string]approval.Handover, error) {

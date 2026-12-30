@@ -47,6 +47,7 @@ var (
 	errInvalidPassRule            = errors.New("invalid pass rule")
 	errPassRatioOutOfRange        = errors.New("pass ratio must be a percentage within (0, 100]")
 	errPassCountOutOfRange        = errors.New("pass count must be a positive integer")
+	errInvalidRejectRule          = errors.New("invalid reject rule")
 	errInvalidGroupingKind        = errors.New("invalid grouping kind")
 	errInvalidGroupRule           = errors.New("invalid group rule")
 	errGroupCountOutOfRange       = errors.New("group count must be a positive integer")

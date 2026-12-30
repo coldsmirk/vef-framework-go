@@ -66,11 +66,11 @@ func (s *FlowDefinitionService) validateApprovalNodeData(nodeID string, data *ap
 		return fmt.Errorf("%w: %q in node %q", errInvalidApprovalMethod, data.ApprovalMethod, nodeID)
 	}
 
-	// A sequential node runs no pass rule of its own (see ApplyTo), so what
+	// A sequential node runs no rules of its own (see ApplyTo), so what
 	// its data still holds from having been parallel is not judged either.
 	sequential := cmp.Or(data.ApprovalMethod, approval.DefaultApprovalMethod) == approval.ApprovalSequential
 	if !sequential {
-		if err := s.validatePassCondition(nodeID, data); err != nil {
+		if err := s.validateDecisionRules(nodeID, data); err != nil {
 			return err
 		}
 	}
@@ -111,15 +111,19 @@ func (s *FlowDefinitionService) validateApprovalNodeData(nodeID string, data *ap
 	return nil
 }
 
-// validatePassCondition validates what a parallel node needs to pass: the pass
-// rule with its threshold, and the group quorum beside it.
-func (s *FlowDefinitionService) validatePassCondition(nodeID string, data *approval.ApprovalNodeData) error {
+// validateDecisionRules validates what decides a parallel node: the pass rule
+// with its threshold and the group quorum beside it, and the reject rule.
+func (s *FlowDefinitionService) validateDecisionRules(nodeID string, data *approval.ApprovalNodeData) error {
 	if data.PassRule != "" && !data.PassRule.IsValid() {
 		return fmt.Errorf("%w: %q in node %q", errInvalidPassRule, data.PassRule, nodeID)
 	}
 
 	if err := validatePassThreshold(nodeID, data); err != nil {
 		return err
+	}
+
+	if data.RejectRule != "" && !data.RejectRule.IsValid() {
+		return fmt.Errorf("%w: %q in node %q", errInvalidRejectRule, data.RejectRule, nodeID)
 	}
 
 	return s.validateGroupQuorum(nodeID, data.GroupQuorum)

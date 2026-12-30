@@ -73,9 +73,9 @@ func TestApprovalNodeDataApplyTo(t *testing.T) {
 	assert.Equal(t, approval.NodeApproval, data.Kind(), "Kind() should return NodeApproval")
 }
 
-// TestApprovalNodeDataPassCondition tests how ApplyTo resolves what a node
-// needs to pass.
-func TestApprovalNodeDataPassCondition(t *testing.T) {
+// TestApprovalNodeDataDecisionRules tests how ApplyTo resolves what a node
+// needs to pass and what fails it.
+func TestApprovalNodeDataDecisionRules(t *testing.T) {
 	configured := func(method approval.ApprovalMethod) *approval.ApprovalNodeData {
 		return &approval.ApprovalNodeData{
 			ApprovalMethod: method,
@@ -83,16 +83,18 @@ func TestApprovalNodeDataPassCondition(t *testing.T) {
 			PassRatio:      decimal.NewFromInt(60),
 			PassCount:      2,
 			GroupQuorum:    &approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleFixedCount, GroupCount: 2},
+			RejectRule:     approval.RejectAny,
 		}
 	}
 
-	t.Run("ParallelKeepsRuleAndQuorum", func(t *testing.T) {
+	t.Run("ParallelKeepsRulesAndQuorum", func(t *testing.T) {
 		data := configured(approval.ApprovalParallel)
 		node := newFreshNode(approval.NodeApproval)
 		data.ApplyTo(node)
 
 		assert.Equal(t, approval.PassFixedCount, node.PassRule, "A parallel node should keep its pass rule")
 		assert.Equal(t, 2, node.PassCount, "A parallel node should keep its threshold")
+		assert.Equal(t, approval.RejectAny, node.RejectRule, "A parallel node should keep its reject rule")
 		assert.Equal(t,
 			&approval.GroupQuorum{GroupBy: approval.GroupingDepartment, GroupRule: approval.GroupRuleFixedCount, GroupCount: 2, MinPerGroup: 1},
 			node.GroupQuorum, "One approval should represent a group unless the design says otherwise")
@@ -107,6 +109,7 @@ func TestApprovalNodeDataPassCondition(t *testing.T) {
 		assert.True(t, node.PassRatio.IsZero(), "A leftover ratio should not reach a sequential node")
 		assert.Zero(t, node.PassCount, "A leftover count should not reach a sequential node")
 		assert.Nil(t, node.GroupQuorum, "A leftover quorum should not reach a sequential node")
+		assert.Equal(t, approval.DefaultRejectRule, node.RejectRule, "A leftover reject rule should not reach a sequential node")
 	})
 }
 
@@ -124,6 +127,7 @@ func TestApprovalNodeDataApplyToDefaults(t *testing.T) {
 		assert.Equal(t, approval.DefaultExecutionType, node.ExecutionType, "omitted ExecutionType should resolve to manual")
 		assert.Equal(t, approval.DefaultApprovalMethod, node.ApprovalMethod, "omitted ApprovalMethod should resolve to parallel")
 		assert.Equal(t, approval.DefaultPassRule, node.PassRule, "omitted PassRule should resolve to all")
+		assert.Equal(t, approval.RejectUnreachable, node.RejectRule, "omitted RejectRule should resolve to rejecting once the node can no longer pass")
 		assert.Equal(t, approval.DefaultEmptyAssigneeAction, node.EmptyAssigneeAction, "omitted EmptyAssigneeAction should resolve to the designer default")
 		assert.Equal(t, approval.EmptyAssigneeAutoReject, node.EmptyAssigneeAction, "an approval nobody can decide should be rejected unless configured otherwise")
 		assert.Equal(t, approval.DefaultSameApplicantAction, node.SameApplicantAction, "omitted SameApplicantAction should resolve to self_approve")
@@ -189,6 +193,8 @@ func TestHandleNodeDataDefaultsApprovalMethodAndPassRule(t *testing.T) {
 			"HandleNodeData.ApplyTo should default ApprovalMethod to Sequential")
 		assert.Equal(t, approval.PassAny, node.PassRule,
 			"HandleNodeData.ApplyTo should default PassRule to PassAny")
+		assert.Equal(t, approval.DefaultRejectRule, node.RejectRule,
+			"HandleNodeData.ApplyTo should store the default RejectRule")
 		assert.Equal(t, approval.EmptyAssigneeAutoPass, node.EmptyAssigneeAction,
 			"HandleNodeData.ApplyTo should pass without a handler, since a handle node cannot reject")
 	})

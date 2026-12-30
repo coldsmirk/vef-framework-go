@@ -28,6 +28,7 @@ const (
 	DefaultExecutionType             = ExecutionManual
 	DefaultApprovalMethod            = ApprovalParallel
 	DefaultPassRule                  = PassAll
+	DefaultRejectRule                = RejectUnreachable
 	DefaultMinPerGroup               = 1
 	DefaultEmptyAssigneeAction       = EmptyAssigneeAutoReject
 	DefaultSameApplicantAction       = SameApplicantSelfApprove
@@ -188,6 +189,7 @@ type ApprovalNodeData struct {
 	PassRatio                 decimal.Decimal           `json:"passRatio"`
 	PassCount                 int                       `json:"passCount,omitempty"`
 	GroupQuorum               *GroupQuorum              `json:"groupQuorum,omitempty"`
+	RejectRule                RejectRule                `json:"rejectRule,omitempty"`
 	SameApplicantAction       SameApplicantAction       `json:"sameApplicantAction,omitempty"`
 	ConsecutiveApproverAction ConsecutiveApproverAction `json:"consecutiveApproverAction,omitempty"`
 	RollbackType              RollbackType              `json:"rollbackType,omitempty"`
@@ -213,7 +215,7 @@ func (d *ApprovalNodeData) ApplyTo(node *FlowNode) {
 
 	node.EmptyAssigneeAction = cmp.Or(d.EmptyAssigneeAction, DefaultEmptyAssigneeAction)
 	node.ApprovalMethod = cmp.Or(d.ApprovalMethod, DefaultApprovalMethod)
-	d.applyPassRule(node)
+	d.applyDecisionRules(node)
 	node.SameApplicantAction = cmp.Or(d.SameApplicantAction, DefaultSameApplicantAction)
 	node.ConsecutiveApproverAction = cmp.Or(d.ConsecutiveApproverAction, DefaultConsecutiveApproverAction)
 	node.RollbackType = cmp.Or(d.RollbackType, DefaultRollbackType)
@@ -226,18 +228,20 @@ func (d *ApprovalNodeData) ApplyTo(node *FlowNode) {
 	node.IsManualCCAllowed = orTrue(d.IsManualCCAllowed)
 }
 
-// applyPassRule resolves what the node needs to pass. The rule and the group
-// quorum weigh simultaneous votes, so they belong to parallel approval: in a
-// sequential queue everyone approves in turn, and whatever the designer kept
-// from the time the node was parallel is not read.
-func (d *ApprovalNodeData) applyPassRule(node *FlowNode) {
+// applyDecisionRules resolves what the node needs to pass and what fails it.
+// The rules and the group quorum weigh simultaneous votes, so they belong to
+// parallel approval: in a sequential queue everyone approves in turn, and
+// whatever the designer kept from the time the node was parallel is not read.
+func (d *ApprovalNodeData) applyDecisionRules(node *FlowNode) {
 	if node.ApprovalMethod == ApprovalSequential {
 		node.PassRule = PassAll
+		node.RejectRule = DefaultRejectRule
 
 		return
 	}
 
 	node.PassRule = cmp.Or(d.PassRule, DefaultPassRule)
+	node.RejectRule = cmp.Or(d.RejectRule, DefaultRejectRule)
 	node.PassRatio = d.PassRatio
 	node.PassCount = d.PassCount
 
@@ -269,6 +273,7 @@ func (d *HandleNodeData) ApplyTo(node *FlowNode) {
 	node.EmptyAssigneeAction = cmp.Or(d.EmptyAssigneeAction, DefaultHandleEmptyAssigneeAction)
 	node.ApprovalMethod = DefaultHandleApprovalMethod
 	node.PassRule = DefaultHandlePassRule
+	node.RejectRule = DefaultRejectRule
 }
 
 // --- CCNodeData ---

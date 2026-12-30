@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS apv_flow_node (
     branches JSON COMMENT 'Branches',
     pass_count INTEGER NOT NULL DEFAULT 0 COMMENT 'Pass Count',
     group_quorum JSON COMMENT 'Group Quorum',
+    reject_rule VARCHAR(16) NOT NULL DEFAULT 'unreachable' COMMENT 'Reject Rule',
     CONSTRAINT pk_apv_flow_node PRIMARY KEY (id),
     CONSTRAINT uk_apv_flow_node__flow_version_id_key UNIQUE (flow_version_id, `key`),
     CONSTRAINT fk_apv_flow_node__flow_version_id FOREIGN KEY (flow_version_id) REFERENCES apv_flow_version(id) ON DELETE CASCADE ON UPDATE CASCADE,

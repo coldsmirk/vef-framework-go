@@ -471,12 +471,14 @@ func TestBuildInstanceFlowGraph(t *testing.T) {
 				b.FlowNodes[1].PassRule = tc.rule
 				b.FlowNodes[1].PassRatio = decimal.NewFromInt(60)
 				b.FlowNodes[1].PassCount = 3
+				b.FlowNodes[1].RejectRule = approval.RejectAny
 				b.Visits = []approval.NodeVisit{visit("v1", "na", 1, approval.NodeVisitActive)}
 
 				data := nodesByKey(buildInstanceFlowGraph(b))["kappr"].Data
 
 				assert.Equal(t, tc.wantRatio, data.PassRatio, "Only the ratio rule should expose passRatio")
 				assert.Equal(t, tc.wantCount, data.PassCount, "Only the fixed_count rule should expose passCount")
+				assert.Equal(t, string(approval.RejectAny), data.RejectRule, "The reject rule should be exposed beside the pass rule")
 			})
 		}
 	})

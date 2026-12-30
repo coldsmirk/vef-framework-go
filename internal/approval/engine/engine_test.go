@@ -159,6 +159,42 @@ func TestEvaluatePassRuleWithTasks(t *testing.T) {
 	})
 }
 
+// TestRejectRule tests what a rejection does to a node its pass rule could
+// still pass.
+func TestRejectRule(t *testing.T) {
+	reg := strategy.NewStrategyRegistry(
+		[]approval.PassRuleStrategy{strategy.NewAnyPassStrategy(), strategy.NewRatioPassStrategy(), strategy.NewFixedCountPassStrategy()},
+		nil, nil, nil, nil,
+		nil,
+	)
+	eng := engine.NewFlowEngine(reg, nil, nil, nil, nil, nil, nil)
+
+	nodes := map[string]approval.FlowNode{
+		"Any":        {PassRule: approval.PassAny},
+		"Ratio":      {PassRule: approval.PassRatio, PassRatio: decimal.NewFromInt(50)},
+		"FixedCount": {PassRule: approval.PassFixedCount, PassCount: 2},
+	}
+	undecided := []approval.Task{{Status: approval.TaskPending}, {Status: approval.TaskPending}, {Status: approval.TaskPending}}
+	rejected := append([]approval.Task{{Status: approval.TaskRejected}}, undecided...)
+
+	for name, node := range nodes {
+		t.Run(name, func(t *testing.T) {
+			evaluate := func(rule approval.RejectRule, tasks []approval.Task) approval.PassRuleResult {
+				node.RejectRule = rule
+
+				result, err := eng.EvaluatePassRuleWithTasks(&node, tasks)
+				require.NoError(t, err, "The node should evaluate")
+
+				return result
+			}
+
+			assert.Equal(t, approval.PassRulePending, evaluate(approval.RejectUnreachable, rejected), "The others can still pass the node")
+			assert.Equal(t, approval.PassRuleRejected, evaluate(approval.RejectAny, rejected), "The first rejection should fail the node")
+			assert.Equal(t, approval.PassRulePending, evaluate(approval.RejectAny, undecided), "Nobody has rejected yet")
+		})
+	}
+}
+
 // --- FlowEngineTestSuite (DB-backed) ---
 
 // FlowEngineTestSuite tests FlowEngine DB-dependent methods with a real database.

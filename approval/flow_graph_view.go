@@ -76,6 +76,7 @@ type FlowGraphNodeData struct {
 	PassRatio      *decimal.Decimal     `json:"passRatio,omitempty"`
 	PassCount      *int                 `json:"passCount,omitempty"`
 	GroupQuorum    *GroupQuorumProgress `json:"groupQuorum,omitempty"`
+	RejectRule     string               `json:"rejectRule,omitempty"`
 	Participants   []NodeParticipant    `json:"participants,omitempty"`
 	CCRecipients   []CCRecipient        `json:"ccRecipients,omitempty"`
 	Activities     []Activity           `json:"activities,omitempty"`

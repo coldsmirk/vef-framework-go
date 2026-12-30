@@ -89,8 +89,20 @@ func TestValidateNodeConfig(t *testing.T) {
 			ApprovalMethod: approval.ApprovalSequential,
 			PassRule:       approval.PassRatio,
 			GroupQuorum:    &approval.GroupQuorum{GroupBy: "retired"},
+			RejectRule:     "retired",
 		})
 		assert.NoError(t, err, "What a sequential node keeps from having been parallel should not be judged")
+	})
+
+	t.Run("RejectRule", func(t *testing.T) {
+		validate := func(rule approval.RejectRule) error {
+			return NewFlowDefinitionService().validateNodeConfig("n1", &approval.ApprovalNodeData{PassRule: approval.PassAny, RejectRule: rule})
+		}
+
+		assert.NoError(t, validate(""), "An omitted reject rule should resolve to its default")
+		assert.NoError(t, validate(approval.RejectUnreachable), "The default reject rule should be accepted")
+		assert.NoError(t, validate(approval.RejectAny), "Rejecting on the first rejection should be accepted")
+		assert.ErrorIs(t, validate("majority"), errInvalidRejectRule, "An unknown reject rule should be refused")
 	})
 
 	t.Run("PassCount", func(t *testing.T) {

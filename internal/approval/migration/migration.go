@@ -74,6 +74,7 @@ var addedColumns = []sqlmigration.AddedColumn{
 	{Table: "apv_flow_node", Name: "group_quorum", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Group Quorum"},
 	{Table: "apv_task", Name: "assignee_rule_ids", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Assignee Rules"},
 	{Table: "apv_task", Name: "approver_groups", Definition: "TEXT", DialectDefinitions: jsonColumn, Comment: "Approver Groups"},
+	{Table: "apv_flow_node", Name: "reject_rule", Definition: "VARCHAR(16) NOT NULL DEFAULT 'unreachable'", Comment: "Reject Rule"},
 	{Table: "apv_form_storage", Name: "layout_revision", Definition: "INTEGER NOT NULL DEFAULT 1", Comment: "Layout Revision"},
 }
 

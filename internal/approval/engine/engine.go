@@ -277,11 +277,12 @@ func (e *FlowEngine) EvaluatePassRuleWithTasks(node *approval.FlowNode, tasks []
 
 // evaluatePassRule decides the node over the given task set: the pass rule,
 // deadlock guard included, together with the group quorum, which must both
-// hold. The DB-backed EvaluateNodeCompletion, the in-memory
-// EvaluatePassRuleWithTasks (used by the remove-assignee simulation) and the
-// entry-time auto-pass sweep in the approval processor all route through here,
-// so the paths cannot diverge on guard semantics: a removal the engine would
-// let through must not be rejected by the simulation, and vice versa.
+// hold, unless the reject rule fails the node on the first rejection. The
+// DB-backed EvaluateNodeCompletion, the in-memory EvaluatePassRuleWithTasks
+// (used by the remove-assignee simulation) and the entry-time auto-pass sweep
+// in the approval processor all route through here, so the paths cannot
+// diverge on guard semantics: a removal the engine would let through must not
+// be rejected by the simulation, and vice versa.
 func evaluatePassRule(registry *strategy.StrategyRegistry, node *approval.FlowNode, tasks []approval.Task) (approval.PassRuleResult, error) {
 	passStrategy, err := registry.GetPassRuleStrategy(node.PassRule)
 	if err != nil {
@@ -301,6 +302,12 @@ func evaluatePassRule(registry *strategy.StrategyRegistry, node *approval.FlowNo
 	// instance can advance instead of getting stuck at PassRulePending.
 	if len(tasks) > 0 && prc.TotalCount == 0 {
 		return approval.PassRulePassed, nil
+	}
+
+	// Checked ahead of the pass rule: approvals still waiting for the quorum
+	// may have met it already.
+	if node.RejectRule == approval.RejectAny && prc.RejectedCount > 0 {
+		return approval.PassRuleRejected, nil
 	}
 
 	// Whoever is undecided can approve under both, so the rule and the quorum

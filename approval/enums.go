@@ -89,6 +89,21 @@ func (r PassRule) IsValid() bool {
 	return r == PassAll || r == PassAny || r == PassRatio || r == PassFixedCount
 }
 
+// RejectRule decides when a parallel approval node's rejections fail it, beside
+// the PassRule deciding when its approvals pass it. PassAll leaves nothing to
+// choose: one rejection already puts everyone approving out of reach.
+type RejectRule string
+
+const (
+	RejectUnreachable RejectRule = "unreachable" // Once the undecided approvers can no longer make the node pass
+	RejectAny         RejectRule = "any"         // As soon as one assignee rejects
+)
+
+// IsValid reports whether the reject rule is one of the defined values.
+func (r RejectRule) IsValid() bool {
+	return r == RejectUnreachable || r == RejectAny
+}
+
 // EmptyAssigneeAction represents the action when no assignee is found.
 type EmptyAssigneeAction string
 
